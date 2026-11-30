@@ -716,7 +716,7 @@ function newRow() {
     ...baseColumns.value, ...hrColumns.value, ...areaColumns, { key: 'deletedPid' }, jobLevelColumn,
   ].map(column => [column.key, '']).concat([
     ['id', crypto.randomUUID()], ['site', record.value.sites.length === 1 ? record.value.sites[0] : ''],
-    ['hiringType', 'External'], ['language', 'English'], ['hiringStatus', 'Pending'],
+    ['language', 'English'], ['hiringStatus', 'Pending'],
     ['region', record.value.region], ['area', record.value.areas.length === 1 ? record.value.areas[0] : ''],
     ['country', record.value.countries.length === 1 ? record.value.countries[0] : ''],
     ['areaLockedAt', ''], ['areaLockedBy', ''],
@@ -747,6 +747,10 @@ watch(record, current => {
 })
 
 function changeHiringType(row) {
+  if (!row.hiringType) {
+    if (row.hiringStatus === 'Not Applicable') row.hiringStatus = 'Pending'
+    return
+  }
   if (!requiresRecruitment(row.hiringType)) {
     row.hiringStatus = 'Not Applicable'; row.requisitionId = ''; row.tentativeDoj = ''
   } else if (row.hiringStatus === 'Not Applicable') row.hiringStatus = 'Pending'

@@ -190,8 +190,10 @@ def _resource_rows(payload, record, permissions, action, email, source):
             raise ValueError("Choose JL1, JL2, JL3 or JL4 for each resource.")
         if normalized["jobLevel"] == "JL4" and not source["finalFteByLevel"].get("JL4") and old.get("jobLevel") != "JL4":
             raise ValueError("JL4 is unavailable because Scope has no positive JL4 final agreement.")
-        if normalized["hiringType"] not in HIRING_TYPES:
+        if normalized["hiringType"] and normalized["hiringType"] not in HIRING_TYPES:
             raise ValueError("Choose Efficiency, Backfill, External, IJP, Intern or Temporary for each resource.")
+        if action == "submit" and not normalized["hiringType"]:
+            raise ValueError("Choose a Hiring Type for each resource before submitting Resources.")
         if normalized["hiringType"] == "Temporary" and normalized["site"].strip() in {"Mumbai", "Chennai", "Pune"}:
             raise ValueError("Temporary is unavailable for Mumbai, Chennai and Pune.")
         if normalized["language"] and normalized["language"] not in LANGUAGES:

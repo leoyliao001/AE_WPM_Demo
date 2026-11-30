@@ -257,6 +257,24 @@ class ProjectArtefactTests(TestCase):
         self.assertEqual(row["requisitionId"], "")
         self.assertEqual(row["tentativeDoj"], "")
 
+    def test_empty_hiring_type_is_preserved_in_drafts_but_required_to_submit(self):
+        row = {
+            **self.resource(),
+            "hiringType": "",
+            "hiringStatus": "Pending",
+            "requisitionId": "",
+            "tentativeDoj": "",
+            "actualDoj": "",
+            "apmmId": "",
+        }
+        response = self.post("resources", rows=[row])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["rows"][0]["hiringType"], "")
+
+        response = self.post("resources", "submit")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("Choose a Hiring Type", response.data["error"])
+
     def test_resources_language_options_match_intake_language_catalogue(self):
         data = self.get("resources").data
         self.assertIn("Mandarin Chinese", data["languages"])

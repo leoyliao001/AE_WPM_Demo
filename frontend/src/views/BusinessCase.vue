@@ -63,41 +63,22 @@
         </dl>
         <mc-notification v-if="editIntake" class="bc-no-print" appearance="info" fit="medium" heading="You're editing the original project record." body="Changes will sync to Migration Intake. Changes to locations, function or dates may require Scope review." />
         <mc-notification v-if="editIntake && intakeIssues.length" appearance="warning" fit="medium" heading="Review project selections" role="status"><ul><li v-for="issue in intakeIssues" :key="issue">{{ issue }}</li></ul></mc-notification>
-        <p v-if="editIntake" class="bc-note bc-no-print">Selections follow Migration Intake. Search is available for functions and multi-select fields; unavailable existing values are marked for review.</p>
+        <p v-if="editIntake" class="bc-note bc-no-print">Project Name, Migration Type, Function, Product, Region and Area are read-only here. Other editable source details follow Migration Intake; unavailable existing values are marked for review.</p>
         <fieldset v-if="editIntake && editable" :disabled="blocked" class="bc-fields bc-fields--columns bc-intake-fields bc-no-print">
           <template v-for="field in visibleIntakeFields" :key="field.key">
             <div v-if="field.key === 'countries'" class="bc-source-countries">
               <mc-multi-select :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
                 <mc-option v-for="option in displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
               </mc-multi-select>
-              <div class="bc-source-countries__actions">
-                <mc-checkbox
-                  name="source-countries-select-all"
-                  label="Select all"
-                  :checked.prop="allSourceCountriesSelected"
-                  :indeterminate.prop="someSourceCountriesSelected"
-                  :disabled="blocked || !sourceCountryOptions.length"
-                  @change="updateSourceCountriesSelectAll"
-                />
-                <mc-button
-                  type="button"
-                  appearance="neutral"
-                  variant="outlined"
-                  fit="small"
-                  label="Invert selection"
-                  :disabled="blocked || !sourceCountryOptions.length"
-                  @click="invertSourceCountrySelection"
-                />
-              </div>
             </div>
-            <mc-multi-select v-else-if="field.list" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
+            <mc-multi-select v-else-if="field.list" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked || isReadOnlyIntakeField(field.key)" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
               <mc-option v-for="option in displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
             </mc-multi-select>
-            <mc-select v-else-if="choiceOptions(field.key) || field.key === 'location_strategy_custom'" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" :listsearch="field.key === 'function_name'" fit="medium" width="full-width" optionsheight="320px" :placeholder="`Select ${field.label.toLowerCase()}`" @optionselected="changeIntakeChoice(field.key, $event)">
+            <mc-select v-else-if="choiceOptions(field.key) || field.key === 'location_strategy_custom'" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked || isReadOnlyIntakeField(field.key)" :listsearch="field.key === 'function_name'" fit="medium" width="full-width" optionsheight="320px" :placeholder="`Select ${field.label.toLowerCase()}`" @optionselected="changeIntakeChoice(field.key, $event)">
               <mc-option v-for="option in field.key === 'location_strategy_custom' ? [{ value: 'Y', label: 'Yes' }, { value: 'N', label: 'No' }] : displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
             </mc-select>
             <mc-textarea v-else-if="field.key === 'initial_rationale'" class="bc-intake-wide" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" fit="medium" :rows="3" @input="intakeDraft[field.key] = $event.target.value" />
-            <mc-input v-else :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" fit="medium" width="full-width" :type="field.type || 'text'" :min="field.key === 'target_end_date' ? intakeDraft.target_start_date : undefined" @input="intakeDraft[field.key] = $event.target.value" />
+            <mc-input v-else :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked || isReadOnlyIntakeField(field.key)" fit="medium" width="full-width" :type="field.type || 'text'" :min="field.key === 'target_end_date' ? intakeDraft.target_start_date : undefined" @input="intakeDraft[field.key] = $event.target.value" />
           </template>
         </fieldset>
         <div v-if="editIntake" class="bc-edit-footer bc-no-print">
@@ -194,7 +175,6 @@ import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
 import '@maersk-global/mds-components-core/mc-input'
 import '@maersk-global/mds-components-core/mc-textarea'
-import '@maersk-global/mds-components-core/mc-checkbox'
 import { migrationTypes } from '../data/intakeOptions'
 import { regions, getAreasForRegion } from '../data/regionAreaMapping'
 import { getCountriesForAreas } from '../data/areaCountryMapping'
@@ -272,6 +252,10 @@ const intakeFields = [
   { key: 'target_end_date', label: 'Target end date', type: 'date' },
   { key: 'initial_rationale', label: 'Initial rationale' }
 ]
+const readOnlyIntakeFields = new Set(['project_name', 'migration_type', 'function_name', 'products', 'region', 'areas'])
+function isReadOnlyIntakeField(key) {
+  return readOnlyIntakeFields.has(key)
+}
 function resetIntake() {
   intakeDraft.value = Object.fromEntries(intakeFields.map(field => {
     const value = record.value?.intake?.[field.key]
@@ -287,15 +271,6 @@ const intakeEditOrder = [
 const visibleIntakeFields = computed(() => intakeEditOrder
   .map(key => intakeFields.find(field => field.key === key))
   .filter(field => field.key !== (intakeDraft.value.location_strategy_custom === 'Y' ? 'default_location_strategies' : 'custom_location_strategies')))
-const sourceCountryOptions = computed(() => choiceOptions('countries') || [])
-const allSourceCountriesSelected = computed(() =>
-  sourceCountryOptions.value.length > 0 &&
-  sourceCountryOptions.value.every(country => intakeDraft.value.countries?.includes(country))
-)
-const someSourceCountriesSelected = computed(() =>
-  !allSourceCountriesSelected.value &&
-  sourceCountryOptions.value.some(country => intakeDraft.value.countries?.includes(country))
-)
 function choiceOptions(key) {
   const draft = intakeDraft.value
   const choices = {
@@ -316,21 +291,6 @@ function displayOptions(key) {
   const values = Array.isArray(selected) ? selected : selected ? [selected] : []
   return [...choices.map(value => ({ value, label: value })),
     ...values.filter(value => !choices.includes(value)).map(value => ({ value, label: `${value} — unavailable, review required` }))]
-}
-function updateSourceCountriesSelectAll(event) {
-  const checked = event?.detail?.checked ?? event?.detail ?? event?.target?.checked
-  const current = intakeDraft.value.countries || []
-  intakeDraft.value.countries = checked
-    ? [...new Set([...current, ...sourceCountryOptions.value])]
-    : current.filter(country => !sourceCountryOptions.value.includes(country))
-}
-function invertSourceCountrySelection() {
-  const selected = new Set(intakeDraft.value.countries || [])
-  sourceCountryOptions.value.forEach(country => {
-    if (selected.has(country)) selected.delete(country)
-    else selected.add(country)
-  })
-  intakeDraft.value.countries = [...selected]
 }
 const intakeIssues = computed(() => {
   const issues = []
@@ -355,6 +315,7 @@ const intakeIssues = computed(() => {
   return issues
 })
 function changeIntakeChoice(key, event) {
+  if (isReadOnlyIntakeField(key)) return
   const control = event.currentTarget
   const value = Array.isArray(event.detail) ? event.detail.map(option => option.value) : event.detail?.value ?? control.value
   if (JSON.stringify(value) === JSON.stringify(intakeDraft.value[key])) return
