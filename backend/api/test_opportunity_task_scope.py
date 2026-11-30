@@ -1,5 +1,6 @@
 from django.test import TestCase
 from rest_framework.test import APIClient
+from api.models import ProjectAttributesAccess
 
 from api.models import (
     MigrationIntakeSubmission,

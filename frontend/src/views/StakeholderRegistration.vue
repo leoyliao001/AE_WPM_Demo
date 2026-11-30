@@ -1645,7 +1645,6 @@ watch(projectId, loadData, { immediate: true })
 
 .drawer-backdrop {
   animation: stakeholder-fade 0.16s ease-out both;
-  backdrop-filter: blur(2px);
   background: rgba(13, 35, 57, 0.42);
 }
 

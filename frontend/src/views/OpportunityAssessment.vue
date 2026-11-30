@@ -98,6 +98,39 @@
         @click="closeRestoreCatalogue(true)"
       />
     </mc-dialog>
+    <mc-dialog
+      :open="unlockReasonOpen"
+      heading="Unlock Opportunity Assessment?"
+      dimension="small"
+      showclosebutton
+      hasfooterslot
+      @closing="closeUnlockReason(false)"
+    >
+      <div class="oa-dialog-copy">
+        <p>Explain why this submitted Opportunity Assessment needs to be reopened.</p>
+        <label class="oa-dialog-label">
+          Unlock reason
+          <textarea v-model="unlockReason" rows="4" maxlength="2000" placeholder="Enter the reason for reopening..." />
+        </label>
+      </div>
+      <mc-button
+        slot="secondaryAction"
+        appearance="neutral"
+        variant="outlined"
+        fit="medium"
+        label="Cancel"
+        @click="closeUnlockReason(false)"
+      />
+      <mc-button
+        slot="primaryAction"
+        appearance="primary"
+        variant="filled"
+        fit="medium"
+        label="Unlock"
+        :disabled="!unlockReason.trim()"
+        @click="closeUnlockReason(true)"
+      />
+    </mc-dialog>
   </section>
 </template>
 
@@ -127,9 +160,17 @@ const modeSwitchFrom = ref('')
 const modeSwitchTo = ref('')
 const restoreCatalogueOpen = ref(false)
 const restoreCatalogueGroup = ref('')
+const unlockReasonOpen = ref(false)
+const unlockReason = ref('')
+const assessmentLocked = ref(false)
+const assessmentLockedBy = ref('')
+const assessmentMigrationRequestId = ref('')
+const assessmentLockPermissions = ref({ edit: true, lock: true, unlock: false })
 let frameDialogRequest = null
 let frameModeSwitchRequest = null
 let frameRestoreCatalogueRequest = null
+let frameStateRequestSeq = 0
+let frameUnlockRequest = null
 let revision = 0
 let loadSequence = 0
 const endpoint = computed(() => `/api/migration-dashboard/projects/${route.params.id}/opportunity-assessment/task-scope/`)
@@ -140,7 +181,10 @@ const backLabel = computed(() => route.query.from === 'toll-gates' ? 'Back to To
 useTopbarBackLink(backTo, backLabel)
 
 function buildDocument(data) {
-  const config = JSON.stringify(data).replace(/</g, '\\u003c')
+  const config = JSON.stringify({
+    ...data,
+    lockedAt: data.lockedAt || '',
+  }).replace(/</g, '\\u003c')
   const catalogueAdditions = JSON.stringify(data.catalogue_additions || []).replace(/</g, '\\u003c')
   const fpoApprover = escapeHtml(data.fpo_approver_email || 'Not assigned')
   let source = scopeTemplate
@@ -177,6 +221,10 @@ function buildDocument(data) {
       '<div id="catGroupNote" class="hidden" role="status"></div><section class="gfilters">'
     )
     .replace(/<button class="btn" onclick="history\.back\(\)">[\s\S]*?<\/button>/, '')
+    .replace(
+      '<footer class="foot"><span id="dirty"></span><span class="spacer"></span><button class="btn" id="reload">↻ Reload</button><button class="btn pri" id="save" disabled>Save</button></footer>',
+      '<footer class="foot"><span id="dirty"></span><span id="lockStatus"></span><span class="spacer"></span><button class="btn" id="reload">↻ Reload</button><button class="btn pri" id="save" disabled>Save</button><button class="btn" id="lock">Lock</button></footer>'
+    )
     .replace('setDirty(ok>0);render();', 'if(ok)setDirty(true);render();')
     .replace('$("save").onclick=()=>{localStorage.setItem(STORE,JSON.stringify(S));setDirty(false);toast("Saved")};', '')
     .replace('$("reload").onclick=()=>{if(dirty&&!confirm("Discard unsaved changes?"))return;load();setDirty(false);if(mode)setMode(mode)};', '')
@@ -184,6 +232,29 @@ function buildDocument(data) {
 const HOST_ORIGIN=parent.location.origin,requests=new Map();let requestSeq=0;
 function requestParent(action,payload){return new Promise((resolve,reject)=>{const id=++requestSeq;requests.set(id,{resolve,reject});parent.postMessage({type:"oa-scope-request",id,action,payload},HOST_ORIGIN)})}
 addEventListener("message",event=>{if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-scope-response")return;const pending=requests.get(event.data.id);if(!pending)return;requests.delete(event.data.id);event.data.error?pending.reject(new Error(event.data.error)):pending.resolve(event.data.data)});
+const OA_LOCKED=Boolean(window.OA_CONFIG.lockedAt);
+const oaLockButton=$("lock");
+if(oaLockButton){
+  const permissions=window.OA_CONFIG.permissions||{};
+  oaLockButton.textContent=OA_LOCKED?"Unlock":"Lock";
+  oaLockButton.hidden=OA_LOCKED?!permissions.unlock:!permissions.lock;
+  oaLockButton.onclick=()=>parent.postMessage({type:"oa-lock-click"},HOST_ORIGIN);
+}
+const oaLockStatus=$("lockStatus");
+if(oaLockStatus&&OA_LOCKED)oaLockStatus.textContent="Locked"+(window.OA_CONFIG.lockedBy?" by "+window.OA_CONFIG.lockedBy:"");
+addEventListener("message",event=>{
+  if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-state-request")return;
+  parent.postMessage({type:"oa-state-response",id:event.data.id,state:S},HOST_ORIGIN);
+});
+function enforceAssessmentLock(){
+  if(!OA_LOCKED)return;
+  document.querySelectorAll("button,input,select,textarea").forEach(control=>{
+    if(control.id==="reload"||control.id==="lock")return;
+    control.disabled=true;
+    control.setAttribute("aria-disabled","true");
+  });
+  document.querySelectorAll(".mcard,.ctab,.ctabx").forEach(control=>control.setAttribute("aria-disabled","true"));
+}
 const CATALOGUE_COUNTRIES=[...(window.OA_CONFIG.intake.catalogue_countries?.length?window.OA_CONFIG.intake.catalogue_countries:INTAKE.countries||[])];
 const SELECTED_CATALOGUE_PRODUCTS=new Set((INTAKE.catalogue_products?.length?INTAKE.catalogue_products:INTAKE.products?.length?INTAKE.products:[INTAKE.product]).map(product=>String(product||"").replace(/^General\s+/i,"").trim()).filter(Boolean));
 const baseRender=render;
@@ -216,9 +287,13 @@ function normalizeCatalogueGroupLabels(){
 }
 function availableCatalogueCountries(){const used=usedCatalogueCountries();return CATALOGUE_COUNTRIES.filter(country=>!used.has(country))}
 function openCountryAddPicker(anchor,available,callback){
-  pk.innerHTML=\`<div class="pklist">\${available.map(country=>\`<label><input type="checkbox" value="\${esc(country)}"> \${esc(country)}</label>\`).join("")}</div><div class="pkf"><button type="button" class="btn" id="pkX">Cancel</button><button type="button" class="btn pri" id="pkOk" disabled>Add</button></div>\`;
-  const boxes=[...pk.querySelectorAll(".pklist input")],ok=pk.querySelector("#pkOk");
-  boxes.forEach(box=>box.onchange=()=>{ok.disabled=!boxes.some(item=>item.checked)});
+  pk.innerHTML=\`<label class="all"><input type="checkbox" id="pkAll"> Select all</label><div class="pklist">\${available.map(country=>\`<label><input type="checkbox" value="\${esc(country)}"> \${esc(country)}</label>\`).join("")}</div><div class="pkf"><button type="button" class="btn" id="pkInvert">Invert selection</button><button type="button" class="btn" id="pkX">Cancel</button><button type="button" class="btn pri" id="pkOk" disabled>Add</button></div>\`;
+  const boxes=[...pk.querySelectorAll(".pklist input")],all=pk.querySelector("#pkAll"),ok=pk.querySelector("#pkOk");
+  const sync=()=>{all.checked=boxes.every(box=>box.checked);all.indeterminate=!all.checked&&boxes.some(box=>box.checked);ok.disabled=!boxes.some(box=>box.checked)};
+  all.onchange=()=>{boxes.forEach(box=>box.checked=all.checked);sync()};
+  boxes.forEach(box=>box.onchange=sync);
+  pk.querySelector("#pkInvert").onclick=()=>{boxes.forEach(box=>box.checked=!box.checked);sync()};
+  sync();
   pk.classList.remove("hidden");
   const rect=anchor.getBoundingClientRect(),height=pk.offsetHeight;
   pk.style.left=Math.max(8,Math.min(rect.left,innerWidth-262))+"px";
@@ -427,11 +502,13 @@ $("file").onchange=event=>{
   reader.readAsText(file);
 };
 if(mode)render();
+enforceAssessmentLock();
 `
   const styles = `
 <style>
 html,body{height:100%;letter-spacing:0}main{padding-bottom:82px}.mcard,.builder,.placeholder{border-radius:8px}.grid{max-height:calc(100vh - 420px);min-height:180px}.bbody.multi-product{grid-template-columns:repeat(5,minmax(0,1fr)) auto}.bbody .f{min-width:0}.foot{flex-wrap:wrap}.bar h1{font-size:18px}.mcard:focus-visible,.btn:focus-visible{outline:2px solid #0073ab;outline-offset:3px}.toast{max-width:calc(100vw - 24px);white-space:normal;overflow-wrap:anywhere}.gfilters .f{min-width:0}.f select,.ctry,.fbtn{max-width:100%}.mbody{min-width:0}.mbody b{overflow-wrap:anywhere}
 .catcountry{display:none;align-items:flex-end;gap:10px;flex-wrap:wrap;margin:10px 0;padding:10px 12px;border:1px solid var(--l);border-radius:8px;background:#fbfcfd}.catcountry.show{display:flex}.catcountry .fbtn{width:260px}.catcountry .btn{height:40px;margin:0 0 19px}.countryStats{display:none;color:#344054}.selectorStats{margin-left:auto;padding:0 12px 19px 24px;grid-template-columns:repeat(4,max-content);gap:8px 22px;align-items:center;font-size:12px}.selectorStats.show{display:grid}.countryStats b{color:#101828}.tabrow{display:flex;align-items:flex-end;margin:0 0 10px;border-bottom:1px solid var(--l)}.ctabs{display:none;gap:4px;min-width:0;overflow:auto}.ctabs.show{display:flex}.ctab{border:0;background:#fff;border-bottom:3px solid transparent;padding:8px 14px;font-weight:700;color:var(--mut);cursor:pointer;white-space:nowrap}.ctab.on{color:var(--b);border-bottom-color:var(--b)}.ctabx{margin-left:8px;border:0;background:transparent;color:#667085;font-weight:800;cursor:pointer;padding:0 2px}.ctabx:hover{color:var(--err)}.countryLocked{display:block;background:var(--ro);color:#667085;padding:8px;min-height:32px}#catGroupNote{margin:0 0 10px;padding:9px 12px;background:#f7f9fb;border:1px solid var(--l);border-radius:7px;color:#475467;font-size:12px}
+.picker .pkf{flex-wrap:wrap}.picker .pkf #pkInvert{margin-right:auto}.picker .all{font-weight:700;border-bottom:1px solid var(--l);border-radius:0;margin-bottom:4px;padding-bottom:7px}
 @media(max-width:1000px){main{padding:12px 14px 90px}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.bbody,.bbody.multi-product{grid-template-columns:repeat(2,minmax(0,1fr))}.grid{max-height:55vh}.ctx .src{margin-left:0}.bar{gap:8px}.bar .spacer{flex-basis:100%}}
 @media(max-width:600px){.method{grid-template-columns:minmax(0,1fr);gap:10px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{min-width:0;padding:9px}.tile .lbl{overflow-wrap:anywhere}.ctx{gap:8px 14px}.ctx span{overflow-wrap:anywhere;max-width:100%}.gfilters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.gfilters .f select{width:100%}.selbar{flex-wrap:wrap}.bbody,.bbody.multi-product{grid-template-columns:minmax(0,1fr)}.foot{padding:10px 14px}.lock{overflow-wrap:anywhere}.bar .chip{max-width:100%;overflow-wrap:anywhere}.pager{flex-wrap:wrap}.mcard{padding:12px}.mnum{width:26px;height:26px}.mbody b{font-size:13px}}
 </style>`
@@ -508,6 +585,74 @@ function closeRestoreCatalogue(confirmed) {
   }, location.origin)
 }
 
+function closeUnlockReason(confirmed) {
+  if (!confirmed) {
+    unlockReasonOpen.value = false
+    unlockReason.value = ''
+    return
+  }
+  if (!unlockReason.value.trim()) return
+  unlockReasonOpen.value = false
+  void submitLockAction('unlock', unlockReason.value.trim())
+  unlockReason.value = ''
+}
+
+function openUnlockReason() {
+  unlockReason.value = ''
+  unlockReasonOpen.value = true
+}
+
+async function submitLockAction(action, reason = '') {
+  if (saving.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    const payload = {
+      action,
+      revision,
+      migration_request_id: assessmentMigrationRequestId.value,
+    }
+    if (action === 'unlock') payload.reason = reason
+    if (action === 'lock') payload.state = await getFrameState()
+    const { data } = await axios.post(endpoint.value, payload)
+    revision = data.revision
+    assessmentLocked.value = Boolean(data.lockedAt)
+    assessmentLockedBy.value = data.lockedBy || ''
+    assessmentMigrationRequestId.value = data.migration_request_id || ''
+    assessmentLockPermissions.value = data.permissions || { edit: true, lock: true, unlock: false }
+    dirty.value = false
+    documentSource.value = buildDocument(data)
+    frameKey.value += 1
+  } catch (failure) {
+    error.value = failure.response?.data?.error || failure.message || 'Unable to update the assessment lock.'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function getFrameState() {
+  return new Promise((resolve, reject) => {
+    const frame = scopeFrame.value?.contentWindow
+    if (!frame) {
+      reject(new Error('Assessment is not ready.'))
+      return
+    }
+    const id = ++frameStateRequestSeq
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener('message', handler)
+      reject(new Error('Unable to read the assessment state.'))
+    }, 3000)
+    const handler = event => {
+      if (event.source !== frame || event.data?.type !== 'oa-state-response' || event.data.id !== id) return
+      window.clearTimeout(timeout)
+      window.removeEventListener('message', handler)
+      resolve(event.data.state)
+    }
+    window.addEventListener('message', handler)
+    frame.postMessage({ type: 'oa-state-request', id }, location.origin)
+  })
+}
+
 async function loadAssessment() {
   const sequence = ++loadSequence
   loading.value = true
@@ -516,6 +661,10 @@ async function loadAssessment() {
     const { data } = await axios.get(endpoint.value)
     if (sequence !== loadSequence) return
     revision = data.revision
+    assessmentMigrationRequestId.value = data.migration_request_id || ''
+    assessmentLocked.value = Boolean(data.lockedAt)
+    assessmentLockedBy.value = data.lockedBy || ''
+    assessmentLockPermissions.value = data.permissions || { edit: true, lock: true, unlock: false }
     dirty.value = false
     documentSource.value = buildDocument(data)
     frameKey.value += 1
@@ -530,6 +679,11 @@ async function loadAssessment() {
 async function onMessage(event) {
   if (event.source !== scopeFrame.value?.contentWindow || event.origin !== location.origin) return
   const message = event.data
+  if (message?.type === 'oa-lock-click') {
+    if (assessmentLocked.value) openUnlockReason()
+    else void submitLockAction('lock')
+    return
+  }
   if (message?.type === 'oa-scope-dirty') {
     dirty.value = Boolean(message.dirty)
     return
@@ -613,6 +767,8 @@ watch(() => route.params.id, () => {
 <style scoped>
 .oa-page { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; background: #fff; }
 .oa-frame { flex: 1; width: 100%; min-height: 0; border: 0; }
+.oa-dialog-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+.oa-dialog-label textarea { border: 1px solid #cbd5df; border-radius: 6px; font: inherit; padding: 10px; resize: vertical; }
 .oa-status { padding: 10px 24px; background: #e1effa; color: #005a87; font-size: 13px; }
 .oa-error { padding: 20px 24px; color: #b42318; }
 .oa-error button { margin-right: 16px; padding: 6px 12px; cursor: pointer; }

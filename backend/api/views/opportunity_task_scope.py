@@ -10,7 +10,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from api.models import MigrationIntakeSubmission, OpportunityAssessment, OpportunityAssessmentScope, ServiceCatalogue, StakeholderRegistration
-from api.permissions.attributes_access import get_request_email
+from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
 from api.services.opportunity_assessment_fte import FREQUENCIES, calculate_task_fte
 from api.services.intake_options import INTAKE_OPTIONS
 from api.views.opportunity_assessment import _build_setup_context, _deny_unless_requestor, _get_project, _parse_number
@@ -30,6 +30,12 @@ OPTIONS = {
     "freq": {"", *FREQUENCIES}, "mgsc": {"", "Yes", "No"},
     "exc": {"", "Language Barrier", "Legal Issues", "Already in GSC"},
 }
+
+
+def _migration_manager_emails(project, registration):
+    if registration is None:
+        return []
+    return _assigned_role_emails(registration, "migration_manager")
 
 
 def _catalogue_countries(project):
@@ -229,27 +235,73 @@ def opportunity_task_scope(request, project_id):
     project = _get_project(project_id)
     if project is None:
         return Response({"error": "Project not found."}, status=404)
-    denied = _deny_unless_requestor(request, project)
-    if denied is not None:
-        return denied
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required. Missing SSO email."}, status=401)
+    super_admin = is_super_admin(email)
+    registration_for_access = StakeholderRegistration.objects.filter(project=project).first()
+    migration_managers = set(_migration_manager_emails(project, registration_for_access))
+    if normalize_email(project.requestor) != email and not super_admin and email not in migration_managers:
+        return Response({"error": "Only the original requestor, assigned Migration Manager, or a Super Admin can open this assessment."}, status=403)
     setup = _build_setup_context(project)
     if request.method == "POST":
         if request.data.get("migration_request_id") != project.migration_request_id:
             return Response({"error": "migration_request_id does not match this project."}, status=400)
-        try:
-            state = _validate_state(request.data.get("state"), project)
-        except (ValueError, TypeError) as error:
-            return Response({"error": str(error)}, status=400)
+        action = str(request.data.get("action") or "save").strip().lower()
+        if action not in {"save", "lock", "unlock"}:
+            return Response({"error": "Unsupported opportunity assessment action."}, status=400)
+        if action in {"save", "lock"} and normalize_email(project.requestor) != email and not super_admin:
+            return Response({"error": "Only the original requestor or a Super Admin can edit and lock this assessment."}, status=403)
+        if action in {"save", "lock"}:
+            try:
+                state = _validate_state(request.data.get("state"), project)
+            except (ValueError, TypeError) as error:
+                return Response({"error": str(error)}, status=400)
         with transaction.atomic():
             MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
             scope, _created = OpportunityAssessmentScope.objects.get_or_create(project=project)
             if request.data.get("revision") != scope.revision:
                 return Response({"error": "This assessment was changed by another user. Reload before saving."}, status=409)
-            _sync_rows(project, state, setup)
-            scope.state = state
-            scope.revision += 1
-            scope.updated_by = get_request_email(request)
-            scope.save()
+            registration = StakeholderRegistration.objects.filter(project=project).first()
+            super_admin = is_super_admin(email)
+            migration_managers = set(_migration_manager_emails(project, registration))
+            can_unlock = super_admin or email in migration_managers
+            if action == "unlock":
+                if not can_unlock:
+                    return Response({"error": "Only the assigned Migration Manager or a Platform Super Admin can unlock this assessment."}, status=403)
+                if not scope.locked_at:
+                    return Response({"error": "Opportunity Assessment is already unlocked."}, status=409)
+                reason = str(request.data.get("reason") or "").strip()
+                if not reason:
+                    return Response({"error": "An unlock reason is required."}, status=400)
+                if len(reason) > 2000:
+                    return Response({"error": "The unlock reason must be 2000 characters or fewer."}, status=400)
+                unlock_history = list(scope.unlock_history or [])
+                unlock_history.append({
+                    "reason": reason,
+                    "unlockedAt": timezone.now().isoformat(),
+                    "by": email,
+                })
+                scope.locked_at = None
+                scope.locked_by = ""
+                scope.unlock_history = unlock_history
+                scope.revision += 1
+                scope.updated_by = email
+                scope.save(update_fields=["locked_at", "locked_by", "unlock_history", "revision", "updated_by", "updated_at"])
+                state = scope.state if isinstance(scope.state, dict) else _initial_state(project)
+            else:
+                if action == "save" and scope.locked_at:
+                    return Response({"error": "Opportunity Assessment is locked. Unlock it before editing."}, status=409)
+                if action == "lock" and not state.get("mode"):
+                    return Response({"error": "Select a scoping method before locking."}, status=400)
+                _sync_rows(project, state, setup)
+                scope.state = state
+                scope.revision += 1
+                scope.updated_by = email
+                if action == "lock":
+                    scope.locked_at = timezone.now()
+                    scope.locked_by = email
+                scope.save()
     else:
         scope = OpportunityAssessmentScope.objects.filter(project=project).first()
         state = scope.state if scope else _initial_state(project)
@@ -257,9 +309,23 @@ def opportunity_task_scope(request, project_id):
         "team_members", "assignments"
     ).first()
     fpo_approvers = _assigned_role_emails(registration, "fpo")
+    super_admin = is_super_admin(email)
+    migration_managers = set(_migration_manager_emails(project, registration))
+    can_edit_and_lock = normalize_email(project.requestor) == email or super_admin
+    permissions = {
+        "edit": not bool(scope.locked_at) and can_edit_and_lock,
+        "lock": not bool(scope.locked_at) and can_edit_and_lock,
+        "unlock": bool(scope.locked_at) and (super_admin or email in migration_managers),
+        "migrationManager": email in migration_managers,
+        "superAdmin": super_admin,
+    }
     return Response({
         "migration_request_id": project.migration_request_id,
         "state": state, "revision": scope.revision if scope else 0,
+        "lockedAt": scope.locked_at.isoformat() if scope.locked_at else "",
+        "lockedBy": scope.locked_by,
+        "unlockHistory": scope.unlock_history or [],
+        "permissions": permissions,
         "fpo_approver_email": fpo_approvers[0] if len(fpo_approvers) == 1 else "",
         "catalogue_requests": catalogue_request_reminders(project),
         "catalogue_additions": _catalogue_additions(),

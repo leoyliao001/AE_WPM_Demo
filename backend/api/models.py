@@ -633,6 +633,9 @@ class OpportunityAssessmentScope(models.Model):
     revision = models.PositiveIntegerField(default=0)
     updated_by = models.CharField(max_length=254, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.CharField(max_length=254, blank=True, default="")
+    unlock_history = models.JSONField(default=list)
 
     class Meta:
         db_table = "opportunity_assessment_scope"
