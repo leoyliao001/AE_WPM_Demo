@@ -98,12 +98,24 @@
           <article><h3>Out of scope</h3><p class="bc-source-text">{{ record.scope?.outOfScope || 'Not provided' }}</p></article>
           <article><h3>Assumptions</h3><p class="bc-source-text">{{ record.scope?.assumptions || 'Not provided' }}</p></article>
         </div>
-        <div class="bc-capacity"><span>Final project headcount</span><strong>{{ record.scope?.finalProjectFte ?? '—' }} <small>FTE</small></strong><span>Owned and locked in Scope</span></div>
-        <div class="bc-capacity"><span>Migratable FTE</span><strong>{{ record.scope?.migratableFteConfirmed ? record.scope.migratableFte : '—' }} <small>FTE</small></strong><span>{{ record.scope?.migratableFteConfirmed ? 'Manually confirmed in Scope' : 'Manual confirmation pending in Scope' }}</span></div>
-        <p class="bc-note">Migratable FTE is an independently confirmed Scope total. Financial calculations continue to use locked Final FTE by job level.</p>
-        <div class="bc-scroll bc-headcount-scroll"><table class="bc-headcount-table"><caption>Locked Scope headcount</caption><thead><tr><th scope="col">Job level</th><th scope="col">Final FTE</th></tr></thead>
-          <tbody><tr v-for="line in record.scope?.lines || []" :key="line.jobLevel"><th scope="row">{{ line.jobLevel }}</th><td>{{ line.finalFte ?? '—' }}</td></tr></tbody>
-        </table></div>
+        <div class="bc-headcount-overview">
+          <article class="bc-headcount-stat">
+            <span>Final project headcount</span>
+            <strong>{{ record.scope?.finalProjectFte ?? '—' }} <small>FTE</small></strong>
+            <p>Owned and locked in Scope</p>
+          </article>
+          <article class="bc-headcount-stat">
+            <span>Migratable FTE</span>
+            <strong>{{ record.scope?.migratableFteConfirmed ? record.scope.migratableFte : '—' }} <small>FTE</small></strong>
+            <p>{{ record.scope?.migratableFteConfirmed ? 'Manually confirmed in Scope' : 'Manual confirmation pending in Scope' }}</p>
+          </article>
+          <div class="bc-headcount-table-wrap">
+            <div class="bc-scroll"><table class="bc-headcount-table"><caption>Locked Scope headcount</caption><thead><tr><th scope="col">Job level</th><th scope="col">Final FTE</th></tr></thead>
+              <tbody><tr v-for="line in record.scope?.lines || []" :key="line.jobLevel"><th scope="row">{{ line.jobLevel }}</th><td>{{ line.finalFte ?? '—' }}</td></tr></tbody>
+            </table></div>
+          </div>
+          <p class="bc-headcount-note">Migratable FTE is an independently confirmed Scope total. Financial calculations continue to use locked Final FTE by job level.</p>
+        </div>
         <details class="bc-no-print"><summary>Scope audit log</summary><pre>{{ JSON.stringify(record.scope?.auditLog || [], null, 2) }}</pre></details>
       </section>
 
