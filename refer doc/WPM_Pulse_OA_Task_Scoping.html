@@ -175,7 +175,7 @@ const CAT=[["Ocean","OtC","Order Management","Cancel Order","Blank Cancel for ET
 const STORE="wpm_oa_scope_v3_"+MIGRATION_ID;
 // Pre-populated from the project intake form (sample values)
 const INTAKE={region:"APA",area:"South East Asia",product:"LCL",owner:"Shirley Figueroa",countries:["Indonesia","Malaysia","Philippines","Singapore","Thailand","Vietnam"]};
-const COUNTRIES=INTAKE.countries;
+const COUNTRIES=INTAKE.catalogue_countries?.length?INTAKE.catalogue_countries:INTAKE.countries||[];
 const NOT_IN_CATALOGUE="__not_in_catalogue__";
 const LOCATIONS=["Manila","Pune","Mumbai","Chengdu","Ho Chi Minh City"],DEFAULT_LOC="Manila"; // default from Location Strategy
 const PER_MONTH={Daily:21,Weekly:4.33,Monthly:1,Quarterly:1/3,Yearly:1/12,"Ad hoc":1};
@@ -309,13 +309,12 @@ const pk=document.createElement("div");pk.className="picker hidden";document.bod
 const closePicker=()=>pk.classList.add("hidden");
 function openPicker(anchor,cur,cb){
   const set=new Set(splitC(cur));
-  pk.innerHTML=`<label class="all"><input type="checkbox" id="pkAll"> All countries</label><div class="pklist">${COUNTRIES.map(c=>`<label><input type="checkbox" value="${esc(c)}" ${set.has(c)?"checked":""}> ${esc(c)}</label>`).join("")}</div><div class="pkf"><button class="btn" id="pkX">Cancel</button><button class="btn pri" id="pkOk">Apply</button></div>`;
+  pk.innerHTML=`<label class="all"><input type="checkbox" id="pkAll"> All countries</label><div class="pklist">${COUNTRIES.map(c=>`<label><input type="checkbox" value="${esc(c)}" ${set.has(c)?"checked":""}> ${esc(c)}</label>`).join("")}</div><div class="pkf"><button class="btn pri" id="pkOk">Apply</button></div>`;
   const boxes=[...pk.querySelectorAll(".pklist input")],all=pk.querySelector("#pkAll"),ok=pk.querySelector("#pkOk");
   const sync=()=>{all.checked=boxes.every(b=>b.checked);all.indeterminate=!all.checked&&boxes.some(b=>b.checked);ok.disabled=!boxes.some(b=>b.checked)};
   all.onchange=()=>{boxes.forEach(b=>b.checked=all.checked);sync()};boxes.forEach(b=>b.onchange=sync);sync();
   pk.classList.remove("hidden");const r=anchor.getBoundingClientRect(),h=pk.offsetHeight;
   pk.style.left=Math.max(8,Math.min(r.left,innerWidth-262))+"px";pk.style.top=(r.bottom+h+8>innerHeight?Math.max(8,r.top-h-4):r.bottom+4)+"px";
-  pk.querySelector("#pkX").onclick=closePicker;
   ok.onclick=()=>{const v=boxes.filter(b=>b.checked).map(b=>b.value);cb(v.length===COUNTRIES.length?"All":v.join("; "));closePicker()};
 }
 document.addEventListener("mousedown",e=>{if(!pk.classList.contains("hidden")&&!pk.contains(e.target)&&!e.target.closest(".ctry,.fbtn"))closePicker()});
