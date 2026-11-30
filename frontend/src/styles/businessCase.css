@@ -110,6 +110,10 @@ ul.bc-error, ul.bc-warning { padding-left: 34px; }
 .bc-workspace .bc-capacity strong { color: var(--bc-blue-ink); font-size: 32px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .bc-workspace .bc-capacity small { font-size: 14px; font-weight: 400; color: var(--bc-muted); }
 .bc-workspace .bc-scroll { min-width: 0; }
+.bc-workspace .bc-headcount-scroll { max-width: 560px; margin-top: 8px; }
+.bc-workspace .bc-headcount-table { table-layout: fixed; width: 100%; }
+.bc-workspace .bc-headcount-table th:first-child { text-align: left; width: 58%; }
+.bc-workspace .bc-headcount-table thead th:last-child, .bc-workspace .bc-headcount-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .bc-workspace table { font-size: 14px; }
 .bc-workspace th { background: #f5f7f9; color: #536574; font-size: 12px; font-weight: 500; }
 .bc-workspace td { color: var(--bc-ink); }
