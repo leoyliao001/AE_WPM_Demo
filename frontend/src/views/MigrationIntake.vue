@@ -107,34 +107,28 @@
                 <div>
                   <span class="area-panel-title">Area<RequiredMark /></span>
                   <p class="area-panel-desc">
-                    Select one or more areas. Options are filtered by region.
+                      Select one area. Options are filtered by region.
                   </p>
                 </div>
-                <mc-tag
-                  v-if="form.areas.length"
-                  appearance="info"
-                  fit="small"
-                  :label="`${form.areas.length} selected`"
-                />
               </div>
 
-              <mc-checkbox-group
+                <mc-radio-group
                 :key="`areas-${form.region}`"
                 legend="Area"
                 hiddenlegend
                 orientation="vertical"
                 name="areas"
-                :value.prop="areaCheckboxValue"
+                  :value.prop="areaRadioValue"
                 @change="onAreasChange"
               >
-                <mc-checkbox
+                  <mc-radio
                   v-for="area in filteredAreas"
                   :key="area"
                   name="areas"
                   :value="area"
                   :label="area"
                 />
-              </mc-checkbox-group>
+                </mc-radio-group>
             </div>
 
             <div v-if="form.areas.length" class="country-panel">
@@ -161,6 +155,24 @@
                 width="full-width"
                 @input="onCountryFilterInput"
               />
+
+              <div class="country-selection-actions">
+                <mc-checkbox
+                  name="country-select-all"
+                  label="Select all"
+                  :checked.prop="allVisibleCountriesSelected"
+                  :indeterminate.prop="someVisibleCountriesSelected"
+                  @change="onVisibleCountriesSelectAllChange"
+                />
+                <mc-button
+                  type="button"
+                  appearance="neutral"
+                  variant="outlined"
+                  fit="small"
+                  label="Invert selection"
+                  @click="invertVisibleCountries"
+                />
+              </div>
 
               <mc-checkbox-group
                 :key="`countries-${form.areas.join('|')}`"
@@ -771,6 +783,8 @@ import '@maersk-global/mds-components-core/mc-select'
 import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-checkbox'
 import '@maersk-global/mds-components-core/mc-checkbox-group'
+import '@maersk-global/mds-components-core/mc-radio'
+import '@maersk-global/mds-components-core/mc-radio-group'
 import '@maersk-global/mds-components-core/mc-textarea'
 import '@maersk-global/mds-components-core/mc-notification'
 import '@maersk-global/mds-components-core/mc-dialog'
@@ -795,6 +809,15 @@ const visibleCountries = computed(() => {
   return options.filter((country) => country.toLowerCase().includes(query))
 })
 
+const allVisibleCountriesSelected = computed(() =>
+  visibleCountries.value.length > 0 &&
+  visibleCountries.value.every((country) => form.countries.includes(country))
+)
+const someVisibleCountriesSelected = computed(() =>
+  !allVisibleCountriesSelected.value &&
+  visibleCountries.value.some((country) => form.countries.includes(country))
+)
+
 const visibleLanguages = computed(() => {
   const query = languageFilter.value.trim().toLowerCase()
   if (!query) return languageOptions
@@ -804,7 +827,7 @@ const visibleLanguages = computed(() => {
 const defaultLocationStrategyOptions = computed(() =>
   getDefaultLocationStrategiesForAreas(form.areas)
 )
-const areaCheckboxValue = computed(() => [...form.areas])
+const areaRadioValue = computed(() => form.areas[0] || '')
 const defaultLocationStrategiesCheckboxValue = computed(() =>
   form.locationStrategyCustom ? [] : [...form.defaultLocationStrategies]
 )
@@ -1084,7 +1107,7 @@ const onSelect = (field, event) => {
 
 const onAreasChange = (event) => {
   const value = event?.detail ?? event?.currentTarget?.value ?? event?.target?.value
-  form.areas = Array.isArray(value) ? [...value] : []
+  form.areas = typeof value === 'string' && value ? [value] : []
   if (!form.areas.length) {
     resetLocationStrategyState()
     return
@@ -1107,6 +1130,39 @@ const onLanguageFilterInput = (event) => {
 
 const onCountryFilterInput = (event) => {
   countryFilter.value = readEventValue(event)
+}
+
+const onVisibleCountriesSelectAllChange = (event) => {
+  const checked = event?.detail?.checked ?? event?.detail ?? event?.target?.checked
+  if (checked) {
+    form.countries = [...new Set([...form.countries, ...visibleCountries.value])]
+  } else {
+    form.countries = form.countries.filter(
+      (country) => !visibleCountries.value.includes(country)
+    )
+  }
+  syncLocationStrategyAfterCountryChange()
+}
+
+const invertVisibleCountries = () => {
+  if (!visibleCountries.value.length) return
+  const selected = new Set(form.countries)
+  visibleCountries.value.forEach((country) => {
+    if (selected.has(country)) {
+      selected.delete(country)
+    } else {
+      selected.add(country)
+    }
+  })
+  form.countries = [...selected]
+  syncLocationStrategyAfterCountryChange()
+}
+
+const syncLocationStrategyAfterCountryChange = () => {
+  form.countries = filterValidCountries(form.areas, form.countries)
+  if (!form.locationStrategyCustom) {
+    syncDefaultLocationStrategies()
+  }
 }
 
 const onCountriesChange = (event) => {
@@ -1902,6 +1958,14 @@ onMounted(loadDraft)
   color: var(--mds_brand_appearance_neutral_weak_text-color, #6c757d);
   font-size: 13px;
   margin: 0;
+}
+
+.country-selection-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
   text-align: center;
 }
 

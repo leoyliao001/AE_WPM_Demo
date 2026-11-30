@@ -21,9 +21,8 @@
         <div class="section-heading">
           <div>
             <p class="eyebrow eyebrow--dark">Explore the hub</p>
-            <h2 id="explore-heading">Everything you need, in one place</h2>
+            <h2 id="explore-heading">Everything you need, in one place.</h2>
           </div>
-          <p class="section-note">Qualify, place, migrate and prove value: every migration, one standard.</p>
         </div>
 
         <div class="explore-carousel">
