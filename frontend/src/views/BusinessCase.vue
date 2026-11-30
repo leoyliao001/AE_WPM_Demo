@@ -66,7 +66,31 @@
         <p v-if="editIntake" class="bc-note bc-no-print">Selections follow Migration Intake. Search is available for functions and multi-select fields; unavailable existing values are marked for review.</p>
         <fieldset v-if="editIntake && editable" :disabled="blocked" class="bc-fields bc-fields--columns bc-intake-fields bc-no-print">
           <template v-for="field in visibleIntakeFields" :key="field.key">
-            <mc-multi-select v-if="field.list" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
+            <div v-if="field.key === 'countries'" class="bc-source-countries">
+              <mc-multi-select :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
+                <mc-option v-for="option in displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
+              </mc-multi-select>
+              <div class="bc-source-countries__actions">
+                <mc-checkbox
+                  name="source-countries-select-all"
+                  label="Select all"
+                  :checked.prop="allSourceCountriesSelected"
+                  :indeterminate.prop="someSourceCountriesSelected"
+                  :disabled="blocked || !sourceCountryOptions.length"
+                  @change="updateSourceCountriesSelectAll"
+                />
+                <mc-button
+                  type="button"
+                  appearance="neutral"
+                  variant="outlined"
+                  fit="small"
+                  label="Invert selection"
+                  :disabled="blocked || !sourceCountryOptions.length"
+                  @click="invertSourceCountrySelection"
+                />
+              </div>
+            </div>
+            <mc-multi-select v-else-if="field.list" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
               <mc-option v-for="option in displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
             </mc-multi-select>
             <mc-select v-else-if="choiceOptions(field.key) || field.key === 'location_strategy_custom'" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" :listsearch="field.key === 'function_name'" fit="medium" width="full-width" optionsheight="320px" :placeholder="`Select ${field.label.toLowerCase()}`" @optionselected="changeIntakeChoice(field.key, $event)">
@@ -170,6 +194,7 @@ import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
 import '@maersk-global/mds-components-core/mc-input'
 import '@maersk-global/mds-components-core/mc-textarea'
+import '@maersk-global/mds-components-core/mc-checkbox'
 import { migrationTypes } from '../data/intakeOptions'
 import { regions, getAreasForRegion } from '../data/regionAreaMapping'
 import { getCountriesForAreas } from '../data/areaCountryMapping'
@@ -262,6 +287,15 @@ const intakeEditOrder = [
 const visibleIntakeFields = computed(() => intakeEditOrder
   .map(key => intakeFields.find(field => field.key === key))
   .filter(field => field.key !== (intakeDraft.value.location_strategy_custom === 'Y' ? 'default_location_strategies' : 'custom_location_strategies')))
+const sourceCountryOptions = computed(() => choiceOptions('countries') || [])
+const allSourceCountriesSelected = computed(() =>
+  sourceCountryOptions.value.length > 0 &&
+  sourceCountryOptions.value.every(country => intakeDraft.value.countries?.includes(country))
+)
+const someSourceCountriesSelected = computed(() =>
+  !allSourceCountriesSelected.value &&
+  sourceCountryOptions.value.some(country => intakeDraft.value.countries?.includes(country))
+)
 function choiceOptions(key) {
   const draft = intakeDraft.value
   const choices = {
@@ -282,6 +316,21 @@ function displayOptions(key) {
   const values = Array.isArray(selected) ? selected : selected ? [selected] : []
   return [...choices.map(value => ({ value, label: value })),
     ...values.filter(value => !choices.includes(value)).map(value => ({ value, label: `${value} — unavailable, review required` }))]
+}
+function updateSourceCountriesSelectAll(event) {
+  const checked = event?.detail?.checked ?? event?.detail ?? event?.target?.checked
+  const current = intakeDraft.value.countries || []
+  intakeDraft.value.countries = checked
+    ? [...new Set([...current, ...sourceCountryOptions.value])]
+    : current.filter(country => !sourceCountryOptions.value.includes(country))
+}
+function invertSourceCountrySelection() {
+  const selected = new Set(intakeDraft.value.countries || [])
+  sourceCountryOptions.value.forEach(country => {
+    if (selected.has(country)) selected.delete(country)
+    else selected.add(country)
+  })
+  intakeDraft.value.countries = [...selected]
 }
 const intakeIssues = computed(() => {
   const issues = []

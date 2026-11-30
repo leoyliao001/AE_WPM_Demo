@@ -260,35 +260,48 @@
               <span><strong>{{ exceptionTaskCount }}</strong> distinct tasks</span>
               <small>All saved Opportunity Assessment rows (all Catalogue groups) · Migratable to GSC = No</small>
             </div>
-            <div class="table-scroll" tabindex="0" role="region" aria-label="Exceptions to migration by L2 and L3">
-              <table class="exception-table">
-                <thead>
-                  <tr><th scope="col">L2</th><th scope="col">L3</th><th scope="col">Tasks</th><th scope="col">Exception FTE</th><th scope="col">Exceptions</th></tr>
-                </thead>
-                <tbody>
-                  <tr v-for="group in exceptionGroups" :key="`${group.l2}::${group.l3}`">
-                    <td>{{ group.l2 || '—' }}</td>
-                    <td class="exception-l3">{{ group.l3 || '—' }}</td>
-                    <td>{{ group.tasks }}</td>
-                    <td><span :class="{ 'exception-fte': Number(group.exceptionFte) > 0 }">{{ Number(group.exceptionFte) > 0 ? formatNumber(Number(group.exceptionFte)) : '—' }}</span></td>
-                    <td>
-                      <div v-if="exceptionLabels(group).length" class="exception-tags">
-                        <span v-for="label in exceptionLabels(group)" :key="label" class="exception-tag">{{ label }}</span>
-                      </div>
-                      <span v-else class="exception-dash">—</span>
-                    </td>
-                  </tr>
-                  <tr v-if="!exceptionGroups.length"><td colspan="5" class="exception-empty">No Opportunity Assessment tasks are marked No.</td></tr>
-                </tbody>
-                <tfoot v-if="exceptionGroups.length">
-                  <tr>
-                    <th scope="row" colspan="2">Total</th>
-                    <td>{{ exceptionTaskCount }}</td>
-                    <td><span :class="{ 'exception-fte': exceptionTotal > 0 }">{{ exceptionTotal > 0 ? formatNumber(exceptionTotal) : '—' }}</span></td>
-                    <td></td>
-                  </tr>
-                </tfoot>
-              </table>
+            <div class="exception-layout">
+              <div class="table-scroll" tabindex="0" role="region" aria-label="Exceptions to migration by L2 and L3">
+                <table class="exception-table">
+                  <colgroup><col class="exception-column--l2" /><col class="exception-column--l3" /><col class="exception-column--tasks" /><col class="exception-column--fte" /></colgroup>
+                  <thead>
+                    <tr><th scope="col">L2</th><th scope="col">L3</th><th scope="col">Tasks</th><th scope="col">Exception FTE</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="group in exceptionGroups" :key="`${group.l2}::${group.l3}`">
+                      <td>{{ group.l2 || '—' }}</td>
+                      <td class="exception-l3">{{ group.l3 || '—' }}</td>
+                      <td>{{ group.tasks }}</td>
+                      <td><span :class="{ 'exception-fte': Number(group.exceptionFte) > 0 }">{{ Number(group.exceptionFte) > 0 ? formatNumber(Number(group.exceptionFte)) : '—' }}</span></td>
+                    </tr>
+                    <tr v-if="!exceptionGroups.length"><td colspan="4" class="exception-empty">No Opportunity Assessment tasks are marked No.</td></tr>
+                  </tbody>
+                  <tfoot v-if="exceptionGroups.length">
+                    <tr>
+                      <th scope="row" colspan="2">Total</th>
+                      <td>{{ exceptionTaskCount }}</td>
+                      <td><span :class="{ 'exception-fte': exceptionTotal > 0 }">{{ exceptionTotal > 0 ? formatNumber(exceptionTotal) : '—' }}</span></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <aside class="exception-reasons" aria-label="Exceptions">
+                <h3>Exceptions</h3>
+                <div v-if="exceptionReasons.length" class="exception-bubbles">
+                  <span
+                    v-for="reason in exceptionReasons"
+                    :key="reason.label"
+                    class="exception-bubble"
+                    :style="{ '--bubble-size': `${reason.bubbleSize}px` }"
+                    :aria-label="`${reason.label}: ${reason.groupCount} L2/L3 ${reason.groupCount === 1 ? 'group' : 'groups'}`"
+                    :title="`${reason.label} · ${reason.groupCount} L2/L3 ${reason.groupCount === 1 ? 'group' : 'groups'}`"
+                  >
+                    <span>{{ reason.label }}</span>
+                    <small>{{ reason.groupCount }}</small>
+                  </span>
+                </div>
+                <p v-else class="exception-reasons__empty">No exception reasons recorded.</p>
+              </aside>
             </div>
             <div class="reconciliation" :class="{ 'reconciliation--balanced': reconciled, 'reconciliation--gap': reconciliationGap !== null && !reconciled }">
               <mc-icon :icon="reconciled ? 'mi-check' : 'mi-chart-pie'" size="18" />
@@ -402,6 +415,20 @@ const opportunityAssessmentFte = computed(() => {
 })
 const exceptionGroups = computed(() => statement.value?.exceptionGroups || [])
 const exceptionTaskCount = computed(() => exceptionGroups.value.reduce((sum, group) => sum + Number(group.tasks || 0), 0))
+const exceptionReasons = computed(() => {
+  const reasonGroups = new Map()
+  for (const group of exceptionGroups.value) {
+    for (const label of String(group.exceptions || '').split(',').map((item) => item.trim()).filter(Boolean)) {
+      const key = label.toLowerCase()
+      const reason = reasonGroups.get(key) || { label, groupCount: 0 }
+      reason.groupCount += 1
+      reasonGroups.set(key, reason)
+    }
+  }
+  return [...reasonGroups.values()]
+    .map((reason) => ({ ...reason, bubbleSize: Math.min(104, 64 + (reason.groupCount - 1) * 10) }))
+    .sort((left, right) => right.groupCount - left.groupCount || left.label.localeCompare(right.label))
+})
 const lockedCount = computed(() => lines.value.filter((line) => line.lockedAt).length)
 const lockedTotal = computed(() => lines.value.filter((line) => line.lockedAt).reduce((sum, line) => sum + Number(line.finalFte), 0))
 const attachments = computed(() => statement.value?.attachments || [])
@@ -504,10 +531,6 @@ function sumField(key) {
 
 function formatNumber(value) {
   return Number(value).toLocaleString('en-GB', { maximumFractionDigits: 4 })
-}
-
-function exceptionLabels(group) {
-  return String(group.exceptions || '').split(',').map((label) => label.trim()).filter(Boolean)
 }
 
 function totalDisplay(key) {
@@ -882,28 +905,38 @@ table { width: 100%; border-collapse: collapse; text-align: left; }
 .section-description { color: var(--scope-muted); font-size: 12px; line-height: 1.7; margin: 12px 0 18px; }
 .count-badge { padding: 7px 10px; background: #f1f5f8; border: 1px solid #e8eef3; border-radius: 7px; font-size: 17px; font-weight: 600; white-space: nowrap; }
 .count-badge small { color: #8797a2; font-size: 9px; font-weight: 400; margin-left: 2px; }
-.exception-overview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 18px 0 14px; color: #42586b; font-size: 12px; }
+.exception-overview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; color: #42586b; font-size: 11px; }
 .exception-overview strong { color: #173a53; font-size: 14px; }
 .exception-overview__separator { color: #a7b3bd; }
 .exception-overview small { margin-left: auto; color: #8293a1; font-size: 10px; }
-.exception-card .table-scroll { max-height: 420px; overflow: auto; overscroll-behavior: contain; }
-.exception-table { width: 100%; min-width: 720px; border-collapse: separate; border-spacing: 0; }
-.exception-table thead th { position: sticky; top: 0; z-index: 1; background: #f2f5f8; color: #64788a; font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 11px 14px; text-align: left; text-transform: uppercase; }
+.exception-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, .7fr); align-items: stretch; gap: 14px; }
+.exception-card .table-scroll { max-height: 210px; overflow: auto; overscroll-behavior: contain; }
+.exception-table { width: 100%; min-width: 520px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.exception-column--l2 { width: 34%; }
+.exception-column--l3 { width: 34%; }
+.exception-column--tasks { width: 12%; }
+.exception-column--fte { width: 20%; }
+.exception-table thead th { position: sticky; top: 0; z-index: 1; background: #f2f5f8; color: #64788a; font-size: 9px; font-weight: 700; letter-spacing: .04em; padding: 9px 10px; text-align: left; text-transform: uppercase; }
 .exception-table thead th:first-child { border-radius: 7px 0 0 7px; }
 .exception-table thead th:last-child { border-radius: 0 7px 7px 0; }
-.exception-table tbody td, .exception-table tfoot th, .exception-table tfoot td { padding: 12px 14px; border-bottom: 1px solid #e9eef2; color: #33495b; font-size: 12px; text-align: left; vertical-align: middle; }
+.exception-table tbody td, .exception-table tfoot th, .exception-table tfoot td { padding: 8px 10px; border-bottom: 1px solid #e9eef2; color: #33495b; font-size: 11px; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
 .exception-table tbody tr:hover { background: #fafcfd; }
 .exception-table .exception-l3 { color: #183c56; font-weight: 650; }
-.exception-table th:nth-child(3), .exception-table td:nth-child(3) { text-align: center; width: 90px; }
-.exception-table th:nth-child(4), .exception-table td:nth-child(4) { text-align: right; width: 140px; font-variant-numeric: tabular-nums; }
+.exception-table th:nth-child(3), .exception-table td:nth-child(3) { text-align: center; font-variant-numeric: tabular-nums; }
+.exception-table th:nth-child(4), .exception-table td:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; }
 .exception-table tfoot th, .exception-table tfoot td { background: #f2f5f8; border-bottom: 0; color: #173a53; font-weight: 700; }
 .exception-table tfoot th:first-child { border-radius: 0 0 0 7px; text-align: left; }
 .exception-table tfoot td:last-child { border-radius: 0 0 7px 0; }
 .exception-table .exception-fte { color: #bd3227; font-weight: 700; }
-.exception-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.exception-tag { display: inline-flex; padding: 4px 9px; border: 1px solid #f1d2cf; border-radius: 999px; background: #fff3f1; color: #ad3026; font-size: 11px; font-weight: 600; line-height: 1.25; }
-.exception-dash { color: #8797a2; }
-.exception-empty { color: #8493a0 !important; padding: 24px 14px !important; text-align: center !important; }
+.exception-empty { color: #8493a0 !important; padding: 18px 10px !important; text-align: center !important; }
+.exception-reasons { min-width: 0; padding: 12px; border: 1px solid #e8eef3; border-radius: 8px; background: #f8fafc; }
+.exception-reasons h3 { margin: 0; color: #526c80; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.exception-bubbles { display: flex; min-height: 132px; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+.exception-bubble { display: flex; width: var(--bubble-size); height: var(--bubble-size); box-sizing: border-box; flex: 0 0 var(--bubble-size); align-items: center; justify-content: center; flex-direction: column; gap: 3px; padding: 8px; border: 1px solid #bed8e8; border-radius: 50%; background: #e7f2f8; color: #245572; text-align: center; font-size: 9px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.exception-bubble:nth-child(3n + 2) { border-color: #f1d6b7; background: #fff2df; color: #8a5a20; }
+.exception-bubble:nth-child(3n) { border-color: #efd0cf; background: #fff0ef; color: #9c3e38; }
+.exception-bubble small { font-size: 9px; font-variant-numeric: tabular-nums; opacity: .75; }
+.exception-reasons__empty { margin: 14px 0 4px; color: #8493a0; font-size: 10px; line-height: 1.5; }
 .reconciliation { display: flex; align-items: center; gap: 10px; background: #f5f8fa; border: 1px solid #e7edf2; border-radius: 7px; padding: 12px; margin-top: 16px; color: #6b8395; }
 .reconciliation strong { display: block; font-size: 11px; font-weight: 600; }
 .reconciliation span { display: block; font-size: 10px; line-height: 1.6; margin-top: 4px; }
@@ -972,6 +1005,8 @@ button:focus-visible, a:focus-visible, .table-scroll:focus-visible { outline: 2p
   .agreement-note { padding: 14px 18px; }
   .details-grid { grid-template-columns: 1fr; gap: 16px; margin-top: 16px; }
   .detail-card { padding: 20px; }
+  .exception-layout { grid-template-columns: 1fr; }
+  .exception-bubbles { min-height: 96px; }
   .readiness-bar { padding: 18px; }
   .readiness-steps { gap: 18px; }
   h2 { font-size: 16px; }

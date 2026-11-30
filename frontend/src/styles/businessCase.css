@@ -119,6 +119,8 @@ ul.bc-error, ul.bc-warning { padding-left: 34px; }
 .bc-workspace .bc-fields--columns { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 24px 0; }
 .bc-workspace .bc-intake-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 24px; }
 .bc-workspace .bc-intake-fields > * { min-width: 0; width: 100%; }
+.bc-workspace .bc-source-countries { display: flex; flex-direction: column; gap: 10px; min-width: 0; width: 100%; }
+.bc-workspace .bc-source-countries__actions { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
 .bc-workspace .bc-intake-wide { grid-column: 1 / -1; }
 .bc-workspace label { color: var(--bc-ink); font-size: 14px; font-weight: 400; }
 .bc-workspace :is(input, select, textarea) { box-sizing: border-box; color: var(--bc-ink); border-color: #b8c2ca; border-radius: var(--bc-radius); background: var(--bc-surface); padding: 12px; font-size: 14px; font-weight: 400; line-height: 1.5; }
