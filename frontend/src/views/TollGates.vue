@@ -349,7 +349,6 @@ const milestoneStateById = computed(() => {
     approvals: ganttStateById.value['hiring-request'] === 'complete' ? 'complete' : 'pending',
     gantt: ganttSaved.value ? 'complete' : 'pending',
     training: ganttStateById.value['neo-training'] === 'complete' ? 'complete' : 'pending',
-    golive: p.status === 'completed' ? 'complete' : 'pending'
   }
 })
 
@@ -474,7 +473,6 @@ const ARTEFACT_STAGES = [
     color: '#6dac39',
     items: [
       { label: 'Baseline & KPIs', source: 'baseline_kpis' },
-      { label: 'BAU Controls', source: 'bau_controls' },
       { label: 'Safety & Resilience', source: 'business_impact_analysis' },
       { label: 'Gantt', source: 'gantt' }
     ]
@@ -488,7 +486,7 @@ const ARTEFACT_STAGES = [
     color: '#2d8cff',
     items: [
       { label: 'Lessons Learnt', source: 'lessons_learnt' },
-      { label: 'Handover pack', source: 'golive' }
+      { label: 'Decisions & Agreements', source: 'bau_controls' }
     ]
   }
 ]
