@@ -35,8 +35,8 @@
               <section>
                 <h3>Project Team defaults and manual assignment</h3>
                 <ol>
-                  <li>People with Role=Member in Migration Team are added as Project Team defaults. You can also add a person manually with a full name and valid, unique email.</li>
-                  <li><strong>Migration Manager</strong> is initially selected from Migration Team records with Role=Manager; adjust the selection for this project if needed. Other stakeholder roles use this project's Project Team.</li>
+                  <li>Everyone in Migration Team is added as a Project Team default. You can also add a person manually with a full name and valid, unique email.</li>
+                  <li><strong>Migration Manager</strong> is initially selected from Migration Team records with Role=Manager. Super Admins can reassign Migration Manager from the full Project Team.</li>
                   <li>Select <strong>Save draft</strong> to persist changes. Adding people or changing selections locally is not a database save.</li>
                 </ol>
                 <p>A project supports up to 100 Project Team members. Unlock a person's assigned roles before removing them from the roster.</p>
@@ -188,7 +188,7 @@
               <span class="assignment-rule-note__label">Assignment rule</span>
               <strong>{{ activeRole.source === 'migration_team' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.assignmentRule ? `Assigned by ${activeRole.assignmentRule}` : 'Manually selected from the Project Team' }}</strong>
               <small v-if="activeRole.assignmentRule">The assigning person must already be assigned and locked in the specified role.</small>
-              <small v-else-if="activeRole.source === 'migration_team'">Choose the Manager records to use for this project. Changes here do not modify Migration Team.</small>
+              <small v-else-if="activeRole.source === 'migration_team'">Choose the Migration Team Managers to use for this project. Super Admins can switch to Project Team candidates; changes here do not modify Migration Team.</small>
               <small v-else>Any authorized project editor can assign this role from the Project Team.</small>
             </div>
             <div v-if="!canEditActiveRole" class="assignment-readonly-note">You can view this role, but only a locked {{ activeRole.assignmentRule }} can change its assignment.</div>
@@ -207,8 +207,15 @@
             <template v-else>
               <label v-if="!activeRole.required" class="na-option"><input v-model="activeAssignment.notApplicable" type="checkbox" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /> Not applicable</label>
               <template v-if="!activeAssignment.notApplicable">
-                <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.source === 'migration_team' ? 'Select one or more Manager records.' : activeRole.multiple ? 'Select one or more Project Team members.' : 'Select one Project Team member.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
-                <label class="search-box"><span class="sr-only">Search assignment candidates</span><input v-model="memberQuery" type="search" :placeholder="activeRole.source === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team by name or email…'" /></label>
+                <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.source === 'migration_team' ? (managerCandidateScope === 'project_team' ? 'Select one or more Project Team members.' : 'Select one or more Manager records.') : activeRole.multiple ? 'Select one or more Project Team members.' : 'Select one Project Team member.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
+                <button
+                  v-if="activeRole.code === 'migration_manager' && registration.isSuperAdmin"
+                  class="text-button"
+                  type="button"
+                  :disabled="isLocked(activeRole.code)"
+                  @click="managerCandidateScope = managerCandidateScope === 'project_team' ? 'migration_team' : 'project_team'"
+                >{{ managerCandidateScope === 'project_team' ? 'Choose from Migration Team Managers' : 'Reassign from Project Team' }}</button>
+                <label class="search-box"><span class="sr-only">Search assignment candidates</span><input v-model="memberQuery" type="search" :placeholder="activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team by name or email…'" /></label>
                 <div v-if="filteredTeamMembers.length" class="member-picker">
                   <label v-for="person in filteredTeamMembers" :key="person.id" class="member-option" :class="{ 'member-option--selected': activeAssignment.personIds.includes(person.id) }">
                     <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :checked="activeAssignment.personIds.includes(person.id)" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="togglePerson(person.id, $event.target.checked)" />
@@ -216,7 +223,7 @@
                     <span class="member-copy"><strong>{{ person.fullName }}</strong><small>{{ person.email }}<template v-if="person.organization"> · {{ person.organization }}</template><template v-if="person.location"> · {{ person.location }}</template></small></span>
                   </label>
                 </div>
-                <div v-else class="empty-picker"><strong>{{ assignmentCandidates.length ? 'No matching person' : activeRole.source === 'migration_team' ? 'No Manager records available' : 'Project Team is empty' }}</strong><span>{{ activeRole.source === 'migration_team' ? 'Add Manager records in the Migration Team table.' : 'Add the person to the Project Team roster first.' }}</span></div>
+                <div v-else class="empty-picker"><strong>{{ assignmentCandidates.length ? 'No matching person' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'No Manager records available' : 'Project Team is empty' }}</strong><span>{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Add Manager records in the Migration Team table.' : 'Add the person to the Project Team roster first.' }}</span></div>
                 <button v-if="activeRole.source !== 'migration_team'" class="text-button add-person-link" type="button" :disabled="isLocked(activeRole.code)" @click="teamPanelOpen = true">+ Add person to Project Team</button>
               </template>
             </template>
@@ -235,9 +242,9 @@
 
       <div v-if="teamPanelOpen" class="drawer-backdrop drawer-backdrop--top" @click.self="teamPanelOpen = false">
         <aside class="drawer drawer--team" aria-labelledby="team-editor-title">
-          <header class="drawer-header"><div><p class="eyebrow">Project roster</p><h2 id="team-editor-title">Project Team</h2><span class="drawer-source">{{ teamMembers.length }} people · {{ registration.migrationTeamMemberCount }} Migration Team Member defaults</span></div><button class="close-button" type="button" aria-label="Close Project Team" @click="teamPanelOpen = false">×</button></header>
+          <header class="drawer-header"><div><p class="eyebrow">Project roster</p><h2 id="team-editor-title">Project Team</h2><span class="drawer-source">{{ teamMembers.length }} people · {{ registration.migrationTeamMemberCount }} Migration Team defaults</span></div><button class="close-button" type="button" aria-label="Close Project Team" @click="teamPanelOpen = false">×</button></header>
           <div class="drawer-content">
-            <p class="role-description">Members from Migration Team are included as defaults. You can also add people manually; stakeholder roles other than Migration Manager use this roster.</p>
+            <p class="role-description">Everyone in Migration Team is included as a default. You can also add people manually; stakeholder roles other than Migration Manager use this roster.</p>
             <p v-if="registration.migrationTeamDefaultsPending && registration.migrationTeamMemberCount" class="directory-message">These defaults are not saved yet. Select Save Project Team or Save draft to keep them.</p>
             <form class="team-form" @submit.prevent="addTeamMember">
               <div class="directory-lookup">
@@ -301,6 +308,7 @@ const error = ref('')
 const success = ref('')
 const activeRole = ref(null)
 const roleDraft = ref(null)
+const managerCandidateScope = ref('migration_team')
 const teamPanelOpen = ref(false)
 const memberQuery = ref('')
 const newMember = ref(emptyMember())
@@ -324,7 +332,9 @@ const canLockAll = computed(() => unassignedCount.value === 0 && unlockedCount.v
 const mspRows = computed(() => registration.value?.assignments?.msp_focals?.mspRows || [])
 const assignmentCandidates = computed(() =>
   activeRole.value?.source === 'migration_team'
-    ? registration.value?.migrationManagerOptions || []
+    ? managerCandidateScope.value === 'project_team' && registration.value?.isSuperAdmin
+      ? teamMembers.value
+      : registration.value?.migrationManagerOptions || []
     : teamMembers.value
 )
 const filteredTeamMembers = computed(() => {
@@ -382,8 +392,10 @@ function personById(id) {
 function peopleForRole(role) {
   const assignment = assignmentFor(role.code)
   const ids = role.code === 'msp_focals' ? assignment.mspRows.flatMap((row) => row.personIds || []) : assignment.personIds
-  const people = role.source === 'migration_team' ? registration.value?.migrationManagerOptions || [] : teamMembers.value
-  return ids.map((id) => people.find((person) => person.id === id)).filter(Boolean)
+  return ids.map((id) =>
+    teamMembers.value.find((person) => person.id === id)
+      || registration.value?.migrationManagerOptions?.find((person) => person.id === id)
+  ).filter(Boolean)
 }
 
 function roleCardClass(role) {
@@ -393,6 +405,7 @@ function roleCardClass(role) {
 function openRole(role) {
   if (!role) return
   activeRole.value = role
+  managerCandidateScope.value = 'migration_team'
   roleDraft.value = clone(assignmentFor(role.code))
   memberQuery.value = ''
   error.value = ''

@@ -100,13 +100,13 @@ def _empty_assignment(role_code):
     return assignment
 
 
-def _migration_team_people(role):
-    source_rows = list(MigrationTeam.objects.filter(role=role).order_by("id"))
+def _migration_team_people(role=None):
+    source_rows = list(MigrationTeam.objects.order_by("id"))
     people = []
     seen_emails = set()
     for row in source_rows:
         email = normalize_email(row.email)
-        if not email or email in seen_emails:
+        if not email or email in seen_emails or (role and row.role != role):
             continue
         seen_emails.add(email)
         people.append({
@@ -200,7 +200,7 @@ def _serialize(project, registration, email):
     super_admin = is_super_admin(email)
     assignments = copy.deepcopy(registration.assignments or {}) if registration else {}
     manager_options = _migration_team_people("Manager")
-    member_defaults = _migration_team_people("Member")
+    member_defaults = _migration_team_people()
     if registration:
         team_members = copy.deepcopy(registration.team_members or [])
         if not registration.migration_team_defaults_applied:
@@ -233,6 +233,7 @@ def _serialize(project, registration, email):
         "migrationManagerOptions": manager_options,
         "migrationTeamMemberCount": len(member_defaults),
         "migrationTeamDefaultsPending": not registration or not registration.migration_team_defaults_applied,
+        "isSuperAdmin": super_admin,
         "assignments": assignments,
         "auditLog": registration.audit_log if registration else [],
     }
@@ -305,7 +306,7 @@ def _normalize_person_ids(raw_ids, valid_ids, role):
     return person_ids
 
 
-def _normalize_assignments(raw_assignments, team_members, manager_ids):
+def _normalize_assignments(raw_assignments, team_members, manager_ids, super_admin):
     if not isinstance(raw_assignments, dict):
         raise ValueError("Role assignments must be an object.")
     valid_ids = {person["id"] for person in team_members}
@@ -339,7 +340,10 @@ def _normalize_assignments(raw_assignments, team_members, manager_ids):
                     raise ValueError(f"{msp_name} accepts one focal person.")
                 assignment["mspRows"].append({"mspName": msp_name[:120], "personIds": person_ids})
         else:
-            assignment_ids = manager_ids if role_code == "migration_manager" else valid_ids
+            if role_code == "migration_manager":
+                assignment_ids = manager_ids | valid_ids if super_admin else manager_ids
+            else:
+                assignment_ids = valid_ids
             assignment["personIds"] = _normalize_person_ids(raw.get("personIds", []), assignment_ids, role)
         assignment["lockedAt"] = str(raw.get("lockedAt") or "")
         assignment["lockedBy"] = str(raw.get("lockedBy") or "")
@@ -454,7 +458,7 @@ def save_stakeholder_registration(request, project_id):
                 ):
                     team_members_payload = _merge_default_team_members(
                         team_members_payload,
-                        _migration_team_people("Member"),
+                        _migration_team_people(),
                     )
                 team_members = _normalize_team_members(
                     team_members_payload
@@ -466,6 +470,7 @@ def save_stakeholder_registration(request, project_id):
                     payload.get("assignments", registration.assignments if registration else {}),
                     team_members,
                     manager_ids,
+                    super_admin,
                 )
             except ValueError as exc:
                 return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

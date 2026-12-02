@@ -321,7 +321,7 @@ class StakeholderRegistrationTests(TestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(
 			[(person["fullName"], person["email"]) for person in response.data["teamMembers"]],
-			[("Project Member", member.email)],
+			[("Migration Manager", manager.email), ("Project Member", member.email)],
 		)
 		self.assertEqual(
 			[(person["fullName"], person["email"]) for person in response.data["migrationManagerOptions"]],
@@ -340,24 +340,54 @@ class StakeholderRegistrationTests(TestCase):
 		)
 
 		self.assertEqual(save_response.status_code, 200)
-		self.assertEqual(save_response.data["teamMembers"][0]["email"], member.email)
+		self.assertEqual(
+			{person["email"] for person in save_response.data["teamMembers"]},
+			{manager.email, member.email},
+		)
 		self.assertEqual(save_response.data["assignments"]["migration_manager"]["personIds"], [])
 
 	def test_migration_manager_rejects_ids_outside_manager_directory(self):
 		MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+		MigrationTeam.objects.create(role="Member", email="member@example.com")
+		response = self.client.get(self.url, **self.headers)
+		member_id = next(
+			person["id"] for person in response.data["teamMembers"]
+			if person["email"] == "member@example.com"
+		)
 
+		save_response = self.client.post(
+			self.save_url,
+			{
+				"teamMembers": response.data["teamMembers"],
+				"assignments": {"migration_manager": {"personIds": [member_id]}},
+			},
+			format="json",
+			HTTP_X_USER_EMAIL="project.owner@example.com",
+		)
+
+		self.assertEqual(save_response.status_code, 400)
+		self.assertFalse(StakeholderRegistration.objects.filter(project=self.project).exists())
+
+	def test_super_admin_can_reassign_migration_manager_from_project_team(self):
+		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+		member = MigrationTeam.objects.create(role="Member", email="member@example.com")
+		UserNameList.objects.create(display_name="Project Member", mail=member.email)
+		team_member_id = f"migration-team-{member.id}"
 		response = self.client.post(
 			self.save_url,
 			{
-				"teamMembers": [],
-				"assignments": {"migration_manager": {"personIds": ["not-a-manager"]}},
+				"teamMembers": [
+					{"id": f"migration-team-{manager.id}", "fullName": "Manager", "email": manager.email},
+					{"id": team_member_id, "fullName": "Project Member", "email": member.email},
+				],
+				"assignments": {"migration_manager": {"personIds": [team_member_id]}},
 			},
 			format="json",
 			**self.headers,
 		)
 
-		self.assertEqual(response.status_code, 400)
-		self.assertFalse(StakeholderRegistration.objects.filter(project=self.project).exists())
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.data["assignments"]["migration_manager"]["personIds"], [team_member_id])
 
 	def test_project_requestor_can_search_directory_by_name_or_email(self):
 		UserNameList.objects.create(display_name="Alex Kim", mail="alex.kim@example.com")
