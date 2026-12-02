@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from api.models import ApprovalWorkflow, ProjectGanttPlan, ScopeStatement, StakeholderRegistration
-from api.views.project_gantt import merge_gantt_tasks_with_template
+from api.views.project_gantt import _phase_tracker_states, merge_gantt_tasks_with_template
 
 LEADERSHIP_ROLES = (
     ("project_sponsor", "Project Sponsor"),
@@ -18,20 +18,20 @@ LEADERSHIP_ROLES = (
 SIGNOFF_ROLES = ("project_sponsor", "elt", "area_functional_leader", "gsc_head_1")
 DELIVERABLES = (
     ("initiating", "1 Initiate > TG1",
-     "Opportunity assessment approved; scope and final FTE locked; business case approved; governance and integrated plan",
-     ("business-case", "fbp-approval", "functional-head", "elt-approval", "gsc-head", "opportunity-assessment", "pid-approval", "hiring-request")),
+     "Opportunity assessment, scope, business case, approvals and integrated plan",
+     ("phase-opportunity-assessment", "phase-scope-statement", "phase-business-case", "phase-approvals", "phase-gantt")),
     ("planning", "2 Plan > TG2",
-     "Site readiness (seats, laptops, access); SOPs / IOPs; training and KT framework; wave plans; KPI baselines",
-     ("resource-mobilization",)),
+     "Knowledge transfer and baseline KPIs",
+     ("phase-knowledge-transfer", "phase-baseline-kpis")),
     ("executing", "3 Execute > TG3",
-     "Hiring and onboarding per wave; training, knowledge transfer and work transfer",
-     ("neo-training", "knowledge-transfer", "volume-transfer")),
+     "Resources, access enablement and safety readiness",
+     ("phase-resources", "phase-access-enablement", "phase-safety-resilience")),
     ("monitor-control", "4 Monitor & Control > TG4",
-     "Hypercare exit per wave against exit criteria",
-     ("hypercare", "hypercare-exit")),
+     "Baseline KPIs and safety & resilience monitoring",
+     ("phase-baseline-kpis", "phase-safety-resilience")),
     ("closing", "5 Closure > TG5",
-     "Area position release; benefits tracking; automation roadmap",
-     ("sign-off", "capacity-release")),
+     "Lessons learnt and decisions & agreements",
+     ("phase-lessons-learnt", "phase-decisions-agreements")),
 )
 
 
@@ -83,7 +83,9 @@ def build_charter_sources(project):
     if online:
         business_approved = online_case_is_approved(project)
     tasks, _ = merge_gantt_tasks_with_template(
-        plan.tasks if plan else None, project.created_at, project.business_case_submission_date
+        plan.tasks if plan else None,
+        project.created_at,
+        phase_states=_phase_tracker_states(project, plan),
     )
     tasks_by_id = {task["id"]: task for task in tasks}
     created_date = timezone.localtime(project.created_at).date()
@@ -100,8 +102,10 @@ def build_charter_sources(project):
     deliverables = []
     for phase_id, label, text, task_ids in DELIVERABLES:
         selected = [tasks_by_id[task_id] for task_id in task_ids if task_id in tasks_by_id]
-        complete = len(selected) == len(task_ids) and all(task.get("actual") for task in selected)
-        started = any(task.get("actual") for task in selected)
+        complete = len(selected) == len(task_ids) and all(
+            task.get("phaseStatus") == "secured" for task in selected
+        )
+        started = any(task.get("phaseStatus") in {"in_progress", "secured"} for task in selected)
         deliverables.append({
             "id": phase_id, "phase": label, "description": text,
             "timeline": date_range(selected),

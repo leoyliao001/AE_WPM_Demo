@@ -7,8 +7,6 @@ POST /api/project-gantt-attributes/data/
 
 from __future__ import annotations
 
-import re
-
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -17,14 +15,15 @@ from api.models import MigrationIntakeSubmission, ProjectGanttPlan
 from api.permissions.attributes_access import require_attributes_access
 from api.views.project_gantt import (
     BAR_TYPE_META,
-    DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID,
-    LIFECYCLE_STAGE_IDS,
     META_NUMBER_KEYS,
     META_TEXT_KEYS,
     MAX_WEEK,
     MIN_WEEK,
     OBSOLETE_META_KEYS,
+    LEGACY_PHASE_TASK_ID_MAP,
+    PHASE_TRACKED_TASKS,
     _normalize_meta,
+    _phase_tracker_states,
     merge_gantt_tasks_with_template,
 )
 
@@ -45,9 +44,6 @@ TASK_COLUMNS = [
 META_COLUMNS = [
     ("total", "Total"),
 ]
-
-SLUG_RE = re.compile(r"[^a-z0-9]+")
-
 
 def _default_meta() -> dict:
     return {key: "" for key, _label in META_COLUMNS}
@@ -72,19 +68,9 @@ def _serialize_task_row(task: dict) -> dict:
         "actualStartWeek": _range_value(task, "actual", "startWeek"),
         "actualEndWeek": _range_value(task, "actual", "endWeek"),
         "actualStatus": task.get("actualStatus") or "",
+        "phaseTracked": bool(task.get("phaseTracked")),
+        "phaseStatus": task.get("phaseStatus") or "",
     }
-
-
-def _slug_task_id(name: str, used: set[str]) -> str:
-    base = SLUG_RE.sub("-", (name or "").strip().lower()).strip("-") or "task"
-    base = base[:48]
-    candidate = base
-    index = 2
-    while candidate in used:
-        candidate = f"{base}-{index}"
-        index += 1
-    used.add(candidate)
-    return candidate
 
 
 def _parse_week(raw, label: str) -> int:
@@ -109,14 +95,14 @@ def _normalize_task_rows(raw_tasks) -> list[dict]:
             raise ValueError(f"Task row {index} must be an object.")
 
         name = str(item.get("name") or "").strip()
-        task_id = str(item.get("task_id") or item.get("id") or "").strip()
+        original_id = str(item.get("task_id") or item.get("id") or "").strip()
 
         plan_start_raw = item.get("planStartWeek", item.get("startWeek"))
         plan_end_raw = item.get("planEndWeek", item.get("endWeek"))
 
         blank = (
             not name
-            and not task_id
+            and not original_id
             and plan_start_raw in (None, "", False)
             and plan_end_raw in (None, "", False)
         )
@@ -126,12 +112,17 @@ def _normalize_task_rows(raw_tasks) -> list[dict]:
         if not name:
             raise ValueError(f"Task row {index + 1}: Task Name is required.")
 
-        if not task_id:
-            task_id = _slug_task_id(name, used_ids)
-        elif task_id in used_ids:
+        if not original_id:
+            raise ValueError(f"Task row {index + 1}: choose a Project Phases task.")
+        task_id = LEGACY_PHASE_TASK_ID_MAP.get(original_id, original_id)
+        template_task = next(
+            (task for task in PHASE_TRACKED_TASKS if task["id"] == task_id), None
+        )
+        if not template_task:
+            raise ValueError(f"Unknown Project Phase task: {original_id}.")
+        if task_id in used_ids:
             raise ValueError(f"Duplicate Task ID: {task_id}")
-        else:
-            used_ids.add(task_id)
+        used_ids.add(task_id)
 
         plan = None
         if plan_start_raw not in (None, "", False) or plan_end_raw not in (None, "", False):
@@ -147,39 +138,29 @@ def _normalize_task_rows(raw_tasks) -> list[dict]:
                 plan_start, plan_end = plan_end, plan_start
             plan = {"startWeek": plan_start, "endWeek": plan_end}
 
-        actual = None
-        actual_start_raw = item.get("actualStartWeek")
-        actual_end_raw = item.get("actualEndWeek")
-        if actual_start_raw not in (None, "") or actual_end_raw not in (None, ""):
-            fallback_week = plan["startWeek"] if plan else 1
-            a_start = _parse_week(
-                actual_start_raw if actual_start_raw not in (None, "") else fallback_week,
-                f"Task {task_id} Actual Start",
-            )
-            a_end = _parse_week(
-                actual_end_raw if actual_end_raw not in (None, "") else a_start,
-                f"Task {task_id} Actual End",
-            )
-            if a_start > a_end:
-                a_start, a_end = a_end, a_start
-            actual = {"startWeek": a_start, "endWeek": a_end}
-
-        lifecycle_stage = str(item.get("lifecycleStage") or "").strip()
-        if not lifecycle_stage:
-            lifecycle_stage = DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID.get(task_id, "initiate")
-        if lifecycle_stage not in LIFECYCLE_STAGE_IDS:
-            raise ValueError(f"Task {task_id}: invalid Lifecycle Stage.")
-
         payload = {
             "id": task_id,
-            "name": name,
-            "lifecycleStage": lifecycle_stage,
+            "name": template_task["name"],
+            "lifecycleStage": template_task["lifecycleStage"],
             "plan": plan,
-            "actual": actual,
+            "actual": None,
         }
         normalized.append(payload)
 
-    return normalized
+    normalized_by_id = {task["id"]: task for task in normalized}
+    return [
+        normalized_by_id.get(
+            task["id"],
+            {
+                "id": task["id"],
+                "name": task["name"],
+                "lifecycleStage": task["lifecycleStage"],
+                "plan": None,
+                "actual": None,
+            },
+        )
+        for task in PHASE_TRACKED_TASKS
+    ]
 
 
 @api_view(["GET"])
@@ -213,6 +194,7 @@ def get_project_gantt_attributes(request):
     merged_tasks, template_tasks = merge_gantt_tasks_with_template(
         plan.tasks if plan else None,
         created_at=project.created_at,
+        phase_states=_phase_tracker_states(project, plan),
     )
     rows = [_serialize_task_row(task) for task in merged_tasks]
 
@@ -285,7 +267,9 @@ def save_project_gantt_attributes(request):
     )
 
     merged_tasks, _template = merge_gantt_tasks_with_template(
-        plan.tasks, created_at=project.created_at
+        plan.tasks,
+        created_at=project.created_at,
+        phase_states=_phase_tracker_states(project, plan),
     )
 
     return Response(

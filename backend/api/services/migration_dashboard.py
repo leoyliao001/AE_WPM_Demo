@@ -210,6 +210,15 @@ def build_dashboard_summary(submissions) -> dict:
         "TG6 - Hypercare",
         "TG7 - Closure",
     ]
+    TG_TASK_IDS = [
+        ("phase-opportunity-assessment",),
+        ("phase-business-case",),
+        ("phase-resources", "phase-access-enablement"),
+        ("phase-knowledge-transfer",),
+        ("phase-baseline-kpis",),
+        ("phase-safety-resilience",),
+        ("phase-lessons-learnt", "phase-decisions-agreements"),
+    ]
 
     # Initialize buckets
     tg_summary = []
@@ -230,74 +239,41 @@ def build_dashboard_summary(submissions) -> dict:
 
     for submission in submissions:
         fte = _parse_int(submission.fte_number)
-        # try load saved gantt tasks
         plan = ProjectGanttPlan.objects.filter(project=submission).first()
-        tasks = plan.tasks if plan else None
         created_at = getattr(submission, "created_at", None)
+        tasks, _ = _pg.merge_gantt_tasks_with_template(
+            plan.tasks if plan else None,
+            created_at=created_at,
+            phase_states=_pg._phase_tracker_states(submission, plan),
+        )
+        tasks_by_id = {task["id"]: task for task in tasks}
 
-        if not tasks or not isinstance(tasks, list):
-            # No tasks saved -> whole-project considered Update Pending for all TGs
-            for tg in tg_summary:
-                tg["Update Pending"]["count"] += 1
-                tg["Update Pending"]["fte"] += fte
-            continue
-
-        # Evaluate each task in saved order; map to TG_LABELS by index
-        for idx in range(len(TG_LABELS)):
-            if idx < len(tasks):
-                task = tasks[idx] or {}
+        for idx, task_ids in enumerate(TG_TASK_IDS):
+            gate_tasks = [tasks_by_id[task_id] for task_id in task_ids]
+            if not all(task["phaseStatus"] == "secured" for task in gate_tasks):
+                bucket = "Update Pending"
             else:
-                task = {}
-
-            plan_range = task.get("plan") or {}
-            actual_range = task.get("actual")
-
-            plan_end = None
-            actual_end = None
-            try:
-                plan_end = int(plan_range.get("endWeek")) if plan_range and plan_range.get("endWeek") is not None else None
-            except Exception:
-                plan_end = None
-            try:
-                actual_end = int(actual_range.get("endWeek")) if actual_range and actual_range.get("endWeek") is not None else None
-            except Exception:
-                actual_end = None
-
-            bucket = None
-            # If we can compare weeks, use week-based delta (approx days = weeks*7)
-            if plan_end is not None and actual_end is not None:
-                delta_weeks = actual_end - plan_end
-                if delta_weeks <= 0:
+                actual_ends = [
+                    task["actual"]["endWeek"]
+                    for task in gate_tasks
+                    if task.get("actual")
+                ]
+                plan_ends = [
+                    task["plan"]["endWeek"]
+                    for task in gate_tasks
+                    if task.get("plan")
+                ]
+                if actual_ends and plan_ends:
+                    delta_weeks = max(actual_ends) - max(plan_ends)
+                    bucket = (
+                        "On Time"
+                        if delta_weeks <= 0
+                        else "Delayed < 30 Days"
+                        if delta_weeks * 7 < 30
+                        else "Delayed"
+                    )
+                else:
                     bucket = "On Time"
-                else:
-                    if delta_weeks * 7 < 30:
-                        bucket = "Delayed < 30 Days"
-                    else:
-                        bucket = "Delayed"
-            else:
-                # Business Case submission is recorded on the intake, outside Gantt.
-                if task.get("id") == "business-case" and submission.business_case_submission_date:
-                    try:
-                        completed_week = _pg._week_index_for_date(
-                            created_at, submission.business_case_submission_date
-                        )
-                    except Exception:
-                        completed_week = None
-                    if plan_end is not None and completed_week is not None:
-                        delta_weeks = completed_week - plan_end
-                        if delta_weeks <= 0:
-                            bucket = "On Time"
-                        else:
-                            if delta_weeks * 7 < 30:
-                                bucket = "Delayed < 30 Days"
-                            else:
-                                bucket = "Delayed"
-                    else:
-                        # completed but no plan -> treat as On Time
-                        bucket = "On Time"
-                else:
-                    # No actual/completed -> Update Pending
-                    bucket = "Update Pending"
 
             tg_entry = tg_summary[idx]
             tg_entry[bucket]["count"] += 1

@@ -38,10 +38,9 @@
 
     <div v-if="editable" class="gantt-editor">
       <p class="gantt-hint">
-        Only <strong>Plan</strong> is editable. Actual reflects recorded progress.
-        Drag Plan <strong>ends</strong> to resize, or drag the <strong>bar</strong> to
-        move. Use <strong>+</strong> / <strong>−</strong> on a stage to duplicate or
-        remove it. Select a lifecycle stage in the inspector to reclassify an item.
+        The Project Phases steps and their status are maintained automatically.
+        Only <strong>Plan</strong> is editable. Drag Plan <strong>ends</strong> to
+        resize, or drag the <strong>bar</strong> to move.
       </p>
 
       <div v-if="selectedTask" class="gantt-inspector">
@@ -52,6 +51,7 @@
           <span>Lifecycle stage</span>
           <select
             :value="selectedTask.lifecycleStage"
+            :disabled="selectedTask.phaseTracked"
             @change="onLifecycleStageChange(selectedTask.id, $event)"
           >
             <option v-for="stage in lifecycleStages" :key="stage.id" :value="stage.id">
@@ -224,7 +224,7 @@
             >
               <div class="gantt-label__main">
                 <input
-                  v-if="editable"
+                  v-if="editable && !task.phaseTracked"
                   class="gantt-label__name"
                   type="text"
                   :value="task.name"
@@ -235,6 +235,20 @@
                 />
                 <span v-else class="gantt-label__text">{{ task.name }}</span>
               </div>
+              <span
+                v-if="task.phaseTracked"
+                class="gantt-phase-status"
+                :class="`gantt-phase-status--${task.phaseStatus || 'not_started'}`"
+                :title="`Project Phase status: ${task.phaseStatus || 'not_started'}`"
+              >
+                {{
+                  task.phaseStatus === 'secured'
+                    ? 'Secured'
+                    : task.phaseStatus === 'in_progress'
+                      ? 'In progress'
+                      : 'Not started'
+                }}
+              </span>
               <div
                 v-if="editable || taskCommentCount(task) > 0"
                 class="gantt-label__actions"
@@ -251,7 +265,7 @@
                 >
                   {{ taskCommentCount(task) }}
                 </button>
-                <template v-if="editable">
+                <template v-if="editable && !task.phaseTracked">
                   <button
                     type="button"
                     class="gantt-label__btn gantt-label__btn--add"
@@ -1288,6 +1302,30 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gantt-phase-status {
+  border-radius: 999px;
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 4px 6px;
+}
+
+.gantt-phase-status--secured {
+  background: #e8f5eb;
+  color: #236b32;
+}
+
+.gantt-phase-status--in_progress {
+  background: #fff4d6;
+  color: #805b00;
+}
+
+.gantt-phase-status--not_started {
+  background: #eef2f6;
+  color: #526170;
 }
 
 .gantt-label__name {

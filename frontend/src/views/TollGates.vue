@@ -346,9 +346,9 @@ const milestoneStateById = computed(() => {
       ? 'pending'
       : ['submitted', 'approved'].includes(p.businessCaseOnlineStatus) || p.businessCaseSubmissionDate ? 'complete' : 'pending',
     opportunity: oaHasRows.value ? 'complete' : 'pending',
-    approvals: ganttStateById.value['hiring-request'] === 'complete' ? 'complete' : 'pending',
+    approvals: ganttStateById.value['phase-approvals'] === 'complete' ? 'complete' : 'pending',
     gantt: ganttSaved.value ? 'complete' : 'pending',
-    training: ganttStateById.value['neo-training'] === 'complete' ? 'complete' : 'pending',
+    training: ganttStateById.value['phase-knowledge-transfer'] === 'complete' ? 'complete' : 'pending',
   }
 })
 
@@ -356,7 +356,8 @@ const ganttStateById = computed(() => {
   const map = {}
   for (const task of ganttTasks.value) {
     let state = 'pending'
-    if (task.actual) state = 'complete'
+    if (task.phaseStatus === 'secured' || task.actual) state = 'complete'
+    else if (task.phaseStatus === 'in_progress') state = 'active'
     else if (task.actualStatus === 'late') state = 'at_risk'
     map[task.id] = state
   }

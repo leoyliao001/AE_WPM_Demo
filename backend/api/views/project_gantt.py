@@ -1,8 +1,8 @@
 """
-Project Gantt API — per-project lifecycle-grouped task week spans.
+Project Gantt API — tracked Project Phases steps and per-project Plan week spans.
 
-Default (unsaved) projects use the Migration Key Steps template.
-Once saved, the task list (order, names, add/remove/duplicates) is authoritative.
+The task set and lifecycle stages are fixed by Project Phases. Saved plans retain
+editable week spans and comments for those steps only.
 
 GET  /api/migration-dashboard/projects/<id>/gantt/
 PUT  /api/migration-dashboard/projects/<id>/gantt/
@@ -16,7 +16,33 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import MigrationIntakeSubmission, ProjectGanttPlan
+from api.models import (
+    AccessEnablement,
+    ApprovalWorkflow,
+    BaselineKpiRecord,
+    BauControlAgreement,
+    BusinessCase,
+    BusinessImpactAnalysis,
+    LearningCapabilityRecord,
+    LessonLearnt,
+    MigrationIntakeSubmission,
+    OpportunityAssessment,
+    OpportunityAssessmentScope,
+    PeopleConsultationChecklist,
+    ProjectCharter,
+    ProjectGanttPlan,
+    ProjectResources,
+    ScopeStatement,
+    StakeholderRegistration,
+)
+from api.services.business_case import approval_progress, build_business_case, case_status
+from api.services.learning_capability import learning_progress_summary
+from api.services.business_impact_analysis import (
+    context as business_impact_context,
+    effective_questionnaire,
+)
+from api.services.project_artefacts import access_summary, resource_ready, scope_source
+from api.views.stakeholder_registration import ROLE_DEFINITIONS
 
 MAX_WEEK = 44
 MIN_WEEK = 1
@@ -41,9 +67,6 @@ BAR_TYPE_META = [
     },
 ]
 
-LIFECYCLE_STAGE_IDS = frozenset(
-    {"initiate", "plan", "execute", "monitor_control", "close_realize_value"}
-)
 META_TEXT_KEYS = ()
 META_NUMBER_KEYS = ("total",)
 OBSOLETE_META_KEYS = frozenset(
@@ -57,72 +80,258 @@ OBSOLETE_META_KEYS = frozenset(
         "totalWoBuffer",
     }
 )
+PHASE_TRACKED_TASKS = [
+    {"id": "phase-stakeholder-registration", "name": "Stakeholder Registration", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-opportunity-assessment", "name": "Opportunity Assessment", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-scope-statement", "name": "Scope Statement", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-business-case", "name": "Business Case", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-project-charter", "name": "Project Charter", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-people-consultation", "name": "People Consultation & Compliance", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-resources", "name": "Resources (FTE)", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-access-enablement", "name": "Access & Enablement Requirements", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-safety-resilience", "name": "Safety & Resilience", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-approvals", "name": "Approvals", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-gantt", "name": "Gantt", "lifecycleStage": "initiate", "phaseTracked": True},
+    {"id": "phase-knowledge-transfer", "name": "Knowledge Transfer", "lifecycleStage": "plan", "phaseTracked": True},
+    {"id": "phase-baseline-kpis", "name": "Baseline & KPIs", "lifecycleStage": "plan", "phaseTracked": True},
+    {"id": "phase-lessons-learnt", "name": "Lessons Learnt", "lifecycleStage": "close_realize_value", "phaseTracked": True},
+    {"id": "phase-decisions-agreements", "name": "Decisions & Agreements", "lifecycleStage": "close_realize_value", "phaseTracked": True},
+]
+TEMPLATE_TASKS = PHASE_TRACKED_TASKS
 DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID = {
-    "business-case": "initiate",
-    "fbp-approval": "initiate",
-    "functional-head": "initiate",
-    "elt-approval": "initiate",
-    "gsc-head": "initiate",
-    "opportunity-assessment": "initiate",
-    "pid-approval": "initiate",
-    "hiring-request": "initiate",
-    "resource-mobilization": "execute",
-    "neo-training": "execute",
-    "knowledge-transfer": "plan",
-    "volume-transfer": "execute",
-    "hypercare": "monitor_control",
-    "hypercare-exit": "monitor_control",
-    "sign-off": "close_realize_value",
-    "capacity-release": "close_realize_value",
+    task["id"]: task["lifecycleStage"] for task in PHASE_TRACKED_TASKS
+}
+LEGACY_PHASE_TASK_ID_MAP = {
+    "business-case": "phase-business-case",
+    "opportunity-assessment": "phase-opportunity-assessment",
+    "knowledge-transfer": "phase-knowledge-transfer",
 }
 
-# Fixed Migration Key Steps, classified using the reference lifecycle stages.
-TEMPLATE_TASKS = [
-    {"id": "business-case", "name": "Business Case (Memo)", "lifecycleStage": "initiate"},
-    {"id": "fbp-approval", "name": "FBP approval", "lifecycleStage": "initiate"},
-    {"id": "functional-head", "name": "Functional head approval", "lifecycleStage": "initiate"},
-    {"id": "elt-approval", "name": "ELT approval", "lifecycleStage": "initiate"},
-    {"id": "gsc-head", "name": "GSC Head -1 approval", "lifecycleStage": "initiate"},
-    {
-        "id": "opportunity-assessment",
-        "name": "Opportunity Assessment (Detailed task scoping)",
-        "lifecycleStage": "initiate",
-    },
-    {"id": "pid-approval", "name": "PID Approval", "lifecycleStage": "initiate"},
-    {"id": "hiring-request", "name": "Hiring Request approval", "lifecycleStage": "initiate"},
-    {"id": "resource-mobilization", "name": "Resource mobilization", "lifecycleStage": "execute"},
-    {
-        "id": "neo-training",
-        "name": "NEO + GSC L&D business & training stage",
-        "lifecycleStage": "execute",
-    },
-    {
-        "id": "knowledge-transfer",
-        "name": "Knowledge Transfer Business + System Training sessions + Assessments",
-        "lifecycleStage": "plan",
-    },
-    {
-        "id": "volume-transfer",
-        "name": "Volume Transfer/Ramp-up stage",
-        "lifecycleStage": "execute",
-    },
-    {"id": "hypercare", "name": "Hypercare stage", "lifecycleStage": "monitor_control"},
-    {
-        "id": "hypercare-exit",
-        "name": "Hypercare Exit Success Criteria Review",
-        "lifecycleStage": "monitor_control",
-    },
-    {
-        "id": "sign-off",
-        "name": "Migration Sign-off recommendation",
-        "lifecycleStage": "close_realize_value",
-    },
-    {
-        "id": "capacity-release",
-        "name": "Recommended soonest Capacity Release",
-        "lifecycleStage": "close_realize_value",
-    },
-]
+
+def _phase_tracker_states(project, plan=None):
+    states = {}
+
+    def set_state(task_id, complete=False, started=False, completed_at=None):
+        state = "secured" if complete else "in_progress" if started else "not_started"
+        states[task_id] = {"status": state, "completedAt": completed_at if complete else None}
+
+    registration = StakeholderRegistration.objects.filter(project=project).first()
+    assignments = registration.assignments if registration and isinstance(registration.assignments, dict) else {}
+    required_roles_secured = True
+    has_assignments = bool(registration)
+    for role_code, role in ROLE_DEFINITIONS.items():
+        if not role["required"]:
+            continue
+        assignment = assignments.get(role_code, {})
+        assignment = assignment if isinstance(assignment, dict) else {}
+        if assignment.get("notApplicable"):
+            filled = True
+        elif role_code == "msp_focals":
+            rows = assignment.get("mspRows", [])
+            filled = bool(rows) and all(
+                isinstance(row, dict)
+                and isinstance(row.get("personIds"), list)
+                and len(row["personIds"]) == 1
+                for row in rows
+            )
+        else:
+            filled = bool(assignment.get("personIds"))
+        required_roles_secured = required_roles_secured and filled and bool(assignment.get("lockedAt"))
+    set_state(
+        "phase-stakeholder-registration",
+        complete=bool(registration and required_roles_secured),
+        started=has_assignments,
+        completed_at=registration.updated_at if registration else None,
+    )
+
+    opportunity_scope = OpportunityAssessmentScope.objects.filter(project=project).first()
+    has_assessments = OpportunityAssessment.objects.filter(
+        migration_request_id=project.migration_request_id
+    ).exists()
+    set_state(
+        "phase-opportunity-assessment",
+        complete=bool(opportunity_scope and opportunity_scope.locked_at),
+        started=bool(opportunity_scope or has_assessments),
+        completed_at=opportunity_scope.locked_at if opportunity_scope else None,
+    )
+
+    scope = ScopeStatement.objects.filter(project=project).first()
+    scope_data = scope_source(project)
+    set_state(
+        "phase-scope-statement",
+        complete=bool(scope_data["ready"]),
+        started=bool(scope),
+        completed_at=scope.submitted_at or scope.updated_at if scope else None,
+    )
+
+    business_case = BusinessCase.objects.filter(project=project).first()
+    if business_case:
+        *_, fingerprint = build_business_case(project, business_case)
+        business_case_state = case_status(
+            business_case, fingerprint, approval_progress(project)
+        )
+        business_case_complete = business_case_state in {"submitted", "approved"}
+        business_case_started = True
+        business_case_date = business_case.submitted_at or business_case.updated_at
+    else:
+        business_case_complete = bool(project.business_case_submission_date)
+        business_case_started = False
+        business_case_date = project.business_case_submission_date
+    set_state(
+        "phase-business-case",
+        complete=business_case_complete,
+        started=business_case_started,
+        completed_at=business_case_date,
+    )
+
+    charter = ProjectCharter.objects.filter(project=project).first()
+    set_state("phase-project-charter", started=bool(charter))
+
+    checklist = PeopleConsultationChecklist.objects.filter(project=project).first()
+    set_state(
+        "phase-people-consultation",
+        complete=bool(checklist and checklist.version and checklist.confirmed_revision == checklist.revision),
+        started=bool(checklist),
+        completed_at=checklist.updated_at if checklist else None,
+    )
+
+    resources = ProjectResources.objects.filter(project=project).first()
+    set_state(
+        "phase-resources",
+        complete=bool(
+            resources
+            and resources.status == "confirmed"
+            and resources.source_version == scope_data["version"]
+            and resource_ready(resources.rows, scope_data)
+        ),
+        started=bool(resources),
+        completed_at=resources.updated_at if resources else None,
+    )
+
+    access = AccessEnablement.objects.filter(project=project).first()
+    access_is_ready = bool(
+        access
+        and access.status == "confirmed"
+        and access.source_version == scope_data["version"]
+        and access_summary(
+            access.systems, access.barriers, access.it_items, access.it_confirmation, scope_data
+        )["ready"]
+    )
+    set_state(
+        "phase-access-enablement",
+        complete=access_is_ready,
+        started=bool(access),
+        completed_at=access.updated_at if access else None,
+    )
+
+    impact = BusinessImpactAnalysis.objects.filter(project=project).first()
+    impact_source, _ = business_impact_context(project, "")
+    impact_changed = bool(impact and impact.source_version != impact_source["version"])
+    impact_questionnaires_data = (
+        impact.questionnaires
+        if impact and isinstance(impact.questionnaires, dict)
+        else {}
+    )
+    impact_questionnaires = [
+        effective_questionnaire(
+            impact_questionnaires_data.get(process["id"]),
+            process,
+            impact_source,
+            impact_changed,
+        )
+        for process in impact_source["processes"]
+    ]
+    safety_complete = bool(impact and impact_questionnaires) and all(
+        item["status"] == "signed_off" for item in impact_questionnaires
+    )
+    set_state(
+        "phase-safety-resilience",
+        complete=safety_complete,
+        started=bool(impact),
+        completed_at=impact.updated_at if impact else None,
+    )
+
+    workflow = ApprovalWorkflow.objects.filter(
+        migration_request_id=project.migration_request_id
+    ).first()
+    workflow_progress = approval_progress(project)
+    approvals_complete = bool(
+        workflow_progress
+        and workflow_progress["completed"]
+        and workflow_progress["step"] > workflow_progress["seqLen"]
+    )
+    set_state(
+        "phase-approvals",
+        complete=approvals_complete,
+        started=bool(workflow),
+        completed_at=getattr(workflow, "updated_at", None) if workflow else None,
+    )
+
+    set_state(
+        "phase-gantt",
+        complete=bool(plan),
+        started=bool(plan),
+        completed_at=plan.updated_at if plan else None,
+    )
+
+    learning = LearningCapabilityRecord.objects.filter(project=project).first()
+    learning_progress = learning_progress_summary(
+        learning.state if learning else {},
+        bool(learning and learning.evidence),
+    )
+    learning_complete = bool(learning and all(stage == 100 for stage in learning_progress["stages"]))
+    set_state(
+        "phase-knowledge-transfer",
+        complete=learning_complete,
+        started=bool(learning),
+        completed_at=learning.updated_at if learning else None,
+    )
+
+    baseline = BaselineKpiRecord.objects.filter(project=project).first()
+    baseline_cohorts = (
+        baseline.state.get("cohorts", {})
+        if baseline and isinstance(baseline.state, dict)
+        else {}
+    )
+    if not isinstance(baseline_cohorts, dict):
+        baseline_cohorts = {}
+    cohort_names = list(dict.fromkeys(
+        str(row.get("cohort") or "").strip()
+        for row in (resources.rows if resources and isinstance(resources.rows, list) else [])
+        if isinstance(row, dict) and str(row.get("cohort") or "").strip()
+    ))
+    cohort_setup = [
+        baseline_cohorts.get(name, {})
+        for name in cohort_names
+    ]
+    baseline_complete = bool(cohort_setup) and all(
+        isinstance(item, dict) and item.get("setupSubmitted") and item.get("setupLocked", True)
+        for item in cohort_setup
+    )
+    set_state(
+        "phase-baseline-kpis",
+        complete=baseline_complete,
+        started=bool(baseline and baseline.state),
+        completed_at=baseline.updated_at if baseline else None,
+    )
+
+    lessons = LessonLearnt.objects.filter(project=project).first()
+    set_state(
+        "phase-lessons-learnt",
+        complete=bool(lessons),
+        started=bool(lessons),
+        completed_at=lessons.created_at if lessons else None,
+    )
+
+    agreement = BauControlAgreement.objects.filter(project=project).first()
+    set_state(
+        "phase-decisions-agreements",
+        complete=bool(agreement and agreement.status == "confirmed"),
+        started=bool(agreement),
+        completed_at=agreement.confirmed_at if agreement else None,
+    )
+    return states
+
 
 def _get_project(project_id: int):
     try:
@@ -259,109 +468,93 @@ def _actual_from_date(plan: dict | None, actual_date, created_at) -> dict | None
     return _range_dict(start, completed_week)
 
 
-def build_template_tasks(
-    created_at=None, business_case_submitted_at=None
-) -> list[dict]:
-    """Return classified template tasks with empty Plan bars by default.
-
-    The Business Case task's Actual is auto-filled from the intake's
-    business_case_submission_date, since that submission already happened
-    outside the Gantt page.
-    """
+def build_template_tasks(created_at=None, phase_states=None) -> list[dict]:
+    """Return the unique Project Phases tasks with live status and empty Plans."""
+    phase_states = phase_states or {}
     tasks = []
     for task in TEMPLATE_TASKS:
-        actual = None
-        actual_status = None
-        if task["id"] == "business-case" and business_case_submitted_at:
-            actual = _actual_from_date(None, business_case_submitted_at, created_at)
-        tasks.append(
-            {
-                "id": task["id"],
-                "name": task["name"],
-                "lifecycleStage": task["lifecycleStage"],
-                "plan": None,
-                "actual": actual,
-                "actualStatus": actual_status,
-                "comments": [],
-            }
+        phase_state = phase_states.get(task["id"], {"status": "not_started"})
+        phase_status = phase_state["status"]
+        actual = (
+            _actual_from_date(None, phase_state.get("completedAt"), created_at)
+            if phase_status == "secured"
+            else None
         )
+        task_data = {
+            "id": task["id"],
+            "name": task["name"],
+            "lifecycleStage": task["lifecycleStage"],
+            "plan": None,
+            "actual": actual,
+            "actualStatus": None,
+            "comments": [],
+            "phaseTracked": True,
+            "phaseStatus": phase_status,
+        }
+        tasks.append(task_data)
     return tasks
 
 
 def merge_gantt_tasks_with_template(
-    saved_tasks=None, created_at=None, business_case_submitted_at=None
+    saved_tasks=None, created_at=None, phase_states=None
 ) -> tuple[list[dict], list[dict]]:
-    """
-    Build display tasks from saved plan when present; otherwise use template.
-
-    - No saved plan (None): return the full template with empty Plan.
-    - Saved list (including empty): authoritative order / membership.
-      Template ids keep their default lifecycle stage; custom / duplicated ids
-      keep their saved stage and names.
-    Returns (merged_tasks, template_tasks).
-    """
+    """Return only Project Phases tasks, retaining compatible saved Plans/comments."""
     baseline = build_template_tasks(
-        created_at=created_at, business_case_submitted_at=business_case_submitted_at
+        created_at=created_at,
+        phase_states=phase_states,
     )
-    baseline_by_id = {task["id"]: task for task in baseline}
 
     if not isinstance(saved_tasks, list):
         return baseline, baseline
 
-    merged: list[dict] = []
+    saved_by_id = {}
     for saved in saved_tasks:
         if not isinstance(saved, dict):
             continue
-        task_id = str(saved.get("id") or "").strip()
-        if not task_id:
+        original_id = str(saved.get("id") or "").strip()
+        task_id = LEGACY_PHASE_TASK_ID_MAP.get(original_id, original_id)
+        if task_id not in DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID:
             continue
-
-        base = baseline_by_id.get(task_id)
-        saved_name = str(saved.get("name") or "").strip()
-        lifecycle_stage = str(saved.get("lifecycleStage") or "").strip()
-
-        if base:
-            # Correct the legacy typo without overwriting intentional custom names.
-            name = base["name"] if saved_name == "ELT approg" else (saved_name or base["name"])
-            default_stage = base["lifecycleStage"]
-        else:
-            name = saved_name or "Untitled stage"
-            default_stage = "initiate"
-
-        # Nested plan/actual, or legacy flat startWeek/endWeek as Plan.
-        if "plan" in saved or "actual" in saved:
+        if task_id in saved_by_id and original_id != task_id:
+            continue
+        if "plan" in saved:
             if "plan" in saved and saved.get("plan") is None:
                 plan = None
             else:
                 plan = _parse_range(saved.get("plan"), fallback=None)
-            actual_raw = _parse_range(saved.get("actual"), fallback=None)
         elif "startWeek" in saved or "endWeek" in saved:
             plan = _parse_range(
                 {"startWeek": saved.get("startWeek"), "endWeek": saved.get("endWeek")},
                 fallback=None,
             )
-            actual_raw = None
         else:
             plan = None
-            actual_raw = None
+        saved_by_id[task_id] = {
+            "plan": plan,
+            "comments": _normalize_comments(saved.get("comments")),
+        }
 
-        actual = actual_raw
-        # Business Case submission is tracked on its own page, not in Gantt.
-        if not actual and task_id == "business-case" and business_case_submitted_at:
-            actual = _actual_from_date(plan, business_case_submitted_at, created_at)
-        comments = _normalize_comments(saved.get("comments"))
-
+    merged = []
+    for base in baseline:
+        saved = saved_by_id.get(base["id"], {})
+        plan = saved.get("plan")
+        actual = (
+            _range_dict(
+                min(plan["startWeek"], base["actual"]["startWeek"])
+                if plan
+                else base["actual"]["startWeek"],
+                base["actual"]["endWeek"],
+            )
+            if base["actual"]
+            else None
+        )
         merged.append(
             {
-                "id": task_id,
-                "name": name,
-                "lifecycleStage": (
-                    lifecycle_stage if lifecycle_stage in LIFECYCLE_STAGE_IDS else default_stage
-                ),
+                **base,
                 "plan": plan,
                 "actual": actual,
                 "actualStatus": _actual_status(plan, actual),
-                "comments": comments,
+                "comments": saved.get("comments", []),
             }
         )
     return merged, baseline
@@ -376,17 +569,20 @@ def _normalize_tasks(raw_tasks):
     if not isinstance(raw_tasks, list):
         raise ValueError("tasks must be a list.")
 
-    normalized = []
+    normalized_by_id = {}
     seen = set()
     for item in raw_tasks:
         if not isinstance(item, dict):
             raise ValueError("Each task must be an object.")
-        task_id = str(item.get("id") or "").strip()
-        name = str(item.get("name") or "").strip()
-        if not task_id:
+        original_id = str(item.get("id") or "").strip()
+        if not original_id:
             raise ValueError("Each task requires an id.")
-        if not name:
-            raise ValueError(f"Each task requires a name ({task_id}).")
+        task_id = LEGACY_PHASE_TASK_ID_MAP.get(original_id, original_id)
+        template_task = next(
+            (task for task in PHASE_TRACKED_TASKS if task["id"] == task_id), None
+        )
+        if not template_task:
+            raise ValueError(f"Unknown Project Phase task: {original_id}.")
         if task_id in seen:
             raise ValueError(f"Duplicate task id: {task_id}")
         seen.add(task_id)
@@ -403,26 +599,32 @@ def _normalize_tasks(raw_tasks):
         else:
             plan = None
 
-        lifecycle_stage = str(item.get("lifecycleStage") or "").strip()
-        if not lifecycle_stage:
-            lifecycle_stage = DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID.get(task_id, "initiate")
-        if lifecycle_stage not in LIFECYCLE_STAGE_IDS:
-            raise ValueError(f"Invalid lifecycle stage for task {task_id}.")
-
-        actual = _parse_range(item.get("actual"), fallback=None)
-
         comments = _normalize_comments(item.get("comments"))
 
         payload = {
             "id": task_id,
-            "name": name,
-            "lifecycleStage": lifecycle_stage,
+            "name": template_task["name"],
+            "lifecycleStage": template_task["lifecycleStage"],
             "plan": plan,
-            "actual": actual,
+            "actual": None,
             "comments": comments,
         }
-        normalized.append(payload)
-    return normalized
+        normalized_by_id[task_id] = payload
+
+    return [
+        normalized_by_id.get(
+            task["id"],
+            {
+                "id": task["id"],
+                "name": task["name"],
+                "lifecycleStage": task["lifecycleStage"],
+                "plan": None,
+                "actual": None,
+                "comments": [],
+            },
+        )
+        for task in PHASE_TRACKED_TASKS
+    ]
 
 
 def _normalize_comments(raw_comments) -> list[dict]:
@@ -547,10 +749,9 @@ def _serialize_plan(
 ) -> dict:
     mid = (project.migration_request_id or "").strip()
     saved_tasks = plan.tasks if plan else None
+    phase_states = _phase_tracker_states(project, plan)
     tasks, template_tasks = merge_gantt_tasks_with_template(
-        saved_tasks,
-        created_at=project.created_at,
-        business_case_submitted_at=project.business_case_submission_date,
+        saved_tasks, created_at=project.created_at, phase_states=phase_states
     )
     weeks = build_gantt_weeks(project.created_at)
     start_week = weeks[0]["calendarWeekNumber"] if weeks else DEFAULT_CALENDAR_START_WEEK

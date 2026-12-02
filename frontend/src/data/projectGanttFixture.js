@@ -6,8 +6,7 @@
 
 /** Excel row-3 / row-4 headers (columns A–J). */
 export const projectGanttFieldLabels = {
-  migrationKeySteps:
-    'Migration Key Steps -  A view at expected critical outcomes, items and activities.',
+  migrationKeySteps: 'Project Phases — steps and progress',
   calendarWeeks: 'Calendar weeks',
   timelineWeeks: 'Timeline weeks'
 }
@@ -137,133 +136,131 @@ export const projectGanttLifecycleStages = [
   }
 ]
 
-/** Migration Key Steps with lifecycle classifications from the reference Gantt. */
+/** Unique steps tracked in Project Phases. Repeated steps stay in their earliest phase. */
 export const projectGanttTasks = [
   {
-    id: 'business-case',
-    name: 'Business Case (Memo)',
+    id: 'phase-stakeholder-registration',
+    name: 'Stakeholder Registration',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'fbp-approval',
-    name: 'FBP approval',
+    id: 'phase-opportunity-assessment',
+    name: 'Opportunity Assessment',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'functional-head',
-    name: 'Functional head approval',
+    id: 'phase-scope-statement',
+    name: 'Scope Statement',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'elt-approval',
-    name: 'ELT approval',
+    id: 'phase-business-case',
+    name: 'Business Case',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'gsc-head',
-    name: 'GSC Head -1 approval',
+    id: 'phase-project-charter',
+    name: 'Project Charter',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'opportunity-assessment',
-    name: 'Opportunity Assessment (Detailed task scoping)',
+    id: 'phase-people-consultation',
+    name: 'People Consultation & Compliance',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'pid-approval',
-    name: 'PID Approval',
+    id: 'phase-resources',
+    name: 'Resources (FTE)',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'hiring-request',
-    name: 'Hiring Request approval',
+    id: 'phase-access-enablement',
+    name: 'Access & Enablement Requirements',
     lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'resource-mobilization',
-    name: 'Resource mobilization',
-    lifecycleStage: 'execute',
+    id: 'phase-safety-resilience',
+    name: 'Safety & Resilience',
+    lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'neo-training',
-    name: 'NEO + GSC L&D business & training stage',
-    lifecycleStage: 'execute',
+    id: 'phase-approvals',
+    name: 'Approvals',
+    lifecycleStage: 'initiate',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'knowledge-transfer',
-    name: 'Knowledge Transfer Business + System Training sessions + Assessments',
+    id: 'phase-gantt',
+    name: 'Gantt',
+    lifecycleStage: 'initiate',
+    plan: null,
+    actual: null,
+    phaseTracked: true
+  },
+  {
+    id: 'phase-knowledge-transfer',
+    name: 'Knowledge Transfer',
     lifecycleStage: 'plan',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'volume-transfer',
-    name: 'Volume Transfer/Ramp-up stage',
-    lifecycleStage: 'execute',
+    id: 'phase-baseline-kpis',
+    name: 'Baseline & KPIs',
+    lifecycleStage: 'plan',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'hypercare',
-    name: 'Hypercare stage',
-    lifecycleStage: 'monitor_control',
-    plan: null,
-    actual: null
-  },
-  {
-    id: 'hypercare-exit',
-    name: 'Hypercare Exit Success Criteria Review',
-    lifecycleStage: 'monitor_control',
-    plan: null,
-    actual: null
-  },
-  {
-    id: 'sign-off',
-    name: 'Migration Sign-off recommendation',
+    id: 'phase-lessons-learnt',
+    name: 'Lessons Learnt',
     lifecycleStage: 'close_realize_value',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   },
   {
-    id: 'capacity-release',
-    name: 'Recommended soonest Capacity Release',
+    id: 'phase-decisions-agreements',
+    name: 'Decisions & Agreements',
     lifecycleStage: 'close_realize_value',
     plan: null,
-    actual: null
+    actual: null,
+    phaseTracked: true
   }
 ]
 
-export const projectGanttNotes = [
-  {
-    title: 'PID approval',
-    items: [
-      'request window is first 15 days of the month',
-      'reply period of that request: by end of the respective month',
-      'create the hiring approval request: approved every two weeks of each month',
-      'workday requisition - that takes about a week'
-    ]
-  }
-]
+export const projectGanttNotes = []
 
 export const projectGanttTodayWeek = 1
 

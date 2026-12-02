@@ -67,7 +67,7 @@
         appearance="info"
         fit="medium"
         heading="Enter a Migration ID"
-        body="Enter a Migration Request ID and Load. Task rows use the fixed Migration Key Steps template; edit Plan weeks as primary fields."
+        body="Enter a Migration Request ID and Load. Task rows are the fixed, deduplicated Project Phases steps; edit Plan weeks as primary fields."
       />
 
       <template v-if="loaded">

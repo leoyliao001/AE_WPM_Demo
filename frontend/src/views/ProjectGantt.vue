@@ -15,8 +15,15 @@
       heading="Unable to load Gantt"
       :body="loadError"
     />
+    <mc-notification
+      v-if="refreshError"
+      appearance="warning"
+      fit="medium"
+      heading="Unable to refresh phase status"
+      :body="refreshError"
+    />
 
-    <template v-else>
+    <template v-if="!loadError">
       <section class="gantt-panel">
         <div class="panel-head">
           <div>
@@ -24,7 +31,7 @@
             <p>
               {{
                 !editMode
-                  ? 'View mode — turn on Edit to change lifecycle stages, Plan bars, or items (+/−).'
+                  ? 'View mode — turn on Edit to change Plan bars.'
                   : isDirty
                     ? 'Unsaved changes — first Plan save is free; later Plan updates need a comment on Save.'
                     : savedAt
@@ -133,7 +140,7 @@
         <div class="history-dialog">
           <div class="history-dialog__hero">
             <div class="history-dialog__hero-main">
-              <p class="history-dialog__eyebrow">Migration Key Steps</p>
+              <p class="history-dialog__eyebrow">Project Phases</p>
               <h3 class="history-dialog__title">{{ historyDialogTaskName || 'Stage' }}</h3>
               <p class="history-dialog__subtitle">
                 Append-only Plan change log · oldest to newest ·
@@ -279,7 +286,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
@@ -347,6 +354,8 @@ const cloneTasks = (rows) =>
     plan: cloneRange(task.plan),
     actual: cloneRange(task.actual),
     actualStatus: task.actualStatus ?? null,
+    phaseTracked: task.phaseTracked === true,
+    phaseStatus: task.phaseStatus ?? null,
     comments: cloneComments(task.comments)
   }))
 
@@ -384,7 +393,9 @@ const route = useRoute()
 const project = ref(null)
 const loadError = ref('')
 const loading = ref(true)
+const refreshError = ref('')
 const saving = ref(false)
+const refreshing = ref(false)
 const resultDialogOpen = ref(false)
 const resultDialogHeading = ref('Saved')
 const resultDialogMessage = ref('')
@@ -443,9 +454,9 @@ const pageSubtitle = computed(() => {
     const start = weeks.value?.[0]?.calendarWeek
     return start
       ? `${project.value.migrationRequestId} — Calendar weeks start at ${start} (intake week + 1).`
-      : `${project.value.migrationRequestId} — edit Migration Key Steps Plan bars for this project.`
+      : `${project.value.migrationRequestId} — edit Project Phases Plan bars for this project.`
   }
-  return 'Edit Migration Key Steps Plan bars for this project.'
+  return 'Edit Project Phases Plan bars for this project.'
 })
 
 const savedAtLabel = computed(() => {
@@ -544,11 +555,13 @@ const applyTaskUpdate = (payload) => {
 
   let nextName = current.name
   let nextLifecycleStage = current.lifecycleStage
-  const hasName = Object.prototype.hasOwnProperty.call(payload, 'name')
+  const hasName =
+    !current.phaseTracked && Object.prototype.hasOwnProperty.call(payload, 'name')
   if (hasName) {
     nextName = String(payload.name ?? '')
   }
-  const hasLifecycleStage = Object.prototype.hasOwnProperty.call(payload, 'lifecycleStage')
+  const hasLifecycleStage =
+    !current.phaseTracked && Object.prototype.hasOwnProperty.call(payload, 'lifecycleStage')
   if (hasLifecycleStage) {
     nextLifecycleStage = String(payload.lifecycleStage || '')
   }
@@ -694,6 +707,7 @@ const onDuplicateTask = ({ id } = {}) => {
   const index = tasks.value.findIndex((task) => task.id === id)
   if (index < 0) return
   const source = tasks.value[index]
+  if (source.phaseTracked) return
   const duplicated = {
     id: makeTaskId(source.name),
     name: source.name,
@@ -729,6 +743,7 @@ const closeHistoryDialog = () => {
 const onRemoveTask = ({ id } = {}) => {
   if (!id || !editMode.value) return
   if (tasks.value.length <= 1) return
+  if (tasks.value.find((task) => task.id === id)?.phaseTracked) return
   tasks.value = tasks.value.filter((task) => task.id !== id)
   isDirty.value = true
 }
@@ -752,6 +767,7 @@ const closeResultDialog = () => {
 const loadAll = async () => {
   loading.value = true
   loadError.value = ''
+  refreshError.value = ''
   resultDialogOpen.value = false
   resetReasonDialog({ clearDrafts: true })
   closeHistoryDialog()
@@ -776,6 +792,57 @@ const loadAll = async () => {
   } finally {
     loading.value = false
   }
+}
+
+const refreshGanttIfClean = async () => {
+  if (
+    document.hidden ||
+    loading.value ||
+    saving.value ||
+    refreshing.value ||
+    !route.params.id
+  ) return
+  const projectId = route.params.id
+  refreshing.value = true
+  try {
+    const { data } = await axios.get(
+      `/api/migration-dashboard/projects/${projectId}/gantt/`
+    )
+    if (projectId !== route.params.id) return
+    if (isDirty.value) {
+      const currentStatusById = new Map(
+        (Array.isArray(data?.tasks) ? data.tasks : []).map((task) => [task.id, task])
+      )
+      tasks.value = tasks.value.map((task) => {
+        const latest = currentStatusById.get(task.id)
+        if (!task.phaseTracked || !latest) return task
+        return {
+          ...task,
+          phaseStatus: latest.phaseStatus,
+          actual: cloneRange(latest.actual),
+          actualStatus: latest.actualStatus ?? null
+        }
+      })
+      if (Array.isArray(data?.template_tasks)) {
+        templateTasks.value = cloneTasks(data.template_tasks)
+      }
+    } else {
+      applyGanttPayload(data || {}, project.value)
+    }
+    refreshError.value = ''
+  } catch (error) {
+    if (projectId === route.params.id) {
+      refreshError.value =
+        error?.response?.data?.error ?? 'Unable to refresh current phase statuses.'
+    }
+  } finally {
+    refreshing.value = false
+  }
+}
+
+let refreshTimer
+const refreshWhenVisible = () => {
+  if (!document.hidden) refreshGanttIfClean()
 }
 
 const persistGantt = async () => {
@@ -840,7 +907,17 @@ const saveGantt = async () => {
   await persistGantt()
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  loadAll()
+  window.addEventListener('focus', refreshWhenVisible)
+  document.addEventListener('visibilitychange', refreshWhenVisible)
+  refreshTimer = window.setInterval(refreshGanttIfClean, 30000)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshWhenVisible)
+  document.removeEventListener('visibilitychange', refreshWhenVisible)
+  window.clearInterval(refreshTimer)
+})
 watch(() => route.params.id, loadAll)
 </script>
 <style scoped>

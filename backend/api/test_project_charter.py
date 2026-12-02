@@ -10,6 +10,7 @@ from api.models import (
     ProjectAttributesAccess,
     ProjectCharter,
     ProjectGanttPlan,
+    ProjectResources,
     ScopeStatement,
     ScopeStatementLine,
     StakeholderRegistration,
@@ -205,10 +206,11 @@ class ProjectCharterTests(TestCase):
         self.assertEqual(data["sources"]["leadership"][0]["people"][0]["name"], "Sponsor")
 
     def test_gantt_dates_and_partial_progress_are_real(self):
+        ProjectResources.objects.create(project=self.project, rows=[], status="draft")
         ProjectGanttPlan.objects.create(project=self.project, tasks=[
             {
-                "id": "neo-training",
-                "name": "Training",
+                "id": "phase-resources",
+                "name": "Resources (FTE)",
                 "plan": {"startWeek": 1, "endWeek": 2},
                 "actual": {"startWeek": 1, "endWeek": 1},
             },
@@ -225,7 +227,7 @@ class ProjectCharterTests(TestCase):
             created_at=datetime(2026, 1, 4, 23, tzinfo=datetime_timezone.utc)
         )
         ProjectGanttPlan.objects.create(project=self.project, tasks=[
-            {"id": "neo-training", "name": "Training", "plan": {"startWeek": 1, "endWeek": 2}},
+            {"id": "phase-resources", "name": "Resources (FTE)", "plan": {"startWeek": 1, "endWeek": 2}},
         ])
         data = self.client.get(self.url).data
         self.assertEqual(data["sources"]["facts"][4]["value"], "2026-01-12 - 2026-01-25")
