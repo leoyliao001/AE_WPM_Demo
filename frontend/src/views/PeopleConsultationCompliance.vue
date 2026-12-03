@@ -98,30 +98,63 @@
         </section>
 
         <section class="checklist-panel" aria-label="People consultation considerations">
-          <div class="table-scroll">
-            <table class="consultation-table">
-              <thead>
-                <tr>
-                  <th scope="col">#</th>
-                  <th scope="col">Consideration</th>
-                  <th scope="col">Owner (recorded here)</th>
-                  <th scope="col">Applicable?</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Date</th>
-                  <th scope="col">Evidence / outcome</th>
-                  <th scope="col">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(item, index) in record.items" :key="item.id">
-                  <td class="row-index">{{ index + 1 }}</td>
-                  <td>
+          <div class="checklist-heading">
+            <div>
+              <h2>Consultation checklist</h2>
+              <p>Select Review to update a consideration. Guidance is illustrative, not a formal policy requirement.</p>
+            </div>
+          </div>
+          <div class="consideration-list">
+            <article
+              v-for="item in record.items"
+              :key="item.id"
+              class="consideration-card"
+              :class="{ 'consideration-card--open': expandedItemId === item.id }"
+            >
+              <div class="consideration-summary">
+                <span class="row-index">{{ record.items.indexOf(item) + 1 }}</span>
+                <div class="consideration-summary__title">
+                  <strong>{{ item.label }}</strong>
+                  <span>{{ item.ownerName || item.ownerRole || 'No owner assigned' }}</span>
+                </div>
+                <div class="consideration-summary__status">
+                  <span class="status-pill" :class="`status-pill--${item.applicable ? item.status : 'not_applicable'}`">
+                    {{ item.applicable ? fieldLabel(item.status) : 'Not applicable' }}
+                  </span>
+                  <span v-if="item.evidenceFileName || item.evidenceUrl" class="evidence-indicator">Evidence provided</span>
+                </div>
+                <mc-button
+                  v-if="item.confirmedAt"
+                  type="button"
+                  appearance="neutral"
+                  variant="outlined"
+                  fit="small"
+                  label="Reopen"
+                  :disabled="busy"
+                  @click="reopen(item)"
+                />
+                <button
+                  type="button"
+                  class="review-toggle"
+                  :aria-expanded="expandedItemId === item.id"
+                  :aria-controls="`consultation-details-${item.id}`"
+                  @click="toggleItem(item.id)"
+                >{{ expandedItemId === item.id ? 'Close' : 'Review' }} {{ expandedItemId === item.id ? '▴' : '▾' }}</button>
+              </div>
+              <div
+                v-if="expandedItemId === item.id"
+                :id="`consultation-details-${item.id}`"
+                class="consideration-details"
+              >
+                <p class="guidance-note">
+                  <strong>Guidance:</strong> Record the owner, applicability, progress, evidence and outcome for this consideration.
+                </p>
+                <div class="consideration-fields">
+                  <div class="field">
                     <mc-input
                       :id="`consultation-label-${item.id}`"
                       label="Consideration"
-                      hiddenlabel
                       :value.prop="item.label"
-                      class="consideration-input"
                       :disabled="isFrozen(item)"
                       aria-label="Consideration"
                       maxlength="255"
@@ -129,27 +162,11 @@
                       width="full-width"
                       @input="item.label = $event.target.value"
                     />
-                    <mc-input
-                      v-if="!item.applicable"
-                      label="Reason not applicable"
-                      hiddenlabel
-                      :value.prop="item.naReason"
-                      class="na-reason"
-                      :disabled="isFrozen(item)"
-                      aria-label="Reason not applicable"
-                      maxlength="500"
-                      placeholder="Reason not applicable…"
-                      fit="small"
-                      width="full-width"
-                      @input="item.naReason = $event.target.value"
-                    />
-                  </td>
-                  <td>
+                  </div>
+                  <div class="field">
                     <mc-input
                       label="Owner role"
-                      hiddenlabel
                       :value.prop="item.ownerRole"
-                      class="owner-role-input"
                       :disabled="isFrozen(item) || !record.canManageOwners"
                       aria-label="Owner role"
                       maxlength="128"
@@ -158,11 +175,12 @@
                       width="full-width"
                       @input="item.ownerRole = $event.target.value"
                     />
+                  </div>
+                  <div class="field">
                     <div class="person-picker">
                       <mc-input
                         :id="`consultation-owner-${item.id}`"
                         label="Owner name"
-                        hiddenlabel
                         :value.prop="item.ownerName"
                         :disabled="isFrozen(item) || !record.canManageOwners"
                         aria-label="Owner name"
@@ -196,11 +214,10 @@
                       </div>
                     </div>
                     <small v-if="item.ownerEmail" class="owner-email">{{ item.ownerEmail }}</small>
-                  </td>
-                  <td>
+                  </div>
+                  <div class="field">
                     <mc-select
-                      label="Applicable"
-                      hiddenlabel
+                      label="Applicable?"
                       :value.prop="item.applicable ? 'yes' : 'no'"
                       :disabled="isFrozen(item)"
                       aria-label="Applicable"
@@ -211,11 +228,10 @@
                       <mc-option value="yes">Yes</mc-option>
                       <mc-option value="no">No</mc-option>
                     </mc-select>
-                  </td>
-                  <td>
+                  </div>
+                  <div class="field">
                     <mc-select
-                      label="Status"
-                      hiddenlabel
+                      label="Progress"
                       :value.prop="item.status"
                       :disabled="isFrozen(item) || !item.applicable"
                       :class="`status-select status-select--${item.status}`"
@@ -230,11 +246,10 @@
                         Confirmed
                       </mc-option>
                     </mc-select>
-                  </td>
-                  <td>
+                  </div>
+                  <div class="field">
                     <mc-input
-                      label="Status date"
-                      hiddenlabel
+                      label="Completion date"
                       :value.prop="item.statusDate"
                       :disabled="isFrozen(item) || !item.applicable"
                       type="date"
@@ -243,17 +258,16 @@
                       width="full-width"
                       @input="updateItemField(item, 'statusDate', $event)"
                     />
-                  </td>
-                  <td class="evidence-cell">
+                  </div>
+                  <div class="field">
                     <mc-input
-                      label="Evidence link"
-                      hiddenlabel
+                      label="Evidence link (optional)"
                       :value.prop="item.evidenceUrl"
                       :disabled="isFrozen(item)"
                       type="url"
                       aria-label="Evidence link"
                       maxlength="1000"
-                      placeholder="Evidence link (optional)"
+                      placeholder="https://…"
                       fit="small"
                       width="full-width"
                       @input="updateItemField(item, 'evidenceUrl', $event)"
@@ -273,9 +287,10 @@
                         @change="uploadFile(item, $event)"
                       />
                     </label>
+                  </div>
+                  <div class="field">
                     <mc-textarea
-                      label="Outcome note"
-                      hiddenlabel
+                      label="Outcome / evidence note"
                       :value.prop="item.outcomeNote"
                       :disabled="isFrozen(item)"
                       aria-label="Outcome note"
@@ -300,42 +315,46 @@
                       target="_blank"
                       rel="noopener noreferrer"
                     >View evidence</a>
-                  </td>
-                  <td>
-                    <mc-button
-                      v-if="item.confirmedAt"
-                      type="button"
-                      appearance="neutral"
-                      variant="outlined"
+                  </div>
+                  <div v-if="!item.applicable" class="field field--wide">
+                    <mc-textarea
+                      label="Reason if not applicable"
+                      :value.prop="item.naReason"
+                      :disabled="isFrozen(item)"
+                      aria-label="Reason not applicable"
+                      maxlength="500"
+                      :rows="2"
+                      placeholder="Explain why this does not apply…"
                       fit="small"
-                      label="Reopen"
-                      :disabled="busy"
-                      @click="reopen(item)"
+                      width="full-width"
+                      @input="updateItemField(item, 'naReason', $event)"
                     />
-                    <mc-button
-                      v-else-if="!item.ownerName"
-                      type="button"
-                      appearance="primary"
-                      variant="outlined"
-                      fit="small"
-                      label="Assign owner"
-                      :disabled="!record.canManageOwners"
-                      @click="focusField(`consultation-owner-${item.id}`)"
-                    />
-                    <mc-button
-                      v-else
-                      type="button"
-                      appearance="neutral"
-                      variant="outlined"
-                      fit="small"
-                      label="Update"
-                      :disabled="!record.canManageOwners"
-                      @click="focusField(`consultation-label-${item.id}`)"
-                    />
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                  </div>
+                </div>
+                <div class="detail-actions">
+                  <mc-button
+                    v-if="!item.confirmedAt && !item.ownerName"
+                    type="button"
+                    appearance="primary"
+                    variant="outlined"
+                    fit="small"
+                    label="Assign owner"
+                    :disabled="!record.canManageOwners"
+                    @click="focusField(`consultation-owner-${item.id}`)"
+                  />
+                  <mc-button
+                    v-else-if="!item.confirmedAt"
+                    type="button"
+                    appearance="neutral"
+                    variant="outlined"
+                    fit="small"
+                    label="Update"
+                    :disabled="!record.canManageOwners"
+                    @click="focusField(`consultation-label-${item.id}`)"
+                  />
+                </div>
+              </div>
+            </article>
           </div>
           <mc-notification
             class="owner-permission-note"
@@ -409,6 +428,7 @@ const success = ref('')
 const baseline = ref('')
 const adding = ref(false)
 const newLabel = ref('')
+const expandedItemId = ref('')
 const activeSearchId = ref('')
 const peopleResults = ref([])
 const peopleSearching = ref(false)
@@ -662,6 +682,10 @@ function focusField(id) {
   document.getElementById(id)?.focus()
 }
 
+function toggleItem(id) {
+  expandedItemId.value = expandedItemId.value === id ? '' : id
+}
+
 function exportCsv() {
   const rows = [
     ['Consideration', 'Owner role', 'Owner', 'Owner email', 'Applicable', 'Status', 'Date', 'Evidence link', 'Evidence file', 'Outcome / reason'],
@@ -699,18 +723,19 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
   --line: #d7dfeb;
   --blue: #1464dc;
   width: 100%;
-  padding: 4px 10px 32px;
+  padding: 8px 14px 32px;
   color: var(--ink);
   font-size: 13px;
 }
 .page-hero, .checklist-panel, .audit-panel {
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 10px;
   background: #fff;
+  box-shadow: 0 2px 7px #17283e0d;
 }
-.page-hero { padding: 14px 16px 11px; }
+.page-hero { padding: 18px 20px; }
 .hero-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
-h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: -.3px; }
+h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.3px; }
 .state-chip, .status-select {
   display: inline-block;
   border: 0;
@@ -727,47 +752,49 @@ h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: -.3px; }
 .project-meta strong { color: #35445a; }
 .project-meta span + span { padding-left: 12px; border-left: 1px solid var(--line); }
 .toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.button { border: 1px solid #d5deeb; border-radius: 5px; padding: 9px 14px; background: #fff; color: #28374d; font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
-.button--primary { border-color: var(--blue); background: var(--blue); color: #fff; font-weight: 700; }
-.button:disabled, .table-action:disabled { opacity: .5; cursor: not-allowed; }
-.warning-banner { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 9px 12px; border: 1px solid #f1c979; border-left: 4px solid #f39427; border-radius: 5px; background: #fff5e3; color: #905506; font-size: 11px; line-height: 1.5; }
+.warning-banner { display: flex; align-items: center; gap: 10px; margin: 10px 0; padding: 11px 14px; border: 1px solid #f1c979; border-left: 4px solid #f39427; border-radius: 7px; background: #fff5e3; color: #905506; font-size: 12px; line-height: 1.5; }
 .warning-icon, .warning-count { display: grid; flex: 0 0 20px; width: 20px; height: 20px; place-items: center; border-radius: 50%; background: #f39427; color: #fff; font-weight: 700; }
 .warning-count { margin-left: auto; }
-.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
-.summary-card { display: grid; grid-template-columns: 1fr auto; min-height: 62px; align-content: center; padding: 9px 12px; border: 1px solid var(--line); border-left: 4px solid #122b49; border-radius: 5px; background: #fff; }
+.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 12px 0 16px; }
+.summary-card { display: grid; grid-template-columns: 1fr auto; min-height: 76px; align-content: center; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid #122b49; border-radius: 8px; background: #fff; }
 .summary-card--green { border-left-color: #23944f; }
 .summary-card--orange { border-left-color: #f39427; }
 .summary-card--gray { border-left-color: #9299a5; }
 .summary-card--navy { border-left-color: #102b4b; }
-.summary-label { grid-column: 1 / -1; color: #697386; font-size: 9px; font-weight: 700; text-transform: uppercase; }
-.summary-card strong { align-self: center; margin-top: 3px; font-size: 20px; }
+.summary-label { grid-column: 1 / -1; color: #697386; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.summary-card strong { align-self: center; margin-top: 4px; font-size: 25px; }
 .summary-card--green strong { color: #23944f; }
 .summary-card--orange strong { color: #e87511; }
 .summary-card strong small { color: #667187; font-size: 10px; font-weight: 400; }
-.summary-foot { align-self: end; color: var(--muted); font-size: 9px; text-align: right; }
-.checklist-panel { padding: 0 0 10px; }
-.table-scroll { overflow-x: auto; }
-.consultation-table { width: 100%; min-width: 1050px; border-collapse: collapse; text-align: left; font-size: 10px; }
-.consultation-table th { padding: 9px 7px; background: #f0f3f8; color: #606b7f; font-size: 9px; white-space: nowrap; }
-.consultation-table td { min-width: 84px; padding: 7px; border-bottom: 1px solid #dce3ed; vertical-align: middle; }
-.consultation-table tbody tr:nth-child(even) { background: #f7f8fa; }
-.consultation-table input:not([type="file"]), .consultation-table select, .consultation-table textarea, .add-row-form input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 76px;
-  border: 1px solid #d6deea;
-  border-radius: 4px;
-  padding: 6px;
-  background: #fff;
-  color: var(--ink);
-  font: inherit;
-  font-size: 10px;
-}
-.consultation-table textarea { resize: vertical; }
-.consultation-table input:disabled, .consultation-table select:disabled, .consultation-table textarea:disabled { background: #f0f2f5; color: #747d8c; cursor: not-allowed; }
-.consultation-table .row-index { min-width: 22px; color: #68748a; font-weight: 700; }
-.consideration-input { min-width: 145px !important; color: #25334a !important; font-weight: 700 !important; }
-.owner-role-input { margin-bottom: 4px; }
+.summary-foot { align-self: end; color: var(--muted); font-size: 10px; text-align: right; }
+.checklist-panel { padding: 18px; }
+.checklist-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.checklist-heading h2 { margin: 0 0 5px; font-size: 19px; }
+.checklist-heading p { margin: 0; color: var(--muted); font-size: 12px; }
+.consideration-list { display: grid; gap: 10px; }
+.consideration-card { overflow: visible; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.consideration-card:nth-child(even) { background: #fbfcfe; }
+.consideration-card--open { border-color: #9dc5e2; box-shadow: 0 2px 8px #17324712; }
+.consideration-summary { display: flex; align-items: center; gap: 14px; min-height: 72px; padding: 13px 15px; }
+.row-index { display: grid; flex: 0 0 34px; width: 34px; height: 34px; place-items: center; border-radius: 8px; background: #eaf2f7; color: #30546a; font-size: 12px; font-weight: 700; }
+.consideration-summary__title { display: grid; flex: 2 1 220px; gap: 5px; min-width: 170px; }
+.consideration-summary__title strong { color: #23384d; font-size: 14px; }
+.consideration-summary__title span { color: var(--muted); font-size: 11px; }
+.consideration-summary__status { display: grid; flex: 0 1 160px; justify-items: start; gap: 5px; }
+.status-pill { display: inline-flex; align-items: center; border-radius: 20px; padding: 5px 10px; background: #eef1f4; color: #526676; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.status-pill--confirmed { background: #dcf5e8; color: #17623a; }
+.status-pill--in_progress { background: #fff1d5; color: #835700; }
+.status-pill--not_started { background: #eaf2f7; color: #30546a; }
+.status-pill--not_applicable { background: #eee8fa; color: #59418a; }
+.evidence-indicator { color: #17623a; font-size: 10px; }
+.review-toggle { flex: 0 0 auto; border: 1px solid #a9c2d0; border-radius: 7px; padding: 9px 13px; background: #fff; color: #064f72; font: inherit; font-weight: 700; cursor: pointer; }
+.review-toggle:hover { background: #e7f5fa; }
+.review-toggle:focus-visible { outline: 3px solid #3caee1; outline-offset: 2px; }
+.consideration-details { padding: 18px; border-top: 1px solid var(--line); background: #f8fbfd; }
+.guidance-note { margin: 0 0 16px; padding: 11px 13px; border-radius: 7px; background: #eaf7fc; color: #34445b; font-size: 12px; }
+.consideration-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+.field { min-width: 0; }
+.field--wide { grid-column: 1 / -1; }
 .owner-email { display: block; margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; }
 .person-picker { position: relative; }
 .person-results { position: absolute; z-index: 4; top: 100%; left: 0; width: max(210px, 100%); max-height: 180px; overflow-y: auto; border: 1px solid var(--line); border-radius: 5px; background: #fff; box-shadow: 0 4px 14px #17283e20; }
@@ -775,26 +802,24 @@ h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: -.3px; }
 .person-results button:hover { background: #f3f7ff; }
 .person-results small { color: var(--muted); }
 .person-results-state { padding: 9px 10px; color: var(--muted); font-size: 12px; }
-.consultation-table td:nth-child(4), .consultation-table td:nth-child(5) { min-width: 98px; }
-.status-select { width: 100%; padding: 6px 5px !important; cursor: pointer; }
-.status-select--confirmed { background: #e5f4e9 !important; color: #267343 !important; }
-.status-select--in_progress { background: #fff3dc !important; color: #9c610a !important; }
-.status-select--not_started { background: #f0f1f3 !important; color: #667084 !important; }
-.evidence-cell { min-width: 170px !important; }
-.file-link { display: inline-block; margin: 5px 0; color: var(--blue); cursor: pointer; }
+.status-select { cursor: pointer; }
+.file-link { display: inline-block; margin: 8px 0 0; color: var(--blue); cursor: pointer; }
 .file-link input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .evidence-link { display: block; margin: 3px 0; color: var(--blue); text-decoration: none; }
-.table-action, .link-button { padding: 3px 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-.na-reason { margin-top: 5px; }
-.add-link { display: block; margin: 9px 12px 0 auto; padding: 4px; border: 0; background: none; color: var(--blue); font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; }
-.add-row-form { display: flex; gap: 8px; margin: 10px 12px 0; }
-.add-row-form input { max-width: 320px; }
-.footnote { margin: 5px 12px 0; color: var(--muted); font-size: 10px; }
-.audit-panel { margin-top: 10px; padding: 10px 12px; }
-.audit-panel summary { color: #47546b; font-size: 11px; font-weight: 700; cursor: pointer; }
-.audit-table { margin-top: 10px; }
+.detail-actions { display: flex; gap: 9px; margin-top: 16px; flex-wrap: wrap; }
+.add-link { display: block; margin: 12px 0 0 auto; }
+.add-row-form { display: flex; align-items: flex-end; gap: 8px; margin: 12px 0 0; }
+.add-row-form mc-input { flex: 1; max-width: 360px; }
+.footnote { margin: 12px 0 0; color: var(--muted); font-size: 11px; }
+.owner-permission-note { display: block; margin-top: 12px; }
+.audit-panel { margin-top: 14px; padding: 14px 16px; }
+.audit-panel summary { color: #47546b; font-size: 13px; font-weight: 700; cursor: pointer; }
+.table-scroll { overflow-x: auto; }
+.consultation-table { width: 100%; min-width: 850px; margin-top: 10px; border-collapse: collapse; text-align: left; font-size: 11px; }
+.consultation-table th { padding: 9px 8px; background: #f0f3f8; color: #606b7f; font-size: 10px; white-space: nowrap; }
+.consultation-table td { padding: 8px; border-bottom: 1px solid #dce3ed; vertical-align: top; }
 .audit-table td { max-width: 240px; overflow-wrap: anywhere; }
-.empty-row { color: var(--muted); text-align: center; }
+.empty-row { margin: 12px 0 0; color: var(--muted); text-align: center; }
 .notice { margin: 6px 0; padding: 10px 12px; border-radius: 5px; background: #eef4fa; color: #34445b; font-size: 12px; }
 .notice--error { background: #fff0ed; color: #a3332c; }
 .notice--success { background: #e8f6ee; color: #176345; }
@@ -802,7 +827,19 @@ h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: -.3px; }
   .consultation-page { padding: 0 0 24px; }
   .hero-row { flex-direction: column; }
   .toolbar { justify-content: flex-start; }
+  .page-hero { padding: 15px; }
+  h1 { font-size: 23px; }
   .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .project-meta { gap: 5px 8px; }
+  .checklist-panel { padding: 14px; }
+  .checklist-heading { align-items: flex-start; flex-direction: column; }
+  .consideration-summary { flex-wrap: wrap; gap: 10px; padding: 12px; }
+  .consideration-summary__title { flex-basis: calc(100% - 48px); }
+  .consideration-summary__status { flex: 1 1 140px; margin-left: 44px; }
+  .consideration-details { padding: 13px; }
+  .consideration-fields { grid-template-columns: 1fr; gap: 12px; }
+  .field--wide { grid-column: auto; }
+  .add-row-form { align-items: stretch; flex-direction: column; }
+  .add-row-form mc-input { max-width: none; }
 }
 </style>
