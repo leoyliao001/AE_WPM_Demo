@@ -47,12 +47,12 @@
                     <p>Cohorts group resource positions that belong to the same hiring or onboarding group. Positions stay as separate resource rows.</p>
                     <strong>How to create one</strong>
                     <ol>
-                      <li>Select <b>Create Cohort</b> and enter a cohort name.</li>
+                      <li>Select <b>Create Cohort</b> and enter a cohort name. The total number of cohorts determines the Gantt cohort options and rows after Resources is confirmed and locked.</li>
                       <li>Tick one or more unassigned positions in the Execution table.</li>
                       <li>Select <b>Create Cohort</b> again. The cohort is saved to this project automatically.</li>
                     </ol>
                     <strong>Manage cohorts</strong>
-                    <p>Each position can belong to one cohort. Rename updates all its positions; Delete only unassigns them. Use the cohort table headings to expand or collapse groups.</p>
+                    <p>Each position can belong to one cohort. Each saved cohort creates one Gantt row in Plan, Execute, Monitor &amp; Control, and Close &amp; Realize Value; Initiate is unchanged. After adding, deleting, or renaming cohorts, confirm Resources again and refresh Gantt to rebuild its cohort rows. Removing or renaming a cohort discards its existing Gantt Plan rows.</p>
                   </span>
                 </span>
               </div>
@@ -346,7 +346,7 @@ async function save(action = 'save', extra = {}) {
     generatedRowsPending.value = 0
     if (action === 'submit') {
       const cohortCount = cohorts.value.length
-      success.value = `${success.value} Gantt initialization uses the ${cohortCount} saved Resource cohort${cohortCount === 1 ? '' : 's'}. Adding a cohort adds a corresponding cohort to Gantt; deleting an existing cohort forces the Gantt cohort structure to be rebuilt.`
+      success.value = `${success.value} Gantt initializes cohort rows only after Resources is confirmed and locked. It uses ${cohortCount} saved Resource cohort${cohortCount === 1 ? '' : 's'}: each cohort gets a row in Plan, Execute, Monitor & Control, and Close & Realize Value; Initiate is unchanged. After adding or deleting cohorts, refresh Gantt to update its cohort options and rows. Deleting a cohort rebuilds the cohort structure and removes that cohort's existing Gantt Plan rows.`
     }
   }
   return saved
@@ -804,7 +804,7 @@ function startCohortCreation() {
   const currentCount = cohorts.value.length
   const nextCount = currentCount + 1
   if (!window.confirm(
-    `There are currently ${currentCount} Resource cohort${currentCount === 1 ? '' : 's'}. Creating this cohort will bring the total to ${nextCount}. The number of Resource cohorts affects Gantt initialization. Continue?`
+    `There are currently ${currentCount} Resource cohort${currentCount === 1 ? '' : 's'}. Creating this cohort will bring the total to ${nextCount}. Once Resources is confirmed and locked, each cohort creates one row in Plan, Execute, Monitor & Control, and Close & Realize Value; Initiate is unchanged. Continue?`
   )) return
   tab.value = 'execution'
   selected.value = []
@@ -858,7 +858,7 @@ async function createCohort() {
     return
   }
   cancelCohortCreation()
-  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. There are now ${cohorts.value.length} Resource cohorts; this count affects Gantt initialization.`
+  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. There are now ${cohorts.value.length} Resource cohorts; this count determines Gantt cohort options and rows after Resources is confirmed and locked.`
 }
 async function renameCohort(cohortName) {
   const name = window.prompt('Rename cohort', cohortName)
@@ -874,6 +874,9 @@ async function renameCohort(cohortName) {
   }
   const rows = resourceRows.value.filter(row => String(row.cohort || '').trim() === cohortName)
   if (!rows.length || nextName === cohortName) return
+  if (!window.confirm(
+    `Renaming "${cohortName}" to "${nextName}" changes its Gantt cohort rows. After Resources is confirmed again, the old rows and their Plans will be removed and new rows created. Continue?`
+  )) return
   error.value = ''
   success.value = ''
   rows.forEach(row => { row.cohort = nextName })
@@ -885,7 +888,7 @@ async function renameCohort(cohortName) {
 }
 async function deleteCohort(cohort) {
   if (!window.confirm(
-    `Delete "${cohort.name}"? Its ${cohort.rows.length} position${cohort.rows.length === 1 ? '' : 's'} will become unassigned; the resource positions will not be deleted. Deleting an existing Resource cohort forces the Gantt cohort structure to be rebuilt. Continue?`
+    `Delete "${cohort.name}"? Its ${cohort.rows.length} position${cohort.rows.length === 1 ? '' : 's'} will become unassigned; the resource positions will not be deleted. After Resources is confirmed again, its Gantt rows and Plans will be removed and the cohort structure rebuilt. Continue?`
   )) return
   error.value = ''
   success.value = ''
@@ -894,7 +897,7 @@ async function deleteCohort(cohort) {
     cohort.rows.forEach(row => { row.cohort = cohort.name })
     return
   }
-  success.value = `${cohort.name} deleted; its positions are unassigned.`
+  success.value = `${cohort.name} deleted; its positions are unassigned. Confirm Resources again to rebuild the Gantt cohort structure and remove this cohort's rows and Plans.`
 }
 async function reopenArea() {
   if (await save('reopen_area', { reason: areaReason.value })) areaReason.value = ''

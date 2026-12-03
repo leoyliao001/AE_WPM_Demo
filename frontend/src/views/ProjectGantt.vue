@@ -22,8 +22,41 @@
       heading="Unable to refresh phase status"
       :body="refreshError"
     />
+    <mc-notification
+      v-if="!resourcesReady && !loading && !loadError"
+      appearance="warning"
+      fit="medium"
+      heading="Resources are not complete and locked"
+      body="Complete and confirm Resources to initialize cohort rows. Until then, only fixed phase rows are shown and Gantt editing is disabled."
+    />
 
     <template v-if="!loadError">
+      <div v-if="!resourcesReady" class="gantt-resource-link">
+        <router-link :to="`/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`">
+          Open Resources
+        </router-link>
+      </div>
+      <div class="gantt-phase-filter">
+        <mc-multi-select
+          id="gantt-project-phase"
+          label="Project Phase"
+          :value.prop="selectedCohortValues"
+          :disabled="!resourcesReady"
+          listsearch
+          fit="medium"
+          width="full-width"
+          optionsheight="320px"
+          placeholder="Select one or more cohorts"
+          @optionselected="selectCohorts"
+        >
+          <mc-option v-for="cohort in cohortNames" :key="cohort" :value="cohort">
+            {{ cohort }}
+          </mc-option>
+        </mc-multi-select>
+        <span class="gantt-phase-filter__count" aria-live="polite">
+          {{ selectedCohortValues.length }} of {{ cohortNames.length }} cohorts selected
+        </span>
+      </div>
       <section class="gantt-panel">
         <div class="panel-head">
           <div>
@@ -44,7 +77,7 @@
             <mc-tag
               appearance="neutral"
               fit="small"
-              :label="`${tasks.length} steps · ${weeks.length} weeks`"
+              :label="`${displayedTasks.length} steps · ${weeks.length} weeks`"
             />
             <mc-button
               appearance="neutral"
@@ -61,7 +94,7 @@
               fit="small"
               :label="editMode ? 'Editing on' : 'Enable edit'"
               :icon="editMode ? 'mi-pencil' : 'mi-lock'"
-              :disabled="saving || loading"
+              :disabled="saving || loading || !resourcesReady"
               @click="editMode = !editMode"
             />
             <mc-button
@@ -69,7 +102,7 @@
               variant="outlined"
               fit="small"
               label="Reset template"
-              :disabled="saving || loading || !editMode"
+              :disabled="saving || loading || !editMode || !resourcesReady"
               @click="resetToTemplate"
             />
             <mc-button
@@ -77,7 +110,7 @@
               variant="filled"
               fit="small"
               label="Save"
-              :disabled="saving || loading || !editMode"
+              :disabled="saving || loading || !editMode || !resourcesReady"
               @click="saveGantt"
             />
           </div>
@@ -85,9 +118,9 @@
 
         <ProjectGanttChart
           v-if="!loading"
-          :editable="editMode"
+          :editable="editMode && resourcesReady"
           :weeks="weeks"
-          :tasks="tasks"
+          :tasks="displayedTasks"
           :bar-types="barTypes"
           :field-labels="fieldLabels"
           :today-week="todayWeek"
@@ -306,6 +339,8 @@ import {
   projectGanttBarTypes
 } from '../data/projectGanttFixture.js'
 import { getCurrentUserEmail } from '../auth/azureAuth.js'
+import '@maersk-global/mds-components-core/mc-multi-select'
+import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-notification'
 import '@maersk-global/mds-components-core/mc-tag'
 import '@maersk-global/mds-components-core/mc-button'
@@ -365,6 +400,8 @@ const cloneTasks = (rows) =>
     actualStatus: task.actualStatus ?? null,
     phaseTracked: task.phaseTracked === true,
     phaseStatus: task.phaseStatus ?? null,
+    cohortTracked: task.cohortTracked === true,
+    cohortName: task.cohortName ?? null,
     comments: cloneComments(task.comments)
   }))
 
@@ -431,6 +468,44 @@ const notes = projectGanttFixture.notes
 const todayWeek = projectGanttFixture.todayWeek
 const tasks = ref(cloneTasks(projectGanttFixture.tasks))
 const templateTasks = ref(cloneTasks(projectGanttFixture.tasks))
+const resourcesReady = ref(false)
+const cohortNames = ref([])
+const selectedCohorts = ref(null)
+const selectedCohortValues = computed(() => selectedCohorts.value ?? cohortNames.value)
+const updateCohortOptions = (values) => {
+  const nextNames = Array.isArray(values)
+    ? [...new Set(values.map((name) => String(name || '').trim()).filter(Boolean))]
+    : []
+  const previousNames = cohortNames.value
+  const previousSelection = selectedCohorts.value
+  const wasAllSelected = previousSelection === null ||
+    (previousNames.length === 0 && previousSelection.length === 0) ||
+    (previousNames.length > 0 && previousNames.every((name) => previousSelection.includes(name)))
+  cohortNames.value = nextNames
+  selectedCohorts.value = wasAllSelected
+    ? [...nextNames]
+    : previousSelection.filter((name) => nextNames.includes(name))
+}
+const displayedTasks = computed(() => {
+  if (selectedCohorts.value === null) return tasks.value
+  const selected = new Set(selectedCohorts.value)
+  return tasks.value.filter((task) =>
+    !task.cohortTracked || task.lifecycleStage === 'initiate' ||
+    selected.has(task.cohortName)
+  )
+})
+
+function selectCohorts(event) {
+  const selected = Array.isArray(event?.detail)
+    ? event.detail
+    : Array.isArray(event?.detail?.value)
+      ? event.detail.value
+      : []
+  const selectedNames = selected
+    .map((option) => typeof option === 'string' ? option : option?.value)
+    .filter((name) => typeof name === 'string' && cohortNames.value.includes(name))
+  selectedCohorts.value = [...new Set(selectedNames)]
+}
 
 const currentPendingPlanChange = computed(
   () => pendingPlanChanges.value[reasonStepIndex.value] || null
@@ -484,6 +559,10 @@ const savedAtLabel = computed(() => {
 })
 
 const applyGanttPayload = (data, projectData = null) => {
+  resourcesReady.value = data?.resources_ready === true
+  updateCohortOptions(data?.cohort_names)
+  if (!resourcesReady.value) editMode.value = false
+
   const nextTasks = Array.isArray(data?.tasks) ? data.tasks : []
   const nextTemplate = Array.isArray(data?.template_tasks)
     ? data.template_tasks
@@ -564,13 +643,14 @@ const applyTaskUpdate = (payload) => {
 
   let nextName = current.name
   let nextLifecycleStage = current.lifecycleStage
+  const taskStructureLocked = current.phaseTracked || current.cohortTracked
   const hasName =
-    !current.phaseTracked && Object.prototype.hasOwnProperty.call(payload, 'name')
+    !taskStructureLocked && Object.prototype.hasOwnProperty.call(payload, 'name')
   if (hasName) {
     nextName = String(payload.name ?? '')
   }
   const hasLifecycleStage =
-    !current.phaseTracked && Object.prototype.hasOwnProperty.call(payload, 'lifecycleStage')
+    !taskStructureLocked && Object.prototype.hasOwnProperty.call(payload, 'lifecycleStage')
   if (hasLifecycleStage) {
     nextLifecycleStage = String(payload.lifecycleStage || '')
   }
@@ -716,7 +796,7 @@ const onDuplicateTask = ({ id } = {}) => {
   const index = tasks.value.findIndex((task) => task.id === id)
   if (index < 0) return
   const source = tasks.value[index]
-  if (source.phaseTracked) return
+  if (source.phaseTracked || source.cohortTracked) return
   const duplicated = {
     id: makeTaskId(source.name),
     name: source.name,
@@ -752,12 +832,14 @@ const closeHistoryDialog = () => {
 const onRemoveTask = ({ id } = {}) => {
   if (!id || !editMode.value) return
   if (tasks.value.length <= 1) return
-  if (tasks.value.find((task) => task.id === id)?.phaseTracked) return
+  const task = tasks.value.find((row) => row.id === id)
+  if (task?.phaseTracked || task?.cohortTracked) return
   tasks.value = tasks.value.filter((task) => task.id !== id)
   isDirty.value = true
 }
 
 const resetToTemplate = () => {
+  if (!resourcesReady.value) return
   tasks.value = cloneTasks(templateTasks.value.length ? templateTasks.value : projectGanttFixture.tasks)
   isDirty.value = true
 }
@@ -782,6 +864,10 @@ const loadAll = async () => {
   closeHistoryDialog()
   project.value = null
   isDirty.value = false
+  resourcesReady.value = false
+  cohortNames.value = []
+  selectedCohorts.value = null
+  editMode.value = false
   tasks.value = cloneTasks(projectGanttFixture.tasks)
   templateTasks.value = cloneTasks(projectGanttFixture.tasks)
   barTypes.value = [...projectGanttBarTypes]
@@ -818,22 +904,25 @@ const refreshPhaseStatus = async () => {
     )
     if (projectId !== route.params.id) return
     if (isDirty.value) {
-      const currentStatusById = new Map(
-        (Array.isArray(data?.tasks) ? data.tasks : []).map((task) => [task.id, task])
-      )
-      tasks.value = tasks.value.map((task) => {
-        const latest = currentStatusById.get(task.id)
-        if (!task.phaseTracked || !latest) return task
-        return {
-          ...task,
-          phaseStatus: latest.phaseStatus,
-          actual: cloneRange(latest.actual),
-          actualStatus: latest.actualStatus ?? null
-        }
+      const currentById = new Map(tasks.value.map((task) => [task.id, task]))
+      const latestTasks = cloneTasks(Array.isArray(data?.tasks) ? data.tasks : [])
+      const latestIds = new Set(latestTasks.map((task) => task.id))
+      tasks.value = latestTasks.map((latest) => {
+        const current = currentById.get(latest.id)
+        return current
+          ? { ...latest, plan: cloneRange(current.plan), comments: cloneComments(current.comments) }
+          : latest
       })
+      draftCommentsByTaskId.value = Object.fromEntries(
+        Object.entries(draftCommentsByTaskId.value).filter(([id]) => latestIds.has(id))
+      )
       if (Array.isArray(data?.template_tasks)) {
         templateTasks.value = cloneTasks(data.template_tasks)
       }
+      resourcesReady.value = data?.resources_ready === true
+      savedAt.value = data?.updated_at || savedAt.value
+      updateCohortOptions(data?.cohort_names)
+      if (!resourcesReady.value) editMode.value = false
     } else {
       applyGanttPayload(data || {}, project.value)
     }
@@ -849,7 +938,7 @@ const refreshPhaseStatus = async () => {
 }
 
 const persistGantt = async () => {
-  if (saving.value || loading.value) return
+  if (saving.value || loading.value || !resourcesReady.value) return
   saving.value = true
   try {
     const payload = {
@@ -894,7 +983,7 @@ const openCommentDialogForChanges = (changes) => {
 }
 
 const saveGantt = async () => {
-  if (!editMode.value || saving.value || loading.value || reasonDialogOpen.value) return
+  if (!resourcesReady.value || !editMode.value || saving.value || loading.value || reasonDialogOpen.value) return
 
   const changes = getPlanChangesRequiringReason()
   if (changes.length) {
@@ -914,6 +1003,24 @@ onMounted(loadAll)
 watch(() => route.params.id, loadAll)
 </script>
 <style scoped>
+.gantt-phase-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(390px, 100%);
+  margin-bottom: 12px;
+}
+
+.gantt-phase-filter__count {
+  color: #5a6b7c;
+  font-size: 0.75rem;
+}
+
+.gantt-resource-link {
+  margin: -4px 0 12px;
+  font-size: 0.9rem;
+}
+
 .gantt-panel {
   display: flex;
   flex-direction: column;

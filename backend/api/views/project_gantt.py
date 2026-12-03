@@ -1,8 +1,8 @@
 """
-Project Gantt API — tracked Project Phases steps and per-project Plan week spans.
+Project Gantt API — tracked Project Phases steps, Resource cohort rows, and Plans.
 
-The task set and lifecycle stages are fixed by Project Phases. Saved plans retain
-editable week spans and comments for those steps only.
+Fixed task rows follow Project Phases; cohort rows are generated from confirmed
+Resources. Saved Plans retain editable week spans and comments for current rows.
 
 GET  /api/migration-dashboard/projects/<id>/gantt/
 PUT  /api/migration-dashboard/projects/<id>/gantt/
@@ -10,6 +10,7 @@ PUT  /api/migration-dashboard/projects/<id>/gantt/
 
 from typing import Optional
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
 from django.utils import timezone
 from rest_framework import status
@@ -98,6 +99,19 @@ PHASE_TRACKED_TASKS = [
     {"id": "phase-decisions-agreements", "name": "Decisions & Agreements", "lifecycleStage": "close_realize_value", "phaseTracked": True},
 ]
 TEMPLATE_TASKS = PHASE_TRACKED_TASKS
+COHORT_LIFECYCLE_STAGES = (
+    "plan",
+    "execute",
+    "monitor_control",
+    "close_realize_value",
+)
+PHASE_LIFECYCLE_STAGES = (
+    "initiate",
+    "plan",
+    "execute",
+    "monitor_control",
+    "close_realize_value",
+)
 DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID = {
     task["id"]: task["lifecycleStage"] for task in PHASE_TRACKED_TASKS
 }
@@ -106,6 +120,23 @@ LEGACY_PHASE_TASK_ID_MAP = {
     "opportunity-assessment": "phase-opportunity-assessment",
     "knowledge-transfer": "phase-knowledge-transfer",
 }
+
+
+def _cohort_names(rows):
+    return list(dict.fromkeys(
+        str(row.get("cohort") or "").strip()
+        for row in rows
+        if isinstance(row, dict) and str(row.get("cohort") or "").strip()
+    ))
+
+
+def _resource_cohort_names(project):
+    resources = ProjectResources.objects.filter(project=project).only("rows").first()
+    return _cohort_names(resources.rows if resources and isinstance(resources.rows, list) else [])
+
+
+def _cohort_task_id(stage, cohort_name):
+    return f"resource-cohort-{stage}-{quote(cohort_name, safe='')}"
 
 
 def _phase_tracker_states(project, plan=None):
@@ -295,11 +326,9 @@ def _phase_tracker_states(project, plan=None):
     )
     if not isinstance(baseline_cohorts, dict):
         baseline_cohorts = {}
-    cohort_names = list(dict.fromkeys(
-        str(row.get("cohort") or "").strip()
-        for row in (resources.rows if resources and isinstance(resources.rows, list) else [])
-        if isinstance(row, dict) and str(row.get("cohort") or "").strip()
-    ))
+    cohort_names = _cohort_names(
+        resources.rows if resources and isinstance(resources.rows, list) else []
+    )
     cohort_setup = [
         baseline_cohorts.get(name, {})
         for name in cohort_names
@@ -468,41 +497,63 @@ def _actual_from_date(plan: dict | None, actual_date, created_at) -> dict | None
     return _range_dict(start, completed_week)
 
 
-def build_template_tasks(created_at=None, phase_states=None) -> list[dict]:
-    """Return the unique Project Phases tasks with live status and empty Plans."""
+def build_template_tasks(
+    created_at=None, phase_states=None, cohort_names=None
+) -> list[dict]:
+    """Return fixed Project Phases steps and current Resource cohort rows."""
     phase_states = phase_states or {}
+    cohort_names = list(dict.fromkeys(
+        str(name).strip() for name in (cohort_names or []) if str(name).strip()
+    ))
     tasks = []
-    for task in TEMPLATE_TASKS:
-        phase_state = phase_states.get(task["id"], {"status": "not_started"})
-        phase_status = phase_state["status"]
-        actual = (
-            _actual_from_date(None, phase_state.get("completedAt"), created_at)
-            if phase_status == "secured"
-            else None
-        )
-        task_data = {
-            "id": task["id"],
-            "name": task["name"],
-            "lifecycleStage": task["lifecycleStage"],
-            "plan": None,
-            "actual": actual,
-            "actualStatus": None,
-            "comments": [],
-            "phaseTracked": True,
-            "phaseStatus": phase_status,
-        }
-        tasks.append(task_data)
+    for stage in PHASE_LIFECYCLE_STAGES:
+        for task in TEMPLATE_TASKS:
+            if task["lifecycleStage"] != stage:
+                continue
+            phase_state = phase_states.get(task["id"], {"status": "not_started"})
+            phase_status = phase_state["status"]
+            actual = (
+                _actual_from_date(None, phase_state.get("completedAt"), created_at)
+                if phase_status == "secured"
+                else None
+            )
+            tasks.append({
+                "id": task["id"],
+                "name": task["name"],
+                "lifecycleStage": task["lifecycleStage"],
+                "plan": None,
+                "actual": actual,
+                "actualStatus": None,
+                "comments": [],
+                "phaseTracked": True,
+                "phaseStatus": phase_status,
+            })
+        if stage in COHORT_LIFECYCLE_STAGES:
+            for cohort_name in cohort_names:
+                tasks.append({
+                    "id": _cohort_task_id(stage, cohort_name),
+                    "name": cohort_name,
+                    "lifecycleStage": stage,
+                    "plan": None,
+                    "actual": None,
+                    "actualStatus": None,
+                    "comments": [],
+                    "cohortTracked": True,
+                    "cohortName": cohort_name,
+                })
     return tasks
 
 
 def merge_gantt_tasks_with_template(
-    saved_tasks=None, created_at=None, phase_states=None
+    saved_tasks=None, created_at=None, phase_states=None, cohort_names=None
 ) -> tuple[list[dict], list[dict]]:
-    """Return only Project Phases tasks, retaining compatible saved Plans/comments."""
+    """Return current Project Phases and Resource cohort rows with saved Plans."""
     baseline = build_template_tasks(
         created_at=created_at,
         phase_states=phase_states,
+        cohort_names=cohort_names,
     )
+    template_by_id = {task["id"]: task for task in baseline}
 
     if not isinstance(saved_tasks, list):
         return baseline, baseline
@@ -513,7 +564,7 @@ def merge_gantt_tasks_with_template(
             continue
         original_id = str(saved.get("id") or "").strip()
         task_id = LEGACY_PHASE_TASK_ID_MAP.get(original_id, original_id)
-        if task_id not in DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID:
+        if task_id not in template_by_id:
             continue
         if task_id in saved_by_id and original_id != task_id:
             continue
@@ -565,10 +616,12 @@ def merge_gantt_tasks_with_oa(migration_request_id: str, saved_tasks=None):
     return merge_gantt_tasks_with_template(saved_tasks)
 
 
-def _normalize_tasks(raw_tasks):
+def _normalize_tasks(raw_tasks, cohort_names=None):
     if not isinstance(raw_tasks, list):
         raise ValueError("tasks must be a list.")
 
+    template_tasks = build_template_tasks(cohort_names=cohort_names)
+    template_by_id = {task["id"]: task for task in template_tasks}
     normalized_by_id = {}
     seen = set()
     for item in raw_tasks:
@@ -578,9 +631,7 @@ def _normalize_tasks(raw_tasks):
         if not original_id:
             raise ValueError("Each task requires an id.")
         task_id = LEGACY_PHASE_TASK_ID_MAP.get(original_id, original_id)
-        template_task = next(
-            (task for task in PHASE_TRACKED_TASKS if task["id"] == task_id), None
-        )
+        template_task = template_by_id.get(task_id)
         if not template_task:
             raise ValueError(f"Unknown Project Phase task: {original_id}.")
         if task_id in seen:
@@ -609,6 +660,11 @@ def _normalize_tasks(raw_tasks):
             "actual": None,
             "comments": comments,
         }
+        if template_task.get("cohortTracked"):
+            payload.update({
+                "cohortTracked": True,
+                "cohortName": template_task["cohortName"],
+            })
         normalized_by_id[task_id] = payload
 
     return [
@@ -621,10 +677,33 @@ def _normalize_tasks(raw_tasks):
                 "plan": None,
                 "actual": None,
                 "comments": [],
+                **(
+                    {
+                        "cohortTracked": True,
+                        "cohortName": task["cohortName"],
+                    }
+                    if task.get("cohortTracked")
+                    else {}
+                ),
             },
         )
-        for task in PHASE_TRACKED_TASKS
+        for task in template_tasks
     ]
+
+
+def synchronize_gantt_cohort_rows(project, cohort_names):
+    """Rebuild persisted cohort rows when confirmed Resources change."""
+    plan = ProjectGanttPlan.objects.filter(project=project).first()
+    if not plan:
+        return
+    tasks, _ = merge_gantt_tasks_with_template(
+        plan.tasks,
+        cohort_names=cohort_names,
+    )
+    tasks = _normalize_tasks(tasks, cohort_names=cohort_names)
+    if tasks != plan.tasks:
+        plan.tasks = tasks
+        plan.save(update_fields=["tasks", "updated_at"])
 
 
 def _normalize_comments(raw_comments) -> list[dict]:
@@ -750,8 +829,15 @@ def _serialize_plan(
     mid = (project.migration_request_id or "").strip()
     saved_tasks = plan.tasks if plan else None
     phase_states = _phase_tracker_states(project, plan)
+    resources_ready = (
+        phase_states.get("phase-resources", {}).get("status") == "secured"
+    )
+    cohort_names = _resource_cohort_names(project) if resources_ready else []
     tasks, template_tasks = merge_gantt_tasks_with_template(
-        saved_tasks, created_at=project.created_at, phase_states=phase_states
+        saved_tasks,
+        created_at=project.created_at,
+        phase_states=phase_states,
+        cohort_names=cohort_names,
     )
     weeks = build_gantt_weeks(project.created_at)
     start_week = weeks[0]["calendarWeekNumber"] if weeks else DEFAULT_CALENDAR_START_WEEK
@@ -759,6 +845,8 @@ def _serialize_plan(
         "project_id": project.id,
         "migration_request_id": mid or None,
         "saved": bool(plan),
+        "resources_ready": resources_ready,
+        "cohort_names": cohort_names,
         "tasks": tasks,
         "template_tasks": template_tasks,
         "weeks": weeks,
@@ -780,7 +868,16 @@ def project_gantt(request, project_id: int):
         return Response(_serialize_plan(plan, project))
 
     try:
-        tasks = _normalize_tasks(request.data.get("tasks"))
+        phase_states = _phase_tracker_states(project)
+        if phase_states.get("phase-resources", {}).get("status") != "secured":
+            return Response(
+                {"error": "Confirm and lock Resources before saving the Gantt."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        tasks = _normalize_tasks(
+            request.data.get("tasks"),
+            cohort_names=_resource_cohort_names(project),
+        )
         existing = ProjectGanttPlan.objects.filter(project=project).first()
         # Keep full Plan-comment history per stage (append-only merge with DB).
         if existing:

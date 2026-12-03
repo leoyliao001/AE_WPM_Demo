@@ -1,9 +1,10 @@
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
+from rest_framework.test import APIRequestFactory
 
 from api.models import MigrationIntakeSubmission, ScopeStatement, ScopeStatementLine
 from api.views.project_gantt import (
@@ -11,9 +12,12 @@ from api.views.project_gantt import (
     TEMPLATE_TASKS,
     _normalize_tasks,
     _phase_tracker_states,
+    _cohort_task_id,
     _serialize_plan,
     build_template_tasks,
     merge_gantt_tasks_with_template,
+    project_gantt,
+    synchronize_gantt_cohort_rows,
 )
 from api.views.project_gantt_attributes import _normalize_task_rows
 from api.views.stakeholder_registration import _assigned_role_emails
@@ -61,6 +65,125 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         self.assertTrue(all("standard" not in task for task in tasks))
         self.assertTrue(all("completedAt" not in task for task in tasks))
         self.assertTrue(all(task["plan"] is None for task in tasks))
+
+    def test_resource_cohorts_add_rows_to_each_non_initiate_phase(self):
+        tasks = build_template_tasks(cohort_names=["Wave 1", "Wave 2"])
+        cohort_tasks = [task for task in tasks if task.get("cohortTracked")]
+
+        self.assertEqual(len(tasks), 15 + 2 * 4)
+        self.assertEqual(
+            [task["lifecycleStage"] for task in cohort_tasks],
+            [
+                "plan", "plan",
+                "execute", "execute",
+                "monitor_control", "monitor_control",
+                "close_realize_value", "close_realize_value",
+            ],
+        )
+        self.assertEqual(
+            [task["name"] for task in cohort_tasks],
+            ["Wave 1", "Wave 2"] * 4,
+        )
+        self.assertFalse(any(
+            task.get("cohortTracked") and task["lifecycleStage"] == "initiate"
+            for task in tasks
+        ))
+
+    def test_cohort_rows_preserve_matching_plans_and_rebuild_removed_rows(self):
+        tasks, _ = merge_gantt_tasks_with_template(
+            [
+                {
+                    "id": _cohort_task_id("execute", "Wave 1"),
+                    "plan": {"startWeek": 3, "endWeek": 5},
+                },
+                {
+                    "id": _cohort_task_id("execute", "Removed Wave"),
+                    "plan": {"startWeek": 6, "endWeek": 8},
+                },
+            ],
+            cohort_names=["Wave 1", "Wave 2"],
+        )
+        by_id = {task["id"]: task for task in tasks}
+
+        self.assertEqual(
+            by_id[_cohort_task_id("execute", "Wave 1")]["plan"],
+            {"startWeek": 3, "endWeek": 5},
+        )
+        self.assertIsNone(by_id[_cohort_task_id("execute", "Wave 2")]["plan"])
+        self.assertNotIn(_cohort_task_id("execute", "Removed Wave"), by_id)
+
+    def test_task_normalization_accepts_only_current_resource_cohorts(self):
+        cohort_task_id = _cohort_task_id("plan", "Wave 1")
+        tasks = _normalize_tasks(
+            [{"id": cohort_task_id, "plan": {"startWeek": 2, "endWeek": 4}}],
+            cohort_names=["Wave 1"],
+        )
+        cohort_task = next(task for task in tasks if task["id"] == cohort_task_id)
+
+        self.assertTrue(cohort_task["cohortTracked"])
+        self.assertEqual(cohort_task["cohortName"], "Wave 1")
+        with self.assertRaisesRegex(ValueError, "Unknown Project Phase task"):
+            _normalize_tasks([{"id": _cohort_task_id("plan", "Unknown")}], cohort_names=["Wave 1"])
+
+    def test_gantt_response_only_initializes_cohorts_after_resources_are_confirmed(self):
+        project = SimpleNamespace(
+            id=5,
+            migration_request_id="WPM_TEST",
+            created_at=datetime(2026, 1, 5),
+            business_case_submission_date=None,
+        )
+        plan = SimpleNamespace(tasks=[], updated_at=None)
+
+        with (
+            patch(
+                "api.views.project_gantt._phase_tracker_states",
+                return_value={"phase-resources": {"status": "secured"}},
+            ),
+            patch(
+                "api.views.project_gantt._resource_cohort_names",
+                return_value=["Wave 1"],
+            ),
+        ):
+            response = _serialize_plan(plan, project)
+
+        self.assertTrue(response["resources_ready"])
+        self.assertEqual(response["cohort_names"], ["Wave 1"])
+        self.assertEqual(len(response["tasks"]), 15 + 4)
+        self.assertEqual(
+            len([task for task in response["tasks"] if task.get("cohortTracked")]),
+            4,
+        )
+
+    def test_gantt_cannot_be_saved_before_resources_are_confirmed_and_locked(self):
+        project = SimpleNamespace(pk=5)
+        request = APIRequestFactory().put(
+            "/api/migration-dashboard/projects/5/gantt/",
+            {"tasks": []},
+            format="json",
+        )
+        with (
+            patch("api.views.project_gantt._get_project", return_value=project),
+            patch("api.views.project_gantt._phase_tracker_states", return_value={}),
+        ):
+            response = project_gantt(request, project.pk)
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_confirmed_resource_changes_rebuild_persisted_gantt_cohort_rows(self):
+        plan = SimpleNamespace(tasks=[{"id": "stale-cohort-row"}], save=Mock())
+        normalized_tasks = [{"id": "current-cohort-row"}]
+        with (
+            patch("api.views.project_gantt.ProjectGanttPlan.objects.filter") as find_plan,
+            patch(
+                "api.views.project_gantt._normalize_tasks",
+                return_value=normalized_tasks,
+            ),
+        ):
+            find_plan.return_value.first.return_value = plan
+            synchronize_gantt_cohort_rows(SimpleNamespace(pk=6), ["Wave 1"])
+
+        self.assertEqual(plan.tasks, normalized_tasks)
+        plan.save.assert_called_once_with(update_fields=["tasks", "updated_at"])
 
     def test_tracker_rows_are_restored_and_live_actual_clears_after_reopen(self):
         created_at = datetime(2026, 1, 5)
@@ -239,6 +362,8 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
             response = _serialize_plan(plan, project)
 
         self.assertEqual(len(response["tasks"]), 15)
+        self.assertFalse(response["resources_ready"])
+        self.assertEqual(response["cohort_names"], [])
         self.assertTrue(all(task["phaseTracked"] for task in response["tasks"]))
         self.assertNotIn("region", response)
         self.assertNotIn("areas", response)

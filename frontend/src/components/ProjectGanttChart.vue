@@ -16,7 +16,7 @@
       >
         <span class="gantt-lifecycle__number">ALL</span>
         <span class="gantt-lifecycle__name">All stages</span>
-        <span class="gantt-lifecycle__count">{{ formatItemCount(props.tasks.length) }}</span>
+        <span class="gantt-lifecycle__count">{{ formatItemCount(displayItemCount) }}</span>
       </button>
       <button
         v-for="stage in lifecycleStages"
@@ -51,7 +51,7 @@
           <span>Lifecycle stage</span>
           <select
             :value="selectedTask.lifecycleStage"
-            :disabled="selectedTask.phaseTracked"
+            :disabled="selectedTask.phaseTracked || selectedTask.cohortTracked"
             @change="onLifecycleStageChange(selectedTask.id, $event)"
           >
             <option v-for="stage in lifecycleStages" :key="stage.id" :value="stage.id">
@@ -199,161 +199,199 @@
         <template v-for="group in displayGroups" :key="group.id">
           <div
             class="gantt-cell gantt-cell--group"
+            :class="{ 'gantt-cell--group-toggle': group.cohortName }"
             :style="{
               '--stage-color': group.color,
               '--stage-tint': group.tint,
               gridColumn: '1 / -1'
             }"
+            :role="group.cohortName ? 'button' : null"
+            :tabindex="group.cohortName ? 0 : null"
+            :aria-expanded="group.cohortName ? !isCohortCollapsed(group.cohortName) : null"
+            :aria-label="group.cohortName
+              ? `${isCohortCollapsed(group.cohortName) ? 'Expand' : 'Collapse'} cohort ${group.label}`
+              : null"
+            @click="group.cohortName && toggleCohort(group.cohortName)"
+            @keydown.enter.prevent="group.cohortName && toggleCohort(group.cohortName)"
+            @keydown.space.prevent="group.cohortName && toggleCohort(group.cohortName)"
           >
+            <span v-if="group.cohortName" class="gantt-cell--group__chevron" aria-hidden="true">
+              {{ isCohortCollapsed(group.cohortName) ? '+' : '-' }}
+            </span>
             <span class="gantt-cell--group__title">{{ group.label }}</span>
             <span class="gantt-cell--group__count">
-              {{ formatItemCount(group.tasks.length) }}
+              {{ formatItemCount(group.itemCount) }}
             </span>
           </div>
-          <template v-for="(task, taskIndex) in group.tasks" :key="task.id">
-            <div
-              class="gantt-cell gantt-cell--label gantt-cell--label-span gantt-row-band"
-              :class="{
-                'gantt-cell--label-clickable': editable,
-                'gantt-row--selected': isSelected(task.id),
-                'gantt-row--alt': taskIndex % 2 === 1
-              }"
-              :style="{ gridRow: `span ${laneSpan}` }"
-              :title="task.name"
-              @click="selectTask(task.id)"
-            >
-              <div class="gantt-label__main">
-                <input
-                  v-if="editable && !task.phaseTracked"
-                  class="gantt-label__name"
-                  type="text"
-                  :value="task.name"
-                  :aria-label="`Stage name: ${task.name}`"
+          <template v-if="!group.cohortName || !isCohortCollapsed(group.cohortName)">
+            <template v-for="section in group.sections" :key="section.id">
+              <div
+                v-if="section.kind === 'phase'"
+                class="gantt-cell gantt-cell--subgroup"
+                :style="{
+                  '--stage-color': section.color,
+                  '--stage-tint': section.tint,
+                  gridColumn: '1 / -1'
+                }"
+              >
+                <span class="gantt-cell--subgroup__title">{{ section.label }}</span>
+                <span class="gantt-cell--group__count">
+                  {{ formatItemCount(section.tasks.length) }}
+                </span>
+              </div>
+              <template
+                v-for="(task, taskIndex) in section.tasks"
+                :key="`${group.id}:${section.id}:${task.id}`"
+              >
+              <div
+                class="gantt-cell gantt-cell--label gantt-cell--label-span gantt-row-band"
+                :class="{
+                  'gantt-cell--label-clickable': editable,
+                  'gantt-cell--label-cohort': group.cohortName,
+                  'gantt-row--selected': isSelected(task.id),
+                  'gantt-row--alt': taskIndex % 2 === 1
+                }"
+                :style="{ gridRow: `span ${laneSpan}` }"
+                :title="task.name"
+                @click="selectTask(task.id)"
+              >
+                <div class="gantt-label__main">
+                  <input
+                    v-if="editable && !task.phaseTracked && !task.cohortTracked"
+                    class="gantt-label__name"
+                    type="text"
+                    :value="task.name"
+                    :aria-label="`Stage name: ${task.name}`"
+                    @click.stop
+                    @mousedown.stop
+                    @input="onStageNameInput(task.id, $event)"
+                  />
+                  <span v-else class="gantt-label__text">{{ task.name }}</span>
+                </div>
+                <span
+                  v-if="task.phaseTracked"
+                  class="gantt-phase-status"
+                  :class="`gantt-phase-status--${task.phaseStatus || 'not_started'}`"
+                  :title="`Project Phase status: ${task.phaseStatus || 'not_started'}`"
+                >
+                  {{
+                    task.phaseStatus === 'secured'
+                      ? 'Secured'
+                      : task.phaseStatus === 'in_progress'
+                        ? 'In progress'
+                        : 'Not started'
+                  }}
+                </span>
+                <div
+                  v-if="editable || taskCommentCount(task) > 0"
+                  class="gantt-label__actions"
                   @click.stop
                   @mousedown.stop
-                  @input="onStageNameInput(task.id, $event)"
-                />
-                <span v-else class="gantt-label__text">{{ task.name }}</span>
-              </div>
-              <span
-                v-if="task.phaseTracked"
-                class="gantt-phase-status"
-                :class="`gantt-phase-status--${task.phaseStatus || 'not_started'}`"
-                :title="`Project Phase status: ${task.phaseStatus || 'not_started'}`"
-              >
-                {{
-                  task.phaseStatus === 'secured'
-                    ? 'Secured'
-                    : task.phaseStatus === 'in_progress'
-                      ? 'In progress'
-                      : 'Not started'
-                }}
-              </span>
-              <div
-                v-if="editable || taskCommentCount(task) > 0"
-                class="gantt-label__actions"
-                @click.stop
-                @mousedown.stop
-              >
-                <button
-                  v-if="taskCommentCount(task) > 0"
-                  type="button"
-                  class="gantt-label__btn gantt-label__btn--comments"
-                  :title="`View ${taskCommentCount(task)} Plan comment(s)`"
-                  :aria-label="`View comments for ${task.name}`"
-                  @click="emit('view-comments', { id: task.id })"
-                >
-                  {{ taskCommentCount(task) }}
-                </button>
-                <template v-if="editable && !task.phaseTracked">
-                  <button
-                    type="button"
-                    class="gantt-label__btn gantt-label__btn--add"
-                    title="Duplicate stage below (keeps lifecycle stage; Plan/Actual empty)"
-                    aria-label="Duplicate stage"
-                    @click="emit('duplicate-task', { id: task.id })"
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    class="gantt-label__btn gantt-label__btn--remove"
-                    title="Remove this stage"
-                    aria-label="Remove stage"
-                    :disabled="props.tasks.length <= 1"
-                    @click="emit('remove-task', { id: task.id })"
-                  >
-                    −
-                  </button>
-                </template>
-              </div>
-            </div>
-
-            <template v-for="lane in visibleTaskLanes" :key="`${task.id}-${lane.id}`">
-              <div
-                class="gantt-cell gantt-cell--type gantt-row-band"
-                :class="{
-                  'gantt-row--selected': isSelected(task.id),
-                  'gantt-row--alt': taskIndex % 2 === 1,
-                  [`gantt-cell--type-${lane.id}`]: true
-                }"
-              >
-                {{ lane.rowLabel }}
-              </div>
-              <div
-                class="gantt-lane gantt-row-band"
-                :class="{
-                  'gantt-lane--editable': editable && lane.id === 'plan',
-                  'gantt-lane--selected': isSelected(task.id),
-                  'gantt-row--alt': taskIndex % 2 === 1,
-                  [`gantt-lane--${lane.id}`]: true
-                }"
-                :data-task-id="task.id"
-                :data-bar-type="lane.id"
-                :style="{ gridColumn: `span ${weeks.length}` }"
-                @mousedown="onLaneMouseDown($event, task, lane.id)"
-              >
-                <div
-                  v-for="week in weeks"
-                  :key="`${task.id}-${lane.id}-bg-${week.index}`"
-                  class="gantt-lane__cell"
-                  :class="{ 'gantt-lane__cell--today': isTodayWeek(week.index) }"
-                />
-                <div
-                  v-if="laneRange(task, lane.id)"
-                  class="gantt-bar"
-                  :class="{
-                    'gantt-bar--selected': isSelected(task.id) && lane.id === 'plan',
-                    'gantt-bar--readonly': lane.id !== 'plan',
-                    [`gantt-bar--${lane.id}`]: true
-                  }"
-                  :style="barStyle(laneRange(task, lane.id), barColor(task, lane.id))"
-                  :title="barTitle(task, lane.id)"
-                  @mousedown.stop="onBarMouseDown($event, task, lane.id, 'move')"
                 >
                   <button
-                    v-if="editable && lane.id === 'plan'"
+                    v-if="taskCommentCount(task) > 0"
                     type="button"
-                    class="gantt-bar__handle gantt-bar__handle--start"
-                    title="Drag to change Plan start week"
-                    aria-label="Resize Plan start"
-                    @mousedown.stop.prevent="onBarMouseDown($event, task, 'plan', 'resize-start')"
-                  />
-                  <span class="gantt-bar__label">
-                    {{ weekLabel(laneRange(task, lane.id).startWeek) }}–{{
-                      weekLabel(laneRange(task, lane.id).endWeek)
-                    }}
-                  </span>
-                  <button
-                    v-if="editable && lane.id === 'plan'"
-                    type="button"
-                    class="gantt-bar__handle gantt-bar__handle--end"
-                    title="Drag to change Plan end week"
-                    aria-label="Resize Plan end"
-                    @mousedown.stop.prevent="onBarMouseDown($event, task, 'plan', 'resize-end')"
-                  />
+                    class="gantt-label__btn gantt-label__btn--comments"
+                    :title="`View ${taskCommentCount(task)} Plan comment(s)`"
+                    :aria-label="`View comments for ${task.name}`"
+                    @click="emit('view-comments', { id: task.id })"
+                  >
+                    {{ taskCommentCount(task) }}
+                  </button>
+                  <template v-if="editable && !task.phaseTracked && !task.cohortTracked">
+                    <button
+                      type="button"
+                      class="gantt-label__btn gantt-label__btn--add"
+                      title="Duplicate stage below (keeps lifecycle stage; Plan/Actual empty)"
+                      aria-label="Duplicate stage"
+                      @click="emit('duplicate-task', { id: task.id })"
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      class="gantt-label__btn gantt-label__btn--remove"
+                      title="Remove this stage"
+                      aria-label="Remove stage"
+                      :disabled="props.tasks.length <= 1"
+                      @click="emit('remove-task', { id: task.id })"
+                    >
+                      −
+                    </button>
+                  </template>
                 </div>
               </div>
+
+              <template
+                v-for="lane in visibleTaskLanes"
+                :key="`${group.id}:${section.id}:${task.id}-${lane.id}`"
+              >
+                <div
+                  class="gantt-cell gantt-cell--type gantt-row-band"
+                  :class="{
+                    'gantt-row--selected': isSelected(task.id),
+                    'gantt-row--alt': taskIndex % 2 === 1,
+                    [`gantt-cell--type-${lane.id}`]: true
+                  }"
+                >
+                  {{ lane.rowLabel }}
+                </div>
+                <div
+                  class="gantt-lane gantt-row-band"
+                  :class="{
+                    'gantt-lane--editable': editable && lane.id === 'plan',
+                    'gantt-lane--selected': isSelected(task.id),
+                    'gantt-row--alt': taskIndex % 2 === 1,
+                    [`gantt-lane--${lane.id}`]: true
+                  }"
+                  :data-task-id="task.id"
+                  :data-bar-type="lane.id"
+                  :style="{ gridColumn: `span ${weeks.length}` }"
+                  @mousedown="onLaneMouseDown($event, task, lane.id)"
+                >
+                  <div
+                    v-for="week in weeks"
+                    :key="`${task.id}-${lane.id}-bg-${week.index}`"
+                    class="gantt-lane__cell"
+                    :class="{ 'gantt-lane__cell--today': isTodayWeek(week.index) }"
+                  />
+                  <div
+                    v-if="laneRange(task, lane.id)"
+                    class="gantt-bar"
+                    :class="{
+                      'gantt-bar--selected': isSelected(task.id) && lane.id === 'plan',
+                      'gantt-bar--readonly': lane.id !== 'plan',
+                      [`gantt-bar--${lane.id}`]: true
+                    }"
+                    :style="barStyle(laneRange(task, lane.id), barColor(task, lane.id))"
+                    :title="barTitle(task, lane.id)"
+                    @mousedown.stop="onBarMouseDown($event, task, lane.id, 'move')"
+                  >
+                    <button
+                      v-if="editable && lane.id === 'plan'"
+                      type="button"
+                      class="gantt-bar__handle gantt-bar__handle--start"
+                      title="Drag to change Plan start week"
+                      aria-label="Resize Plan start"
+                      @mousedown.stop.prevent="onBarMouseDown($event, task, 'plan', 'resize-start')"
+                    />
+                    <span class="gantt-bar__label">
+                      {{ weekLabel(laneRange(task, lane.id).startWeek) }}–{{
+                        weekLabel(laneRange(task, lane.id).endWeek)
+                      }}
+                    </span>
+                    <button
+                      v-if="editable && lane.id === 'plan'"
+                      type="button"
+                      class="gantt-bar__handle gantt-bar__handle--end"
+                      title="Drag to change Plan end week"
+                      aria-label="Resize Plan end"
+                      @mousedown.stop.prevent="onBarMouseDown($event, task, 'plan', 'resize-end')"
+                    />
+                  </div>
+                </div>
+                </template>
+              </template>
             </template>
           </template>
         </template>
@@ -390,6 +428,33 @@ const LANE_ROW_LABELS = {
 }
 
 const ALL_LANE_IDS = ['plan', 'actual']
+
+const COHORT_TASK_IDS_BY_STAGE = {
+  plan: [
+    'phase-resources',
+    'phase-knowledge-transfer',
+    'phase-gantt',
+    'phase-baseline-kpis'
+  ],
+  execute: [
+    'phase-resources',
+    'phase-access-enablement',
+    'phase-knowledge-transfer',
+    'phase-baseline-kpis',
+    'phase-safety-resilience',
+    'phase-gantt'
+  ],
+  monitor_control: [
+    'phase-baseline-kpis',
+    'phase-safety-resilience',
+    'phase-gantt'
+  ],
+  close_realize_value: [
+    'phase-lessons-learnt',
+    'phase-decisions-agreements'
+  ]
+}
+const PLAN_COHORT_TASK_IDS = new Set(COHORT_TASK_IDS_BY_STAGE.plan)
 
 const taskLanes = [
   { id: 'plan', rowLabel: LANE_ROW_LABELS.plan },
@@ -445,7 +510,17 @@ const emit = defineEmits([
 
 const selectedTaskId = ref('')
 const selectedLifecycleStage = ref('')
+const collapsedCohorts = ref(new Set())
 const drag = ref(null)
+
+const isCohortCollapsed = (cohortName) => collapsedCohorts.value.has(cohortName)
+
+const toggleCohort = (cohortName) => {
+  const next = new Set(collapsedCohorts.value)
+  if (next.has(cohortName)) next.delete(cohortName)
+  else next.add(cohortName)
+  collapsedCohorts.value = next
+}
 const preview = ref(null)
 const colWidths = ref(loadColWidths())
 const colResize = ref(null)
@@ -535,21 +610,115 @@ const filteredTasks = computed(() =>
     : displayTasks.value
 )
 
-const displayGroups = computed(() =>
-  props.lifecycleStages
-    .filter(
-      (stage) =>
-        !selectedLifecycleStage.value || stage.id === selectedLifecycleStage.value
+const cohortNames = computed(() => [
+  ...new Set(
+    props.tasks
+      .filter((task) => task.cohortTracked && task.cohortName)
+      .map((task) => task.cohortName)
+  )
+])
+
+const displayGroups = computed(() => {
+  const stages = props.lifecycleStages.filter(
+    (stage) =>
+      !selectedLifecycleStage.value || stage.id === selectedLifecycleStage.value
+  )
+  const initiateStage = stages.find((stage) => stage.id === 'initiate')
+  const initiateTasks = initiateStage
+    ? filteredTasks.value.filter((task) => task.lifecycleStage === initiateStage.id)
+    : []
+
+  if (!cohortNames.value.length) {
+    return stages
+      .map((stage) => {
+        const tasks = filteredTasks.value.filter(
+          (task) => task.lifecycleStage === stage.id
+        )
+        return {
+          ...stage,
+          id: `stage-${stage.id}`,
+          itemCount: tasks.length,
+          sections: [{ id: `tasks-${stage.id}`, kind: 'tasks', tasks }]
+        }
+      })
+      .filter((group) => group.itemCount)
+  }
+
+  const groups = []
+  if (initiateTasks.length) {
+    groups.push({
+      ...initiateStage,
+      id: 'stage-initiate',
+      itemCount: initiateTasks.length,
+      sections: [{ id: 'tasks-initiate', kind: 'tasks', tasks: initiateTasks }]
+    })
+  }
+
+  const phaseStages = stages.filter((stage) => stage.id !== 'initiate')
+  const fallbackStage = phaseStages[0] || props.lifecycleStages[1] || {
+    color: '#14a3a3',
+    tint: '#eaf7f6'
+  }
+  const phaseTasksById = new Map(
+    displayTasks.value
+      .filter((task) => !task.cohortTracked)
+      .map((task) => [task.id, task])
+  )
+  cohortNames.value.forEach((cohortName) => {
+    const sections = phaseStages
+      .map((stage) => {
+        const stageTaskIds = COHORT_TASK_IDS_BY_STAGE[stage.id] || []
+        const tasks = stageTaskIds
+          .filter((taskId) =>
+            stage.id === 'plan' || !PLAN_COHORT_TASK_IDS.has(taskId)
+          )
+          .map((taskId) => phaseTasksById.get(taskId))
+          .filter(Boolean)
+        return tasks.length
+          ? {
+              id: `phase-${stage.id}`,
+              kind: 'phase',
+              label: stage.label,
+              color: stage.color,
+              tint: stage.tint,
+              tasks
+            }
+          : null
+      })
+      .filter(Boolean)
+    const itemCount = sections.reduce(
+      (total, section) => total + section.tasks.length,
+      0
     )
-    .map((stage) => ({
-      ...stage,
-      tasks: filteredTasks.value.filter((task) => task.lifecycleStage === stage.id)
-    }))
-    .filter((stage) => stage.tasks.length)
+    if (itemCount) {
+      groups.push({
+        id: `cohort-${cohortName}`,
+        label: cohortName,
+        cohortName,
+        color: fallbackStage.color,
+        tint: fallbackStage.tint,
+        itemCount,
+        sections
+      })
+    }
+  })
+
+  return groups
+})
+
+const displayItemCount = computed(() =>
+  displayGroups.value.reduce((total, group) => total + group.itemCount, 0)
 )
 
-const stageTaskCount = (stageId) =>
-  props.tasks.filter((task) => task.lifecycleStage === stageId).length
+const stageTaskCount = (stageId) => {
+  const tasks = props.tasks.filter((task) => task.lifecycleStage === stageId)
+  if (stageId === 'initiate' || !cohortNames.value.length) return tasks.length
+  const stageTaskIds = COHORT_TASK_IDS_BY_STAGE[stageId] || []
+  const displayedTaskCount = stageTaskIds.filter((taskId) =>
+    stageId === 'plan' || !PLAN_COHORT_TASK_IDS.has(taskId)
+  ).length
+  return displayedTaskCount * cohortNames.value.length
+}
 
 const formatItemCount = (count) => `${count} item${count === 1 ? '' : 's'}`
 
@@ -1181,6 +1350,25 @@ onUnmounted(() => {
   color: var(--ink);
 }
 
+.gantt-cell--group-toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.gantt-cell--group-toggle:focus-visible {
+  outline: 2px solid var(--stage-color);
+  outline-offset: -2px;
+}
+
+.gantt-cell--group__chevron {
+  width: 10px;
+  color: var(--stage-color);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+}
+
 .gantt-cell--group__title {
   display: inline-flex;
   align-items: center;
@@ -1205,6 +1393,23 @@ onUnmounted(() => {
   color: var(--muted);
   font-size: 10px;
   font-weight: 600;
+}
+
+.gantt-cell--subgroup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 4px 12px 4px 42px;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid var(--stage-color);
+  background: var(--stage-tint);
+  color: var(--ink);
+}
+
+.gantt-cell--subgroup__title {
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .gantt-cell--head,
@@ -1290,6 +1495,10 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 500;
   overflow: hidden;
+}
+
+.gantt-cell--label-cohort {
+  padding-left: 64px;
 }
 
 .gantt-label__main {

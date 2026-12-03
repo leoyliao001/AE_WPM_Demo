@@ -421,6 +421,15 @@ def project_artefact(request, project_id, kind):
         if kind == "resources":
             record.audit_log = _resource_audit_history(record.audit_log)
         record.save()
+        if kind == "resources" and action == "submit":
+            cohort_names = list(dict.fromkeys(
+                str(row.get("cohort") or "").strip()
+                for row in record.rows
+                if isinstance(row, dict) and str(row.get("cohort") or "").strip()
+            ))
+            from api.views.project_gantt import synchronize_gantt_cohort_rows
+
+            synchronize_gantt_cohort_rows(project, cohort_names)
         return Response(_serialize(project, record, kind, email))
 
 
