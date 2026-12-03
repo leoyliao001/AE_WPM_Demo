@@ -342,7 +342,13 @@ const canEdit = computed(() => editable.value && Boolean(record.value?.permissio
 const canEditArea = computed(() => editable.value && Boolean(record.value?.permissions?.area))
 async function save(action = 'save', extra = {}) {
   const saved = await saveArtefact(action, extra)
-  if (saved) generatedRowsPending.value = 0
+  if (saved) {
+    generatedRowsPending.value = 0
+    if (action === 'submit') {
+      const cohortCount = cohorts.value.length
+      success.value = `${success.value} Gantt initialization uses the ${cohortCount} saved Resource cohort${cohortCount === 1 ? '' : 's'}. Adding a cohort adds a corresponding cohort to Gantt; deleting an existing cohort forces the Gantt cohort structure to be rebuilt.`
+    }
+  }
   return saved
 }
 const sites = computed(() => [...new Set([...(record.value?.sites || []), ...(record.value?.rows || []).map(row => row.site)].filter(Boolean))])
@@ -795,6 +801,11 @@ function nextCohortName() {
 }
 function startCohortCreation() {
   if (!canEdit.value || !unassignedRows.value.length) return
+  const currentCount = cohorts.value.length
+  const nextCount = currentCount + 1
+  if (!window.confirm(
+    `There are currently ${currentCount} Resource cohort${currentCount === 1 ? '' : 's'}. Creating this cohort will bring the total to ${nextCount}. The number of Resource cohorts affects Gantt initialization. Continue?`
+  )) return
   tab.value = 'execution'
   selected.value = []
   cohortSelection.value = []
@@ -847,7 +858,7 @@ async function createCohort() {
     return
   }
   cancelCohortCreation()
-  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}.`
+  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. There are now ${cohorts.value.length} Resource cohorts; this count affects Gantt initialization.`
 }
 async function renameCohort(cohortName) {
   const name = window.prompt('Rename cohort', cohortName)
@@ -873,7 +884,9 @@ async function renameCohort(cohortName) {
   success.value = `${cohortName} renamed to ${nextName}.`
 }
 async function deleteCohort(cohort) {
-  if (!window.confirm(`Delete "${cohort.name}"? Its ${cohort.rows.length} position${cohort.rows.length === 1 ? '' : 's'} will become unassigned. The resource positions will not be deleted.`)) return
+  if (!window.confirm(
+    `Delete "${cohort.name}"? Its ${cohort.rows.length} position${cohort.rows.length === 1 ? '' : 's'} will become unassigned; the resource positions will not be deleted. Deleting an existing Resource cohort forces the Gantt cohort structure to be rebuilt. Continue?`
+  )) return
   error.value = ''
   success.value = ''
   cohort.rows.forEach(row => { row.cohort = '' })
