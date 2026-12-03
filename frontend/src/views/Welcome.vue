@@ -118,7 +118,7 @@ const exploreCards = [
     tags: ['Focal points', 'RASCI', 'Forums'],
     actions: [{ label: 'Find a Partner', route: '/migration-success-partners' }],
     icon: 'mi-users',
-    image: '/Collaboration.png'
+    image: '/ocean-freight-shipping.jpeg'
   },
 ]
 
