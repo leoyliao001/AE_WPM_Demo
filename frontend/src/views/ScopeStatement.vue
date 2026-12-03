@@ -47,7 +47,7 @@
                     <h3>Draft, submitted and review-required states</h3>
                     <p>Current state: <strong>{{ isSubmitted ? 'Submitted - read-only' : 'Draft' }}</strong><template v-if="statement.reviewRequired">; <strong>Scope review required</strong></template>.</p>
                     <ul>
-                      <li>In a draft, assigned GSC Leaders and the Area POC can update scope text, out-of-scope items, assumptions and job-level FTE, then select <strong>Save draft</strong>.</li>
+                      <li>In a draft, assigned GSC Leaders and the Area POC can update assumptions and job-level FTE, then select <strong>Save draft</strong>.</li>
                       <li>A submitted statement is read-only for everyone, including Super Admins. Enter a revision reason (maximum 2,000 characters) and select <strong>Reopen for revision</strong> before editing.</li>
                       <li>Reopening preserves attachments and the page lock. Use the single page-level <strong>Unlock</strong> control before editing; reopening alone does not unlock the page.</li>
                     </ul>
@@ -58,13 +58,13 @@
                       <li>For each of <strong>JL1, JL2, JL3 and JL4</strong>, enter agreed FTE and final FTE. Exception FTE and exception reasons are summarized automatically from Opportunity Assessment tasks marked No.</li>
                       <li>The system-wide Super Admin (temporarily treated as Migration Manager) enters and explicitly confirms the independent top-level <strong>Migratable FTE</strong> as a whole number. It is initially suggested from the agreed JL total; changing its value clears confirmation.</li>
                       <li>Optionally upload shared files in <strong>Attachement</strong>. Accepted formats: <strong>PDF, DOCX, MSG, XLSX</strong>; each file must be non-empty and no larger than <strong>20 MB</strong>.</li>
-                      <li>Only assigned GSC Leaders and the Area POC can upload evidence or use the page-level <strong>Lock / Unlock</strong> control. The whole page, including FTE, scope text, assumptions and uploads, is locked together; downloads remain available while locked.</li>
+                      <li>Only assigned GSC Leaders and the Area POC can upload evidence or use the page-level <strong>Lock / Unlock</strong> control. The whole page, including FTE, assumptions and uploads, is locked together; downloads remain available while locked.</li>
                     </ol>
                   </section>
                   <section>
                     <h3>Submit and downstream effects</h3>
                     <ul>
-                      <li>Submission requires non-empty scope text (maximum 2,000 characters), manually confirmed Migratable FTE and the whole page locked.</li>
+                      <li>Submission requires manually confirmed Migratable FTE and the whole page locked.</li>
                       <li>Business Case and Charter read the manual Migratable FTE total. Financial calculations and final delivery commitments continue to use Final FTE by job level.</li>
                       <li>Final project FTE is the sum of the three final FTE values; Intake ambition is retained as the baseline, not a required matching total.</li>
                       <li>Assigned GSC Leaders and the Area POC can submit or reopen Scope; this is not limited to the Requestor. Submitted Scope without a review flag is shown as <strong>Secured</strong> on the Artefact Delivery Dashboard.</li>
@@ -173,7 +173,8 @@
         <div v-else-if="!canManage" class="notice notice--info">
           <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; Migratable FTE is editable only by the system-wide Super Admin (Migration Manager).</span>
         </div>
-        <section class="agreement-card" aria-labelledby="agreement-title">
+        <div class="agreement-exceptions-row">
+          <section class="agreement-card" aria-labelledby="agreement-title">
           <header class="section-heading">
             <div class="section-heading__main">
               <span class="section-icon"><mc-icon icon="mi-shield" size="22" /></span>
@@ -182,7 +183,7 @@
             <span class="source-badge"><span /> Migratable and final FTE manually maintained</span>
           </header>
           <div class="agreement-intro">
-            <p>Confirm all FTE values and Scope text, then use Lock at the top to secure the whole page.</p>
+            <p>Confirm all FTE values and assumptions, then use Lock at the top to secure the whole page.</p>
             <span>{{ evidenceCount }} file{{ evidenceCount === 1 ? '' : 's' }} attached</span>
           </div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Headcount agreement by job level">
@@ -241,67 +242,65 @@
             </ul>
             <p v-else class="section-description">No attachments uploaded.</p>
           </div>
-          <footer class="agreement-note">
-            <mc-icon icon="mi-file" size="16" />
-            <span>Migratable FTE and Final agreement are entered manually. Exception FTE is calculated from Opportunity Assessment tasks marked No. The Migratable FTE total cannot exceed Intake ambition. Attachement: PDF, DOCX, MSG or XLSX · up to 20 MB per file.</span>
-          </footer>
-          <p v-if="aboveAgreed" class="agreement-warning">Final FTE exceeds the agreed figure for {{ aboveAgreed }}. Review the variance before submitting.</p>
-        </section>
+            <footer class="agreement-note">
+              <mc-icon icon="mi-file" size="16" />
+              <span>Migratable FTE and Final agreement are entered manually. Exception FTE is calculated from Opportunity Assessment tasks marked No. The Migratable FTE total cannot exceed Intake ambition. Attachement: PDF, DOCX, MSG or XLSX · up to 20 MB per file.</span>
+            </footer>
+            <p v-if="aboveAgreed" class="agreement-warning">Final FTE exceeds the agreed figure for {{ aboveAgreed }}. Review the variance before submitting.</p>
+          </section>
 
-        <div class="details-grid">
           <section class="detail-card exception-card" aria-labelledby="exceptions-title">
             <header class="detail-heading">
               <div><p class="eyebrow">Scope reconciliation</p><h2 id="exceptions-title">Exceptions to migration</h2></div>
-              <span class="count-badge">{{ formatNumber(exceptionTotal) }} <small>FTE</small></span>
             </header>
-            <div class="exception-overview">
-              <span><strong>{{ exceptionGroups.length }}</strong> L2/L3 groups in scope</span>
-              <span class="exception-overview__separator" aria-hidden="true">·</span>
-              <span><strong>{{ exceptionTaskCount }}</strong> distinct tasks</span>
-              <small>All saved Opportunity Assessment rows (all Catalogue groups) · Migratable to GSC = No</small>
-            </div>
-            <div class="exception-layout">
-              <div class="table-scroll" tabindex="0" role="region" aria-label="Exceptions to migration by L2 and L3">
-                <table class="exception-table">
-                  <colgroup><col class="exception-column--l2" /><col class="exception-column--l3" /><col class="exception-column--tasks" /><col class="exception-column--fte" /></colgroup>
+            <div class="scope-exception-breakdown">
+              <div class="scope-exception-breakdown__heading">
+                <div><h3>Exception breakdown by L2 / L3</h3><p>Opportunity Assessment rows marked Migratable to GSC = No.</p></div>
+              </div>
+              <div class="table-scroll" tabindex="0" role="region" aria-label="Opportunity Assessment exceptions by L2 and L3">
+                <table class="exception-table exception-table--l2l3">
                   <thead>
                     <tr><th scope="col">L2</th><th scope="col">L3</th><th scope="col">Tasks</th><th scope="col">Exception FTE</th></tr>
                   </thead>
                   <tbody>
-                    <tr v-for="group in exceptionGroups" :key="`${group.l2}::${group.l3}`">
+                    <tr v-for="group in exceptionL2L3Groups" :key="`${group.l2}::${group.l3}`">
                       <td>{{ group.l2 || '—' }}</td>
-                      <td class="exception-l3">{{ group.l3 || '—' }}</td>
+                      <td class="exception-name">{{ group.l3 || '—' }}</td>
                       <td>{{ group.tasks }}</td>
-                      <td><span :class="{ 'exception-fte': Number(group.exceptionFte) > 0 }">{{ Number(group.exceptionFte) > 0 ? formatNumber(Number(group.exceptionFte)) : '—' }}</span></td>
+                      <td><span :class="{ 'exception-fte': Number(group.exceptionFte) > 0 }">{{ formatNumber(Number(group.exceptionFte)) }}</span></td>
                     </tr>
-                    <tr v-if="!exceptionGroups.length"><td colspan="4" class="exception-empty">No Opportunity Assessment tasks are marked No.</td></tr>
+                    <tr v-if="!exceptionL2L3Groups.length"><td colspan="4" class="exception-empty">No Opportunity Assessment tasks are marked No.</td></tr>
                   </tbody>
-                  <tfoot v-if="exceptionGroups.length">
+                  <tfoot v-if="exceptionL2L3Groups.length">
                     <tr>
                       <th scope="row" colspan="2">Total</th>
                       <td>{{ exceptionTaskCount }}</td>
-                      <td><span :class="{ 'exception-fte': exceptionTotal > 0 }">{{ exceptionTotal > 0 ? formatNumber(exceptionTotal) : '—' }}</span></td>
+                      <td><span :class="{ 'exception-fte': exceptionTotal > 0 }">{{ formatNumber(exceptionTotal) }}</span></td>
                     </tr>
                   </tfoot>
                 </table>
               </div>
-              <aside class="exception-reasons" aria-label="Exceptions">
-                <h3>Exceptions</h3>
-                <div v-if="exceptionReasons.length" class="exception-bubbles">
-                  <span
-                    v-for="reason in exceptionReasons"
-                    :key="reason.label"
-                    class="exception-bubble"
-                    :style="{ '--bubble-size': `${reason.bubbleSize}px` }"
-                    :aria-label="`${reason.label}: ${reason.groupCount} L2/L3 ${reason.groupCount === 1 ? 'group' : 'groups'}`"
-                    :title="`${reason.label} · ${reason.groupCount} L2/L3 ${reason.groupCount === 1 ? 'group' : 'groups'}`"
-                  >
-                    <span>{{ reason.label }}</span>
-                    <small>{{ reason.groupCount }}</small>
-                  </span>
-                </div>
-                <p v-else class="exception-reasons__empty">No exception reasons recorded.</p>
-              </aside>
+            </div>
+            <p class="exception-description">Opportunity Assessment rows marked Migratable to GSC = No, grouped by Exception.</p>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Exceptions to migration grouped by reason">
+              <table class="exception-table">
+                <thead>
+                  <tr><th scope="col">Exception</th><th scope="col">FTE Calculation (Sum)</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="group in exceptionGroups" :key="group.exception">
+                    <td class="exception-name">{{ group.exception }}</td>
+                    <td><span :class="{ 'exception-fte': Number(group.fteCalculation) > 0 }">{{ formatNumber(Number(group.fteCalculation)) }}</span></td>
+                  </tr>
+                  <tr v-if="!exceptionGroups.length"><td colspan="2" class="exception-empty">No Opportunity Assessment tasks are marked No.</td></tr>
+                </tbody>
+                <tfoot v-if="exceptionGroups.length">
+                  <tr>
+                    <th scope="row">Total</th>
+                    <td><span :class="{ 'exception-fte': exceptionTotal > 0 }">{{ formatNumber(exceptionTotal) }}</span></td>
+                  </tr>
+                </tfoot>
+              </table>
             </div>
             <div class="reconciliation" :class="{ 'reconciliation--balanced': reconciled, 'reconciliation--gap': reconciliationGap !== null && !reconciled }">
               <mc-icon :icon="reconciled ? 'mi-check' : 'mi-chart-pie'" size="18" />
@@ -312,26 +311,11 @@
             </div>
             <router-link class="text-action oa-link" :to="{ path: `/migration-dashboard/${projectId}/opportunity-assessment`, query: { from: 'toll-gates', project: projectId } }">View Opportunity Assessment <span aria-hidden="true">↗</span></router-link>
           </section>
-
-          <section class="detail-card narrative-card" aria-labelledby="narrative-title">
-            <header class="detail-heading">
-              <div><p class="eyebrow">Project boundaries</p><h2 id="narrative-title">High-level scope statement</h2></div>
-              <span class="required-label">{{ statement.reviewRequired ? 'Review required' : isSubmitted ? 'Submitted' : 'Required' }}</span>
-            </header>
-            <p id="scope-help" class="section-description">Define the activities, locations and responsibilities included in this migration, and what remains out of scope.</p>
-            <label for="scope-narrative" class="sr-only">High-level scope statement</label>
-            <textarea id="scope-narrative" v-model="scopeText" :disabled="!canEdit || isBusy" maxlength="2000" aria-describedby="scope-help scope-character-count" placeholder="Describe the migration scope, including key activities, receiving locations and exclusions..." />
-            <div class="narrative-footer">
-              <span><mc-icon :icon="scopeText.trim() ? 'mi-check' : 'mi-file'" size="14" />{{ scopeText.trim() ? 'Scope statement provided' : 'Required before submission' }}</span>
-              <span id="scope-character-count">{{ scopeText.length.toLocaleString() }} / 2,000</span>
-            </div>
-          </section>
         </div>
 
         <section class="detail-card scope-boundaries" aria-labelledby="scope-plan-title">
-          <header class="detail-heading"><div><p class="eyebrow">Source record for Business Case and Charter</p><h2 id="scope-plan-title">Project boundaries</h2></div></header>
-          <div class="scope-boundary-fields">
-            <label>Out of scope<textarea v-model="outOfScope" :disabled="!canEdit || isBusy" rows="3" /></label>
+          <header class="detail-heading"><div><p class="eyebrow">Project boundaries</p><h2 id="scope-plan-title">Assumptions</h2></div></header>
+          <div class="scope-boundary-fields scope-boundary-fields--single">
             <label>Assumptions<textarea v-model="assumptions" :disabled="!canEdit || isBusy" rows="3" /></label>
           </div>
         </section>
@@ -341,13 +325,12 @@
             <span class="readiness-icon" :class="{ 'readiness-icon--complete': !statement.reviewRequired && (ready || isSubmitted) }"><mc-icon :icon="!statement.reviewRequired && (ready || isSubmitted) ? 'mi-check' : 'mi-shield'" size="22" /></span>
             <div>
               <strong>{{ statement.reviewRequired ? 'Scope review required' : isSubmitted ? 'Scope commitment secured' : ready ? 'Ready to submit' : 'Build your scope commitment' }}</strong>
-              <p>{{ statement.reviewRequired ? 'Review changed Intake sources and resubmit Scope to restore Business Case readiness.' : isSubmitted ? 'Final project FTE is recorded. This statement is frozen.' : 'Confirm Migratable FTE, complete Scope text and all FTE values, then lock the whole page to submit.' }}</p>
+              <p>{{ statement.reviewRequired ? 'Review changed Intake sources and resubmit Scope to restore Business Case readiness.' : isSubmitted ? 'Final project FTE is recorded. This statement is frozen.' : 'Confirm Migratable FTE and complete all FTE values, then lock the whole page to submit.' }}</p>
             </div>
           </div>
           <div class="readiness-steps" aria-label="Submission requirements">
             <span :class="{ 'readiness-step--done': migratableFteConfirmed }"><span>{{ migratableFteConfirmed ? '✓' : '○' }}</span>Migratable FTE</span>
             <span v-for="line in lines" :key="line.jobLevel" :class="{ 'readiness-step--done': line.lockedAt }"><span>{{ line.lockedAt ? '✓' : '○' }}</span>{{ line.jobLevel }}</span>
-            <span :class="{ 'readiness-step--done': scopeText.trim() }"><span>{{ scopeText.trim() ? '✓' : '○' }}</span>Scope text</span>
           </div>
         </footer>
         <mc-dialog :open="reopenDialogOpen" heading="Reopen Scope for revision" dimension="small" showclosebutton @closing="closeReopenDialog">
@@ -383,12 +366,10 @@ const projectId = computed(() => String(route.params.id))
 const backTo = computed(() => `/toll-gates?project=${projectId.value}`)
 const statement = ref(null)
 const lines = ref([])
-const scopeText = ref('')
 const migratableFte = ref('')
 const migratableFteConfirmed = ref(false)
 const activeAgreedFteJobLevel = ref('')
 const activeFinalFteJobLevel = ref('')
-const outOfScope = ref('')
 const assumptions = ref('')
 const revisionReason = ref('')
 const reopenDialogOpen = ref(false)
@@ -414,21 +395,8 @@ const opportunityAssessmentFte = computed(() => {
   return Number.isFinite(number) ? number : null
 })
 const exceptionGroups = computed(() => statement.value?.exceptionGroups || [])
-const exceptionTaskCount = computed(() => exceptionGroups.value.reduce((sum, group) => sum + Number(group.tasks || 0), 0))
-const exceptionReasons = computed(() => {
-  const reasonGroups = new Map()
-  for (const group of exceptionGroups.value) {
-    for (const label of String(group.exceptions || '').split(',').map((item) => item.trim()).filter(Boolean)) {
-      const key = label.toLowerCase()
-      const reason = reasonGroups.get(key) || { label, groupCount: 0 }
-      reason.groupCount += 1
-      reasonGroups.set(key, reason)
-    }
-  }
-  return [...reasonGroups.values()]
-    .map((reason) => ({ ...reason, bubbleSize: Math.min(104, 64 + (reason.groupCount - 1) * 10) }))
-    .sort((left, right) => right.groupCount - left.groupCount || left.label.localeCompare(right.label))
-})
+const exceptionL2L3Groups = computed(() => statement.value?.exceptionL2L3Groups || [])
+const exceptionTaskCount = computed(() => exceptionL2L3Groups.value.reduce((sum, group) => sum + Number(group.tasks || 0), 0))
 const lockedCount = computed(() => lines.value.filter((line) => line.lockedAt).length)
 const lockedTotal = computed(() => lines.value.filter((line) => line.lockedAt).reduce((sum, line) => sum + Number(line.finalFte), 0))
 const attachments = computed(() => statement.value?.attachments || [])
@@ -437,7 +405,7 @@ const agreedTotal = computed(() => sumField('agreedFte'))
 const agreedFteHasFraction = computed(() => lines.value.some((line) => line.agreedFte !== '' && !validNumber(line.agreedFte, true)))
 const agreedFteExceedsAmbition = computed(() => agreedTotal.value > ambition.value)
 const agreedFteWithinAmbition = computed(() => !agreedFteHasFraction.value && !agreedFteExceedsAmbition.value)
-const exceptionTotal = computed(() => exceptionGroups.value.reduce((sum, group) => sum + Number(group.exceptionFte || 0), 0))
+const exceptionTotal = computed(() => exceptionGroups.value.reduce((sum, group) => sum + Number(group.fteCalculation || 0), 0))
 const finalTotal = computed(() => sumField('finalFte'))
 const finalTotalExceedsMigratableFte = computed(() => migratableFteConfirmed.value &&
   validNumber(migratableFte.value, true) && finalTotal.value > Number(migratableFte.value))
@@ -446,7 +414,7 @@ const coverage = computed(() => allFinalEntered.value && ambition.value > 0 ? Ma
 const totalVariance = computed(() => completeField('agreedFte') && allFinalEntered.value ? finalTotal.value - agreedTotal.value : null)
 const reconciliationGap = computed(() => validNumber(migratableFte.value, true) ? Number(migratableFte.value) + exceptionTotal.value - ambition.value : null)
 const reconciled = computed(() => reconciliationGap.value !== null && Math.abs(reconciliationGap.value) < 0.00005)
-const ready = computed(() => lockedCount.value === 4 && Boolean(scopeText.value.trim()) &&
+const ready = computed(() => lockedCount.value === 4 &&
   validNumber(migratableFte.value, true) && migratableFteConfirmed.value)
 const statusKey = computed(() => statement.value?.reviewRequired ? 'draft' : isSubmitted.value ? 'submitted' : ready.value ? 'ready' : 'draft')
 const statusLabel = computed(() => statement.value?.reviewRequired ? 'Review required' : isSubmitted.value ? 'Submitted' : ready.value ? 'Ready to submit' : 'Draft')
@@ -488,8 +456,6 @@ const submissionReminder = computed(() => {
   } else if (!migratableFteConfirmed.value) {
     messages.push('A Super Admin must confirm the Migratable FTE.')
   }
-
-  if (!scopeText.value.trim()) messages.push('Complete the high-level Scope Statement.')
 
   const incompleteLevels = lines.value
     .filter((line) =>
@@ -576,7 +542,7 @@ function varianceText(line) {
 }
 
 const canLockPage = computed(() => completeField('agreedFte') && agreedFteWithinAmbition.value &&
-  allFinalEntered.value && Boolean(scopeText.value.trim()) &&
+  allFinalEntered.value &&
   validNumber(migratableFte.value, true) && migratableFteConfirmed.value)
 
 function formatDate(value) {
@@ -584,13 +550,11 @@ function formatDate(value) {
 }
 
 function snapshot() {
-  return JSON.stringify({ text: scopeText.value, migratableFte: migratableFte.value, migratableFteConfirmed: migratableFteConfirmed.value, outOfScope: outOfScope.value, assumptions: assumptions.value, lines: lines.value.map((line) => [line.jobLevel, line.agreedFte, line.finalFte]) })
+  return JSON.stringify({ migratableFte: migratableFte.value, migratableFteConfirmed: migratableFteConfirmed.value, assumptions: assumptions.value, lines: lines.value.map((line) => [line.jobLevel, line.agreedFte, line.finalFte]) })
 }
 
 function applyResponse(data) {
   statement.value = data
-  scopeText.value = data.scopeText
-  outOfScope.value = data.outOfScope ?? ''
   assumptions.value = data.assumptions ?? ''
   lines.value = data.lines.map((line) => ({
     ...line,
@@ -697,8 +661,6 @@ async function persist(action, extra = {}) {
   }
   if (canEdit.value) {
     Object.assign(payload, {
-      scopeText: scopeText.value,
-      outOfScope: outOfScope.value,
       assumptions: assumptions.value,
       lines: editableLines.map((line) => ({
         jobLevel: line.jobLevel,
@@ -780,6 +742,7 @@ watch(projectId, loadData, { immediate: true })
 <style scoped>
 .scope-boundaries { margin-top: 24px; }
 .scope-boundary-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+.scope-boundary-fields--single { grid-template-columns: minmax(0, 1fr); }
 .scope-boundary-fields label, .scope-reopen-dialog__field { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .scope-boundary-fields textarea, .scope-reopen-dialog__field textarea { width: 100%; padding: 12px; border: 1px solid #bdcbd5; border-radius: 6px; font: inherit; resize: vertical; }
 .scope-boundaries td input { width: 100%; min-width: 90px; padding: 8px; border: 1px solid #bdcbd5; border-radius: 5px; font: inherit; }
@@ -897,46 +860,37 @@ table { width: 100%; border-collapse: collapse; text-align: left; }
 .agreement-note { display: flex; align-items: flex-start; gap: 8px; padding: 14px 24px; font-size: 11px; color: #8092a0; line-height: 1.7; }
 .agreement-note mc-icon { flex-shrink: 0; margin-top: 1px; }
 .agreement-warning { margin: 0; padding: 10px 24px; border-top: 1px solid #f2e7cf; background: #fffbf2; color: #99752f; font-size: 11px; }
-.details-grid { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 20px; margin-top: 22px; }
+.scope-exception-breakdown { padding: 0 0 16px; border-bottom: 1px solid var(--scope-line); }
+.scope-exception-breakdown__heading { margin-bottom: 12px; }
+.scope-exception-breakdown__heading h3 { margin: 0; color: #173a53; font-size: 13px; }
+.scope-exception-breakdown__heading p { margin: 5px 0 0; color: var(--scope-muted); font-size: 10px; line-height: 1.5; }
+.agreement-exceptions-row { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, .85fr); align-items: start; gap: 20px; }
 .detail-card { padding: 24px; }
-.exception-card, .narrative-card { grid-column: 1 / -1; }
 .detail-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .detail-heading .eyebrow { margin-bottom: 6px; font-size: 9px; }
 .section-description { color: var(--scope-muted); font-size: 12px; line-height: 1.7; margin: 12px 0 18px; }
-.count-badge { padding: 7px 10px; background: #f1f5f8; border: 1px solid #e8eef3; border-radius: 7px; font-size: 17px; font-weight: 600; white-space: nowrap; }
-.count-badge small { color: #8797a2; font-size: 9px; font-weight: 400; margin-left: 2px; }
-.exception-overview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; color: #42586b; font-size: 11px; }
-.exception-overview strong { color: #173a53; font-size: 14px; }
-.exception-overview__separator { color: #a7b3bd; }
-.exception-overview small { margin-left: auto; color: #8293a1; font-size: 10px; }
-.exception-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, .7fr); align-items: stretch; gap: 14px; }
-.exception-card .table-scroll { max-height: 210px; overflow: auto; overscroll-behavior: contain; }
-.exception-table { width: 100%; min-width: 520px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.exception-column--l2 { width: 34%; }
-.exception-column--l3 { width: 34%; }
-.exception-column--tasks { width: 12%; }
-.exception-column--fte { width: 20%; }
+.exception-description { margin: 12px 0; color: var(--scope-muted); font-size: 11px; line-height: 1.6; }
+.exception-card .table-scroll { max-height: 320px; overflow: auto; overscroll-behavior: contain; }
+.exception-table { width: 100%; min-width: 280px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.exception-table th:first-child, .exception-table td:first-child { width: 62%; }
+.exception-table th:last-child, .exception-table td:last-child { width: 38%; }
+.exception-table--l2l3 { min-width: 360px; }
+.exception-table--l2l3 th:nth-child(1), .exception-table--l2l3 td:nth-child(1) { width: 29%; }
+.exception-table--l2l3 th:nth-child(2), .exception-table--l2l3 td:nth-child(2) { width: 29%; }
+.exception-table--l2l3 th:nth-child(3), .exception-table--l2l3 td:nth-child(3) { width: 14%; text-align: center; }
+.exception-table--l2l3 th:nth-child(4), .exception-table--l2l3 td:nth-child(4) { width: 28%; text-align: right; }
 .exception-table thead th { position: sticky; top: 0; z-index: 1; background: #f2f5f8; color: #64788a; font-size: 9px; font-weight: 700; letter-spacing: .04em; padding: 9px 10px; text-align: left; text-transform: uppercase; }
 .exception-table thead th:first-child { border-radius: 7px 0 0 7px; }
 .exception-table thead th:last-child { border-radius: 0 7px 7px 0; }
 .exception-table tbody td, .exception-table tfoot th, .exception-table tfoot td { padding: 8px 10px; border-bottom: 1px solid #e9eef2; color: #33495b; font-size: 11px; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
 .exception-table tbody tr:hover { background: #fafcfd; }
-.exception-table .exception-l3 { color: #183c56; font-weight: 650; }
-.exception-table th:nth-child(3), .exception-table td:nth-child(3) { text-align: center; font-variant-numeric: tabular-nums; }
-.exception-table th:nth-child(4), .exception-table td:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; }
+.exception-table .exception-name { color: #183c56; font-weight: 650; }
+.exception-table th:last-child, .exception-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .exception-table tfoot th, .exception-table tfoot td { background: #f2f5f8; border-bottom: 0; color: #173a53; font-weight: 700; }
 .exception-table tfoot th:first-child { border-radius: 0 0 0 7px; text-align: left; }
 .exception-table tfoot td:last-child { border-radius: 0 0 7px 0; }
 .exception-table .exception-fte { color: #bd3227; font-weight: 700; }
 .exception-empty { color: #8493a0 !important; padding: 18px 10px !important; text-align: center !important; }
-.exception-reasons { min-width: 0; padding: 12px; border: 1px solid #e8eef3; border-radius: 8px; background: #f8fafc; }
-.exception-reasons h3 { margin: 0; color: #526c80; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-.exception-bubbles { display: flex; min-height: 132px; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
-.exception-bubble { display: flex; width: var(--bubble-size); height: var(--bubble-size); box-sizing: border-box; flex: 0 0 var(--bubble-size); align-items: center; justify-content: center; flex-direction: column; gap: 3px; padding: 8px; border: 1px solid #bed8e8; border-radius: 50%; background: #e7f2f8; color: #245572; text-align: center; font-size: 9px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
-.exception-bubble:nth-child(3n + 2) { border-color: #f1d6b7; background: #fff2df; color: #8a5a20; }
-.exception-bubble:nth-child(3n) { border-color: #efd0cf; background: #fff0ef; color: #9c3e38; }
-.exception-bubble small { font-size: 9px; font-variant-numeric: tabular-nums; opacity: .75; }
-.exception-reasons__empty { margin: 14px 0 4px; color: #8493a0; font-size: 10px; line-height: 1.5; }
 .reconciliation { display: flex; align-items: center; gap: 10px; background: #f5f8fa; border: 1px solid #e7edf2; border-radius: 7px; padding: 12px; margin-top: 16px; color: #6b8395; }
 .reconciliation strong { display: block; font-size: 11px; font-weight: 600; }
 .reconciliation span { display: block; font-size: 10px; line-height: 1.6; margin-top: 4px; }
@@ -944,7 +898,6 @@ table { width: 100%; border-collapse: collapse; text-align: left; }
 .reconciliation--gap { background: #fffbf2; border-color: #f3e8d1; color: #9a7836; }
 .oa-link { display: inline-flex; align-items: center; gap: 8px; margin-top: 17px; font-size: 10px; }
 .required-label { color: #8093a3; border: 1px solid #e0e8ef; padding: 5px 9px; border-radius: 5px; font-size: 9px; }
-.narrative-card { display: flex; flex-direction: column; }
 textarea { box-sizing: border-box; resize: vertical; width: 100%; flex: 1; min-height: 210px; border: 1px solid #dce5ec; border-radius: 8px; padding: 16px; color: var(--scope-navy); background: #fcfdfe; font-family: inherit; font-size: 13px; line-height: 1.9; transition: border-color .15s, box-shadow .15s; }
 textarea::placeholder { color: #9aaab6; }
 textarea:disabled { background: #f7f9fa; opacity: 1; color: #587083; }
@@ -986,7 +939,7 @@ button:focus-visible, a:focus-visible, .table-scroll:focus-visible { outline: 2p
   .scope-hero__top { flex-direction: column; }
   .hero-actions { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; padding-top: 0; }
   .metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .details-grid { grid-template-columns: 1fr 1fr; }
+  .agreement-exceptions-row { grid-template-columns: 1fr; }
   .readiness-bar { align-items: flex-start; flex-direction: column; gap: 16px; }
 }
 @media (max-width: 760px) {
@@ -1003,10 +956,8 @@ button:focus-visible, a:focus-visible, .table-scroll:focus-visible { outline: 2p
   .section-heading { padding: 18px; align-items: flex-start; flex-direction: column; }
   .agreement-intro { align-items: flex-start; flex-direction: column; gap: 6px; padding: 14px 18px; }
   .agreement-note { padding: 14px 18px; }
-  .details-grid { grid-template-columns: 1fr; gap: 16px; margin-top: 16px; }
+  .agreement-exceptions-row { gap: 16px; }
   .detail-card { padding: 20px; }
-  .exception-layout { grid-template-columns: 1fr; }
-  .exception-bubbles { min-height: 96px; }
   .readiness-bar { padding: 18px; }
   .readiness-steps { gap: 18px; }
   h2 { font-size: 16px; }

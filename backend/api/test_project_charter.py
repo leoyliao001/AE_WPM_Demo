@@ -70,9 +70,11 @@ class ProjectCharterTests(TestCase):
     def test_source_data_is_live_but_does_not_replace_vision(self):
         self.save()
         self.project.project_name = "Changed upstream"
+        self.project.proposed_scope = "Live scope"
         self.project.save()
         scope = ScopeStatement.objects.create(
-            project=self.project, scope_text="Live scope", status="submitted", final_project_fte=12
+            project=self.project, assumptions="Assume source procedures remain current.",
+            status="submitted", final_project_fte=12
         )
         for level in ("JL1", "JL2", "JL3", "JL4"):
             ScopeStatementLine.objects.create(
@@ -83,6 +85,8 @@ class ProjectCharterTests(TestCase):
         self.assertTrue(data["sourceUpdated"])
         self.assertEqual(data["vision"], "Charter-owned wording")
         self.assertEqual(data["sources"]["scope"]["inScope"], "Live scope")
+        self.assertEqual(data["sources"]["scope"]["assumptions"], "Assume source procedures remain current.")
+        self.assertNotIn("outOfScope", data["sources"]["scope"])
         self.assertEqual(data["sources"]["facts"][3]["value"], 12)
         self.assertIn("12 FTE", data["sources"]["autoCriteria"][0])
 
@@ -174,13 +178,13 @@ class ProjectCharterTests(TestCase):
 
     def test_admin_delete_keeps_sources(self):
         self.save()
-        ScopeStatement.objects.create(project=self.project, scope_text="Keep this")
+        ScopeStatement.objects.create(project=self.project, assumptions="Keep these assumptions")
         self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
         response = self.client.post(self.url + "delete/", {"revision": 1}, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(ProjectCharter.objects.exists())
         self.assertTrue(MigrationIntakeSubmission.objects.filter(pk=self.project.id).exists())
-        self.assertEqual(ScopeStatement.objects.get().scope_text, "Keep this")
+        self.assertEqual(ScopeStatement.objects.get().assumptions, "Keep these assumptions")
 
     def test_locked_roles_and_business_approval_gate(self):
         now = timezone.now()

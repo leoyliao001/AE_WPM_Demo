@@ -57,7 +57,7 @@ def context(project, email):
         **scope_source(project), "verticals": project.products,
         "region": project.region, "areas": project.areas,
         "sites": list(dict.fromkeys((project.default_location_strategies or []) + (project.custom_location_strategies or []))),
-        "subprocesses": scope.scope_text if scope else "",
+        "subprocesses": project.proposed_scope or "",
         "languageDependencies": project.language_dependencies,
         "reviewers": reviewers,
         "reviewAssignments": {

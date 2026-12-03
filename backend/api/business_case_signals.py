@@ -15,7 +15,7 @@ def capture_source_change(sender, instance, raw=False, **kwargs):
         return
     fields = {
         MigrationIntakeSubmission: INTAKE_FIELDS,
-        ScopeStatement: ("scope_text", "out_of_scope", "assumptions", "status", "final_project_fte", "review_required", "migratable_fte", "migratable_fte_confirmed"),
+        ScopeStatement: ("assumptions", "status", "final_project_fte", "review_required", "migratable_fte", "migratable_fte_confirmed"),
         ScopeStatementLine: ("final_fte", "locked_at"),
         BusinessCaseCostRate: ("location", "job_level", "annual_cost", "currency", "usd_rate", "year", "version"),
     }[sender]
@@ -39,7 +39,7 @@ def flag_changed_business_cases(sender, instance, raw=False, **kwargs):
         return
     if sender is MigrationIntakeSubmission:
         scope_fields = {
-            "migration_type", "function_name", "products", "countries", "default_location_strategies",
+            "migration_type", "function_name", "proposed_scope", "products", "countries", "default_location_strategies",
             "custom_location_strategies", "location_strategy_custom", "target_start_date", "target_end_date",
         }
         changes = getattr(instance, "_business_case_source_changes", {})

@@ -86,10 +86,9 @@
             </td>
             <td v-for="column in columns" :key="column.key" :title="rawCell(row[column.key])">
               <textarea
-                v-if="['scope_text', 'out_of_scope', 'assumptions'].includes(column.key) && canEditCell(row, column)"
+                v-if="column.key === 'assumptions' && canEditCell(row, column)"
                 v-model="row[column.key]"
                 rows="2"
-                :maxlength="column.key === 'scope_text' ? 2000 : undefined"
                 :aria-label="column.label"
               />
               <input
@@ -217,8 +216,6 @@ function buildSavePayload(row) {
   const payload = {
     statement_id: row.statement_id,
     migration_request_id: row.migration_request_id,
-    scope_text: row.scope_text,
-    out_of_scope: row.out_of_scope ?? '',
     assumptions: row.assumptions ?? ''
   }
   for (const level of ['jl2', 'jl3', 'jl4']) {

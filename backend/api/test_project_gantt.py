@@ -389,7 +389,6 @@ class ProjectGanttPhaseStateTests(TestCase):
     def test_scope_statement_unlock_clears_live_actual(self):
         scope = ScopeStatement.objects.create(
             project=self.project,
-            scope_text="Invoice processing",
             status="submitted",
             final_project_fte=1,
             submitted_at=timezone.now(),

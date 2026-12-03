@@ -26,8 +26,7 @@ class OnlineBusinessCaseTests(TestCase):
         self.client = APIClient()
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         self.url = f"/api/migration-dashboard/projects/{self.project.pk}/business-case/"
-        self.scope = ScopeStatement.objects.create(project=self.project, scope_text="Locked scope",
-                                                   status="submitted", final_project_fte=98)
+        self.scope = ScopeStatement.objects.create(project=self.project, status="submitted", final_project_fte=98)
         for level, count in (("JL1", 0), ("JL2", 58), ("JL3", 30), ("JL4", 10)):
             ScopeStatementLine.objects.create(statement=self.scope, job_level=level, final_fte=count, locked_at=timezone.now())
         StakeholderRegistration.objects.create(
@@ -106,7 +105,8 @@ class OnlineBusinessCaseTests(TestCase):
         self.assertEqual(record.financial_history[-1]["pageSnapshot"], snapshot)
         self.project.project_name = "Upstream changed"
         self.project.save()
-        self.scope.scope_text = "Changed scope"
+        self.project.proposed_scope = "Changed scope"
+        self.project.save()
         self.scope.save()
         current = self.client.get(self.url).data
         self.assertEqual(current["projectName"], "Upstream changed")
@@ -117,7 +117,7 @@ class OnlineBusinessCaseTests(TestCase):
         self.assertEqual(record.financial_history[0]["pageSnapshot"], snapshot)
         self.assertEqual(record.saved_snapshot["projectName"], "Upstream changed")
         self.assertEqual(record.saved_snapshot["details"]["rationale"], "New rationale")
-        self.assertEqual(record.saved_snapshot["scope"]["scopeText"], "Changed scope")
+        self.assertEqual(record.saved_snapshot["scope"]["inScope"], "Changed scope")
         self.assertEqual(record.saved_snapshot["revision"], 2)
 
     def test_failed_or_conflicting_save_does_not_replace_snapshot(self):
@@ -444,20 +444,21 @@ class OnlineBusinessCaseTests(TestCase):
         self.rates()
         self.save(action="submit")
         scope_url = f"/api/migration-dashboard/projects/{self.project.pk}/scope-statement/"
-        self.assertEqual(self.client.post(scope_url + "save/", {"action": "submit", "scopeText": "Forged"}, format="json").status_code, 409)
+        self.assertEqual(self.client.post(scope_url + "save/", {"action": "submit"}, format="json").status_code, 409)
         response = self.client.post(scope_url + "save/", {"action": "revise", "reason": "Add wave detail"}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.client.get(self.url).data["status"], "needs_review")
         response = self.client.post(scope_url + "save/", {"action": "unlock"}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         response = self.client.post(scope_url + "save/", {
-            "outOfScope": "Customer escalations", "assumptions": "English only",
+            "assumptions": "English only",
             "waves": [{"name": "Legacy wave", "date": "2027-02-01", "fte": 98}],
         }, format="json")
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(self.client.get(self.url).data["scope"]["outOfScope"], "Customer escalations")
-        self.assertEqual(self.client.get(self.url).data["scope"]["assumptions"], "English only")
-        self.assertNotIn("waves", self.client.get(self.url).data["scope"])
+        scope_data = self.client.get(self.url).data["scope"]
+        self.assertEqual(scope_data["assumptions"], "English only")
+        self.assertNotIn("outOfScope", scope_data)
+        self.assertNotIn("scopeText", scope_data)
 
     def test_scope_input_edits_flag_submitted_scope_for_review(self):
         response = self.save(intake={"target_start_date": "2027-03-01"})

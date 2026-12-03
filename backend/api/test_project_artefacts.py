@@ -25,7 +25,7 @@ class ProjectArtefactTests(TestCase):
             countries=["Egypt"], products=["General Ocean"], default_location_strategies=["Pune"],
         )
         self.scope = ScopeStatement.objects.create(
-            project=self.project, scope_text="Transfer support", final_project_fte=1, status="submitted",
+            project=self.project, final_project_fte=1, status="submitted",
         )
         for level in ("JL1", "JL2", "JL3", "JL4"):
             ScopeStatementLine.objects.create(

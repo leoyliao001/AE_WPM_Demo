@@ -64,11 +64,10 @@
       <section class="charter-panel" aria-labelledby="charter-scope">
         <div class="charter-section-head">
           <h2 id="charter-scope"><span class="charter-number">4</span>Scope</h2>
-          <RouterLink :to="sourceLink('scope-statement')" class="charter-source">From Scope Statement · read-only</RouterLink>
+          <RouterLink :to="sourceLink('scope-statement')" class="charter-source">Proposed scope from Intake · assumptions from Scope Statement</RouterLink>
         </div>
         <div class="charter-columns">
-          <div><h3>In scope</h3><p class="charter-preserve">{{ charter.sources.scope.inScope || 'Source not provided. Complete the Scope Statement.' }}</p></div>
-          <div><h3>Out of scope</h3><p class="charter-preserve">{{ charter.sources.scope.outOfScope || 'Source not provided. Maintain out-of-scope boundaries in Scope Statement.' }}</p></div>
+          <div><h3>Proposed scope</h3><p class="charter-preserve">{{ charter.sources.scope.inScope || 'Source not provided. Complete Migration Intake.' }}</p></div>
           <div><h3>Assumptions</h3><p class="charter-preserve">{{ charter.sources.scope.assumptions || 'Source not provided. Maintain assumptions in Scope Statement.' }}</p></div>
         </div>
       </section>

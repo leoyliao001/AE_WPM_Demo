@@ -79,7 +79,7 @@ class ScopeStatementAccessTests(TestCase):
 		)
 		statement = ScopeStatement.objects.create(
 			project=self.project,
-			scope_text="Transfer support operations",
+			assumptions="Systems remain available",
 			ambition_fte="3",
 		)
 		ScopeStatementLine.objects.create(
@@ -96,7 +96,9 @@ class ScopeStatementAccessTests(TestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(response.data["count"], 1)
 		self.assertEqual(response.data["rows"][0]["project_name"], "Scope access test")
-		self.assertEqual(response.data["rows"][0]["scope_text"], "Transfer support operations")
+		self.assertEqual(response.data["rows"][0]["assumptions"], "Systems remain available")
+		self.assertNotIn("scope_text", response.data["rows"][0])
+		self.assertNotIn("out_of_scope", response.data["rows"][0])
 		self.assertEqual(response.data["rows"][0]["jl2_agreed_fte"], "2.5000")
 
 	def test_scope_statement_database_requires_scope_statement_access(self):
@@ -133,7 +135,7 @@ class ScopeStatementAccessTests(TestCase):
 		payload = {
 			"uniqueData": [{
 				"migration_request_id": self.project.migration_request_id,
-				"scope_text": "Initial scope",
+				"assumptions": "Initial assumptions",
 				"jl2_agreed_fte": "2.5",
 				"jl2_not_agreed_fte": "0.5",
 				"jl2_final_fte": "2",
@@ -152,7 +154,7 @@ class ScopeStatementAccessTests(TestCase):
 		statement = ScopeStatement.objects.get(project=self.project)
 		payload["uniqueData"][0].update({
 			"statement_id": statement.id,
-			"scope_text": "Updated scope",
+			"assumptions": "Updated assumptions",
 			"jl2_agreed_fte": "2.75",
 		})
 		update_response = self.client.post(
@@ -163,7 +165,7 @@ class ScopeStatementAccessTests(TestCase):
 		)
 		statement.refresh_from_db()
 		self.assertEqual(update_response.data["updated_count"], 1)
-		self.assertEqual(statement.scope_text, "Updated scope")
+		self.assertEqual(statement.assumptions, "Updated assumptions")
 		self.assertEqual(statement.lines.get(job_level="JL2").agreed_fte, 2.75)
 
 		delete_response = self.client.delete(

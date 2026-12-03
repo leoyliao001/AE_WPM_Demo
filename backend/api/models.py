@@ -85,8 +85,6 @@ class ScopeStatement(models.Model):
         on_delete=models.CASCADE,
         related_name="scope_statement",
     )
-    scope_text = models.TextField(blank=True, default="")
-    out_of_scope = models.TextField(blank=True, default="")
     assumptions = models.TextField(blank=True, default="")
     review_required = models.BooleanField(default=False)
     status = models.CharField(max_length=16, default="draft")

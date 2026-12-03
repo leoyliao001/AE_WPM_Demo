@@ -123,29 +123,19 @@ def _opportunity_assessment_fte(project):
     return calculate_migratable_fte(state)
 
 
-def _opportunity_assessment_exception_groups(project):
+def _opportunity_assessment_exception_summary(project):
     rows = OpportunityAssessment.objects.filter(
         migration_request_id=project.migration_request_id
     ).only("l2", "l3", "task_name", "fte_calculation", "scope_details").order_by("l2", "l3", "pk")
-    groups = {}
+    groups_by_exception = {}
+    groups_by_l2_l3 = {}
     for row in rows:
         details = row.scope_details if isinstance(row.scope_details, dict) else {}
         if str(details.get("mgsc") or "").strip().casefold() != "no":
             continue
-        l2 = (row.l2 or "").strip()
-        l3 = (row.l3 or "").strip()
-        key = (l2, l3)
-        group = groups.setdefault(key, {
-            "taskNames": set(),
-            "exceptionFte": Decimal("0"),
-            "exceptions": {},
-        })
-
-        task_name = (row.task_name or "").strip()
-        if task_name:
-            group["taskNames"].add(task_name.casefold())
 
         fte_value = (row.fte_calculation or "").strip()
+        fte = Decimal("0")
         if fte_value:
             try:
                 fte = Decimal(fte_value)
@@ -153,23 +143,43 @@ def _opportunity_assessment_exception_groups(project):
                 raise ValueError(f"Opportunity Assessment row {row.pk} has an invalid FTE Calculation value.") from exc
             if not fte.is_finite():
                 raise ValueError(f"Opportunity Assessment row {row.pk} has an invalid FTE Calculation value.")
-            group["exceptionFte"] += fte
 
         exception = details.get("exc")
-        if isinstance(exception, str) and exception.strip():
-            exception = exception.strip()
-            group["exceptions"].setdefault(exception.casefold(), exception)
+        exception = exception.strip() if isinstance(exception, str) else ""
+        exception = exception or "Not specified"
+        reason_group = groups_by_exception.setdefault(
+            exception.casefold(), {"exception": exception, "fteCalculation": Decimal("0")}
+        )
+        reason_group["fteCalculation"] += fte
 
-    return [
-        {
-            "l2": l2,
-            "l3": l3,
-            "tasks": len(group["taskNames"]),
-            "exceptionFte": format(group["exceptionFte"], "f"),
-            "exceptions": ", ".join(sorted(group["exceptions"].values(), key=str.casefold)),
-        }
-        for (l2, l3), group in sorted(groups.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold()))
-    ]
+        l2 = (row.l2 or "").strip()
+        l3 = (row.l3 or "").strip()
+        process_group = groups_by_l2_l3.setdefault(
+            (l2, l3), {"l2": l2, "l3": l3, "taskNames": set(), "exceptionFte": Decimal("0")}
+        )
+        task_name = (row.task_name or "").strip()
+        if task_name:
+            process_group["taskNames"].add(task_name.casefold())
+        process_group["exceptionFte"] += fte
+
+    return {
+        "byException": [
+            {"exception": group["exception"], "fteCalculation": format(group["fteCalculation"], "f")}
+            for group in sorted(groups_by_exception.values(), key=lambda item: item["exception"].casefold())
+        ],
+        "byL2L3": [
+            {
+                "l2": group["l2"],
+                "l3": group["l3"],
+                "tasks": len(group["taskNames"]),
+                "exceptionFte": format(group["exceptionFte"], "f"),
+            }
+            for group in sorted(
+                groups_by_l2_l3.values(),
+                key=lambda item: (item["l2"].casefold(), item["l3"].casefold()),
+            )
+        ],
+    }
 
 
 def _number(value, label, *, allow_none=False, whole=False):
@@ -191,6 +201,7 @@ def _number(value, label, *, allow_none=False, whole=False):
 
 
 def _serialize_statement(project, statement, email):
+    exception_summary = _opportunity_assessment_exception_summary(project)
     lines = {line.job_level: line for line in (statement.lines.all() if statement else [])}
     items = []
     for job_level in JOB_LEVELS:
@@ -226,12 +237,11 @@ def _serialize_statement(project, statement, email):
         "canReopen": bool(email and _can_edit_scope_details(project, email)) and bool(statement and statement.status == "submitted"),
         "canEditMigratableFte": bool(email and _can_edit_migratable_fte(email)) and not (statement and statement.status == "submitted"),
         "revision": statement.revision if statement else 0,
-        "scopeText": statement.scope_text if statement else "",
-        "outOfScope": statement.out_of_scope if statement else "",
         "assumptions": statement.assumptions if statement else "",
         "ambitionFte": str(statement.ambition_fte) if statement and statement.ambition_fte is not None else str(project.fte_number or "0"),
         "opportunityAssessmentFte": str(_opportunity_assessment_fte(project)),
-        "exceptionGroups": _opportunity_assessment_exception_groups(project),
+        "exceptionGroups": exception_summary["byException"],
+        "exceptionL2L3Groups": exception_summary["byL2L3"],
         "finalProjectFte": statement.final_project_fte if statement else None,
         "migratableFte": str(statement.migratable_fte) if statement and statement.migratable_fte is not None else None,
         "migratableFteConfirmed": statement.migratable_fte_confirmed if statement else False,
@@ -253,8 +263,6 @@ SCOPE_STATEMENT_DATABASE_COLUMNS = [
     {"key": "project_name", "label": "Project Name"},
     {"key": "requestor", "label": "Requestor"},
     {"key": "intake_fte", "label": "Intake FTE"},
-    {"key": "scope_text", "label": "Scope Statement", "editable": True},
-    {"key": "out_of_scope", "label": "Out of Scope", "editable": True},
     {"key": "assumptions", "label": "Assumptions", "editable": True},
     {"key": "scope_status", "label": "Scope Status"},
     {"key": "revision", "label": "Revision"},
@@ -304,8 +312,6 @@ def list_scope_statement_database(_request):
             "project_name": project.project_name,
             "requestor": project.requestor,
             "intake_fte": project.fte_number,
-            "scope_text": statement.scope_text,
-            "out_of_scope": statement.out_of_scope,
             "assumptions": statement.assumptions,
             "scope_status": statement.status,
             "revision": statement.revision,
@@ -392,14 +398,7 @@ def save_scope_statement_database(request):
                 if statement.lines.filter(locked_at__isnull=False).exists():
                     raise ValueError("Scope Statement is locked. Unlock the page before editing.")
 
-                scope_text = item.get("scope_text", statement.scope_text)
-                if not isinstance(scope_text, str):
-                    raise ValueError("Scope Statement must be text.")
-                statement.scope_text = scope_text[:2000]
-                _apply_scope_extensions(statement, {
-                    "outOfScope": item.get("out_of_scope", statement.out_of_scope),
-                    "assumptions": item.get("assumptions", statement.assumptions),
-                })
+                _apply_scope_extensions(statement, item)
 
                 for job_level in JOB_LEVELS:
                     prefix = job_level.lower()
@@ -543,7 +542,7 @@ def save_scope_statement(request, project_id):
     can_edit_fte = _can_edit_migratable_fte(email)
     if not can_edit_details and action != "save":
         return Response({"error": "Only assigned GSC Leaders or the Area POC can manage Scope details."}, status=403)
-    if not can_edit_details and any(key in payload for key in ("scopeText", "outOfScope", "assumptions", "lines")):
+    if not can_edit_details and any(key in payload for key in ("assumptions", "lines")):
         return Response({"error": "Only assigned GSC Leaders or the Area POC can edit Scope details."}, status=403)
     if not can_edit_fte and any(key in payload for key in ("migratableFte", "migratableFteConfirmed")):
         return Response({"error": "Only a Super Admin can enter or confirm Migratable FTE."}, status=403)
@@ -602,12 +601,8 @@ def save_scope_statement(request, project_id):
         if page_locked and action != "submit":
             return Response({"error": "Scope Statement is locked. Unlock the page before editing."}, status=409)
 
-        scope_text = payload.get("scopeText", statement.scope_text)
-        if not isinstance(scope_text, str):
-            return Response({"error": "Scope text must be a string."}, status=status.HTTP_400_BAD_REQUEST)
         if page_locked:
             expected = {
-                "scopeText": statement.scope_text, "outOfScope": statement.out_of_scope,
                 "assumptions": statement.assumptions,
             }
             if "migratableFte" in payload or "migratableFteConfirmed" in payload:
@@ -615,7 +610,6 @@ def save_scope_statement(request, project_id):
             if any(key in payload and payload[key] != value for key, value in expected.items()) or payload.get("lines"):
                 return Response({"error": "Unlock the page before changing submitted values."}, status=409)
         else:
-            statement.scope_text = scope_text[:2000]
             _apply_scope_extensions(statement, payload)
             try:
                 _apply_migratable_fte(statement, payload)
@@ -668,11 +662,11 @@ def save_scope_statement(request, project_id):
             confirmed_migratable_fte = Decimal(str(statement.migratable_fte))
             if confirmed_migratable_fte != confirmed_migratable_fte.to_integral_value():
                 return Response({"error": "Migratable FTE must be a whole number before locking the page."}, status=400)
-            if len(all_lines) != len(JOB_LEVELS) or not statement.scope_text.strip() or any(
+            if len(all_lines) != len(JOB_LEVELS) or any(
                 line.agreed_fte is None or line.final_fte is None
                 for line in all_lines
             ):
-                return Response({"error": "Complete Scope text and all job-level values before locking the page."}, status=400)
+                return Response({"error": "Complete all job-level values before locking the page."}, status=400)
             total = sum(line.final_fte for line in all_lines)
             now = timezone.now()
             for line in all_lines:
@@ -685,8 +679,6 @@ def save_scope_statement(request, project_id):
             confirmed_migratable_fte = Decimal(str(statement.migratable_fte))
             if confirmed_migratable_fte != confirmed_migratable_fte.to_integral_value():
                 return Response({"error": "Migratable FTE must be a whole number before submitting."}, status=400)
-            if not statement.scope_text.strip():
-                return Response({"error": "High-level scope statement is required before submitting."}, status=status.HTTP_400_BAD_REQUEST)
             if len(all_lines) != len(JOB_LEVELS) or any(line.locked_at is None for line in all_lines):
                 return Response({"error": "Lock the whole page before submitting."}, status=status.HTTP_400_BAD_REQUEST)
             statement.ambition_fte = Decimal(str(project.fte_number or 0))
@@ -728,12 +720,11 @@ def _apply_migratable_fte(statement, payload):
 
 
 def _apply_scope_extensions(statement, payload):
-    for key, field in (("outOfScope", "out_of_scope"), ("assumptions", "assumptions")):
-        if key in payload:
-            value = payload[key]
-            if not isinstance(value, str) or len(value) > 10000:
-                raise ValueError(f"{key} must be text of at most 10000 characters.")
-            setattr(statement, field, value.strip())
+    if "assumptions" in payload:
+        value = payload["assumptions"]
+        if not isinstance(value, str) or len(value) > 10000:
+            raise ValueError("assumptions must be text of at most 10000 characters.")
+        statement.assumptions = value.strip()
 
 
 @api_view(["POST"])

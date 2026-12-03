@@ -113,8 +113,8 @@ def build_charter_sources(project):
         })
     sites = (project.default_location_strategies or []) + (project.custom_location_strategies or [])
     route = f"{', '.join(project.areas or []) or 'Source not provided'} > {', '.join(sites) or 'Destination not provided'}"
-    scope_text = scope.scope_text if scope else ""
-    vision = f"Deliver {project.project_name}: {scope_text or project.proposed_scope}"
+    proposed_scope = project.proposed_scope or ""
+    vision = f"Deliver {project.project_name}: {proposed_scope}"
     if final_fte is not None:
         vision += f" Transition {final_fte} locked FTE."
     criteria = []
@@ -136,7 +136,7 @@ def build_charter_sources(project):
                  if online_financials and online_financials["ready"] else None
              ), "source": "Business Case"},
         ],
-        "scope": {"inScope": scope_text, "outOfScope": scope.out_of_scope if scope else None, "assumptions": scope.assumptions if scope else None},
+        "scope": {"inScope": proposed_scope, "assumptions": scope.assumptions if scope else None},
         "deliverables": deliverables,
         "risks": online.details.get("risks") if online else None,
         "dependencies": online.details.get("dependencies") if online else None,

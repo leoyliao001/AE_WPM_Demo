@@ -46,9 +46,9 @@ class ScopePageTests(TestCase):
 
     def payload(self, action="save"):
         return {
-            "action": action, "scopeText": "Transfer support operations.",
+            "action": action,
             "migratableFte": "6", "migratableFteConfirmed": True,
-            "outOfScope": "Sales", "assumptions": "Systems remain available",
+            "assumptions": "Systems remain available",
             "lines": [
                 {"jobLevel": "JL1", "agreedFte": 0, "notAgreedFte": 0, "finalFte": 0},
                 *[
@@ -65,10 +65,8 @@ class ScopePageTests(TestCase):
         payload = {
             "action": "save",
             "revision": self.statement.revision,
-            "scopeText": "Demo data: transition selected Ocean billing amendment activities from China operations to Chengdu, including task handover and validation; exclude unrelated service lines.",
             "migratableFte": "7",
             "migratableFteConfirmed": True,
-            "outOfScope": "Demo data: local statutory, tax and non-Ocean activities remain with the originating teams.",
             "assumptions": "Demo data: source procedures and sample records are available; Chengdu capacity is planned for a six-FTE pilot.",
             "lines": [
                 {"jobLevel": "JL1", "agreedFte": 1, "notAgreedFte": 0, "finalFte": 1},
@@ -83,6 +81,8 @@ class ScopePageTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["migratableFte"], "7.0000")
         self.assertTrue(response.data["migratableFteConfirmed"])
+        self.assertNotIn("scopeText", response.data)
+        self.assertNotIn("outOfScope", response.data)
         self.assertEqual(len(response.data["lines"]), 4)
         self.assertEqual(sum(line["finalFte"] for line in response.data["lines"]), 7)
         self.assertEqual(sum(float(line["agreedFte"]) for line in response.data["lines"]), 6)
@@ -229,7 +229,7 @@ class ScopePageTests(TestCase):
         permissions = self.client.get(self.url).data
         self.assertTrue(permissions["canEdit"])
         self.assertFalse(permissions["canEditMigratableFte"])
-        self.assertEqual(self.save({"scopeText": "Updated by a GSC Leader."}).status_code, 200)
+        self.assertEqual(self.save({"assumptions": "Updated by a GSC Leader."}).status_code, 200)
         self.assertEqual(self.save({"migratableFte": "6", "migratableFteConfirmed": True}).status_code, 403)
 
         ProjectAttributesAccess.objects.create(email="manager@example.com", is_super_admin=True)
@@ -238,7 +238,7 @@ class ScopePageTests(TestCase):
         self.assertFalse(permissions["canEdit"])
         self.assertTrue(permissions["canEditMigratableFte"])
         self.assertEqual(self.save({"migratableFte": "6", "migratableFteConfirmed": True}).status_code, 200)
-        self.assertEqual(self.save({"scopeText": "Unauthorized update."}).status_code, 403)
+        self.assertEqual(self.save({"assumptions": "Unauthorized update."}).status_code, 403)
 
     def test_unlocked_stakeholder_assignment_does_not_grant_scope_editing(self):
         StakeholderRegistration.objects.filter(project=self.project).update(
@@ -248,7 +248,7 @@ class ScopePageTests(TestCase):
         permissions = self.client.get(self.url).data
         self.assertFalse(permissions["canEdit"])
         self.assertTrue(permissions["canEditMigratableFte"])
-        self.assertEqual(self.save({"scopeText": "Unlocked role assignment."}).status_code, 403)
+        self.assertEqual(self.save({"assumptions": "Unlocked role assignment."}).status_code, 403)
 
     def upload(self, suffix="attachments/"):
         return self.client.post(self.url + suffix, {
@@ -280,7 +280,7 @@ class ScopePageTests(TestCase):
         self.assertFalse(ScopeStatementEvidence.objects.exists())
         self.assertEqual(self.save({"action": "unlock"}).status_code, 200)
         self.statement.refresh_from_db()
-        saved_scope_text = self.statement.scope_text
+        saved_assumptions = self.statement.assumptions
         saved_lines = list(self.statement.lines.order_by("job_level").values_list(
             "job_level", "agreed_fte", "not_agreed_fte", "final_fte",
         ))
@@ -288,7 +288,7 @@ class ScopePageTests(TestCase):
         payload["lines"][2]["finalFte"] = None
         self.assertEqual(self.save(payload).status_code, 400)
         self.statement.refresh_from_db()
-        self.assertEqual(self.statement.scope_text, saved_scope_text)
+        self.assertEqual(self.statement.assumptions, saved_assumptions)
         self.assertEqual(list(self.statement.lines.order_by("job_level").values_list(
             "job_level", "agreed_fte", "not_agreed_fte", "final_fte",
         )), saved_lines)
@@ -355,7 +355,7 @@ class ScopePageTests(TestCase):
         self.statement.refresh_from_db()
         self.assertIsNone(self.statement.migratable_fte)
         self.assertFalse(self.statement.migratable_fte_confirmed)
-        self.assertEqual(self.statement.scope_text, "")
+        self.assertEqual(self.statement.assumptions, "")
 
     def test_legacy_value_is_not_silently_confirmed_or_exposed_as_manual_downstream(self):
         from api.services.business_case import source_data
@@ -365,7 +365,7 @@ class ScopePageTests(TestCase):
         self.assertFalse(response.data["migratableFteConfirmed"])
         self.assertNotIn("migratableFte", source_data(self.project)[1])
 
-    def test_exceptions_are_grouped_from_non_migratable_rows_across_catalogue_groups(self):
+    def test_exception_fte_is_grouped_by_reason_from_non_migratable_rows(self):
         rows = [
             ("Order Management", "Create Order", "Create order", "0.5000", "Legal Issues", "No", "GSC", "group_1"),
             ("Order Management", "Create Order", "Create order", "1.2500", "Legal Issues", "No", "Area", "group_2"),
@@ -394,18 +394,30 @@ class ScopePageTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["exceptionGroups"], [
             {
+                "exception": "Already in GSC",
+                "fteCalculation": "0.2500",
+            },
+            {
+                "exception": "Language Barrier",
+                "fteCalculation": "0.7500",
+            },
+            {
+                "exception": "Legal Issues",
+                "fteCalculation": "1.7500",
+            },
+        ])
+        self.assertEqual(response.data["exceptionL2L3Groups"], [
+            {
                 "l2": "Billing & Invoicing",
                 "l3": "Invoice Check",
                 "tasks": 1,
                 "exceptionFte": "0.7500",
-                "exceptions": "Language Barrier",
             },
             {
                 "l2": "Order Management",
                 "l3": "Create Order",
                 "tasks": 2,
                 "exceptionFte": "2.0000",
-                "exceptions": "Already in GSC, Legal Issues",
             },
         ])
 
@@ -422,28 +434,28 @@ class ScopePageTests(TestCase):
     def test_page_lock_blocks_narrative_fte_upload_and_admin_updates(self):
         self.upload()
         self.assertEqual(self.save(self.payload("lock")).status_code, 200)
-        for payload in ({"scopeText": "Bypass"}, {"outOfScope": "Bypass"}, self.payload()):
+        for payload in ({"assumptions": "Bypass"}, self.payload()):
             self.assertEqual(self.save(payload).status_code, 409)
         self.assertEqual(self.upload().status_code, 409)
         self.assertEqual(self.upload("evidence/JL3/").status_code, 409)
         self.client.credentials(HTTP_X_USER_EMAIL="local.dev@localhost")
         response = self.client.post("/api/migration-dashboard/scope-statements/data/", {
-            "uniqueData": [{"statement_id": self.statement.pk, "scope_text": "Admin bypass"}],
+            "uniqueData": [{"statement_id": self.statement.pk, "assumptions": "Admin bypass"}],
         }, format="json")
         self.assertEqual(response.status_code, 400)
         self.statement.refresh_from_db()
-        self.assertEqual(self.statement.scope_text, "Transfer support operations.")
+        self.assertEqual(self.statement.assumptions, "Systems remain available")
 
     def test_scope_database_admin_cannot_bypass_role_edit_permissions(self):
         ProjectAttributesAccess.objects.create(email="manager@example.com", is_super_admin=True)
         self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
         response = self.client.post("/api/migration-dashboard/scope-statements/data/", {
-            "uniqueData": [{"statement_id": self.statement.pk, "scope_text": "Admin bypass"}],
+            "uniqueData": [{"statement_id": self.statement.pk, "assumptions": "Admin bypass"}],
         }, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data["error_count"], 1)
         self.statement.refresh_from_db()
-        self.assertEqual(self.statement.scope_text, "")
+        self.assertEqual(self.statement.assumptions, "")
 
     def test_unlock_clears_legacy_partial_locks_and_preserves_files(self):
         self.upload()
@@ -459,7 +471,7 @@ class ScopePageTests(TestCase):
     def test_submit_reopen_and_unlock(self):
         self.upload()
         self.assertEqual(self.save(self.payload("lock")).status_code, 200)
-        self.assertEqual(self.save({"action": "submit", "scopeText": "Bypass lock"}).status_code, 409)
+        self.assertEqual(self.save({"action": "submit", "assumptions": "Bypass lock"}).status_code, 409)
         response = self.save({"action": "submit"})
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["status"], "submitted")

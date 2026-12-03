@@ -94,8 +94,7 @@
         <p class="bc-note">Read-only source: Scope Statement · {{ record.scope?.reviewRequired ? 'Review required' : record.scope?.status || 'Not available' }} · Revision {{ record.scope?.revision ?? '—' }}</p>
         <mc-notification v-if="record.scope?.reviewRequired" appearance="warning" fit="medium" heading="Scope review required" body="Intake source data has changed. Reopen Scope for revision, review the updated sources and resubmit it before Business Case financials or submission can proceed." role="alert" />
         <div class="bc-scope-grid">
-          <article><h3>In scope</h3><p class="bc-source-text">{{ record.scope?.scopeText || 'Not provided' }}</p></article>
-          <article><h3>Out of scope</h3><p class="bc-source-text">{{ record.scope?.outOfScope || 'Not provided' }}</p></article>
+          <article><h3>Proposed scope (Intake)</h3><p class="bc-source-text">{{ record.scope?.inScope || 'Not provided' }}</p></article>
           <article><h3>Assumptions</h3><p class="bc-source-text">{{ record.scope?.assumptions || 'Not provided' }}</p></article>
         </div>
         <div class="bc-headcount-overview">

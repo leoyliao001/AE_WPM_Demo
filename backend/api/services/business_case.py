@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 from api.models import ApprovalWorkflow, BusinessCase, BusinessCaseCostRate, ScopeStatement
 
 INTAKE_FIELDS = (
-    "project_name", "migration_type", "function_name", "products", "countries",
+    "project_name", "migration_type", "function_name", "proposed_scope", "products", "countries",
     "default_location_strategies", "custom_location_strategies", "location_strategy_custom",
     "business_owner", "target_start_date", "target_end_date", "initial_rationale", "region", "areas",
 )
@@ -33,8 +33,7 @@ def money(value):
 def source_data(project):
     statement = ScopeStatement.objects.filter(project=project).prefetch_related("lines").first()
     scope = {
-        "scopeText": statement.scope_text if statement else "",
-        "outOfScope": statement.out_of_scope if statement else "",
+        "inScope": project.proposed_scope or "",
         "assumptions": statement.assumptions if statement else "",
         "status": statement.status if statement else "missing",
         "reviewRequired": statement.review_required if statement else False,
@@ -57,7 +56,7 @@ def source_data(project):
 
 def scope_ready(scope):
     return bool(
-        scope["status"] == "submitted" and not scope.get("reviewRequired") and scope["scopeText"].strip()
+        scope["status"] == "submitted" and not scope.get("reviewRequired")
         and scope["finalProjectFte"] is not None
         and {line["jobLevel"] for line in scope["lines"]} == set(LEVELS)
         and all(line["lockedAt"] and line["finalFte"] is not None for line in scope["lines"])

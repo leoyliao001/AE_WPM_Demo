@@ -15,10 +15,11 @@ class BusinessImpactAnalysisTests(TestCase):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="BIA-TEST", project_name="BCP migration", requestor="owner@example.com",
             function_name="Order to cash", products=["Ocean"], region="EUR", areas=["NEU"],
-            default_location_strategies=["Pune"], fte_number="12",
+            default_location_strategies=["Pune"], fte_number="12", proposed_scope="Invoice processing",
         )
         self.scope = ScopeStatement.objects.create(
-            project=self.project, scope_text="Invoice processing", status="submitted", final_project_fte=12,
+            project=self.project, assumptions="Invoice processing assumptions",
+            status="submitted", final_project_fte=12,
             migratable_fte=99, migratable_fte_confirmed=True,
         )
         for level in ("JL1", "JL2", "JL3", "JL4"):
@@ -275,7 +276,7 @@ class BusinessImpactAnalysisTests(TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="execution@example.com")
         self.assertEqual(self.post("sign_off").status_code, 200)
         self.assertFalse(self.get()["ready"])
-        self.scope.scope_text = "Updated scope"
+        self.scope.assumptions = "Updated assumptions"
         self.scope.revision += 1
         self.scope.save()
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
