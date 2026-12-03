@@ -47,6 +47,15 @@
               :label="`${tasks.length} steps · ${weeks.length} weeks`"
             />
             <mc-button
+              appearance="neutral"
+              variant="outlined"
+              fit="small"
+              :label="refreshing ? 'Refreshing…' : 'Refresh status'"
+              icon="mi-arrow-clockwise"
+              :disabled="saving || loading || refreshing"
+              @click="refreshPhaseStatus"
+            />
+            <mc-button
               :appearance="editMode ? 'primary' : 'neutral'"
               :variant="editMode ? 'filled' : 'outlined'"
               fit="small"
@@ -286,7 +295,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
@@ -794,9 +803,8 @@ const loadAll = async () => {
   }
 }
 
-const refreshGanttIfClean = async () => {
+const refreshPhaseStatus = async () => {
   if (
-    document.hidden ||
     loading.value ||
     saving.value ||
     refreshing.value ||
@@ -838,11 +846,6 @@ const refreshGanttIfClean = async () => {
   } finally {
     refreshing.value = false
   }
-}
-
-let refreshTimer
-const refreshWhenVisible = () => {
-  if (!document.hidden) refreshGanttIfClean()
 }
 
 const persistGantt = async () => {
@@ -907,17 +910,7 @@ const saveGantt = async () => {
   await persistGantt()
 }
 
-onMounted(() => {
-  loadAll()
-  window.addEventListener('focus', refreshWhenVisible)
-  document.addEventListener('visibilitychange', refreshWhenVisible)
-  refreshTimer = window.setInterval(refreshGanttIfClean, 30000)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('focus', refreshWhenVisible)
-  document.removeEventListener('visibilitychange', refreshWhenVisible)
-  window.clearInterval(refreshTimer)
-})
+onMounted(loadAll)
 watch(() => route.params.id, loadAll)
 </script>
 <style scoped>
