@@ -62,7 +62,7 @@
           <div v-if="cohorts.length" class="pa-cohort-list">
             <div v-for="(cohort, index) in cohorts" :key="cohort.name" class="pa-cohort-chip" :style="{ '--cohort-accent': cohortColor(index) }">
               <span><strong>{{ cohort.name }}</strong><small>{{ cohort.rows.length }} position{{ cohort.rows.length === 1 ? '' : 's' }}</small></span>
-              <button type="button" :disabled="!!busy" :aria-label="`Rename ${cohort.name}`" @click="renameCohort(cohort.name)">Rename</button>
+              <button type="button" :disabled="!!busy" :aria-label="`Rename ${cohort.name}`" @click="openRenameDialog(cohort.name)">Rename</button>
               <button type="button" :disabled="!!busy" :aria-label="`Delete ${cohort.name}`" @click="deleteCohort(cohort)">Delete</button>
             </div>
           </div>
@@ -231,6 +231,18 @@
           <mc-button type="button" appearance="primary" label="Unlock Resources" :disabled="!!busy" @click="confirmUnlock" />
         </div>
       </mc-dialog>
+      <mc-dialog :open="renameDialogOpen" heading="Rename Cohort" dimension="small" showclosebutton @closing="closeRenameDialog">
+        <p>Renaming {{ renameSource }} will rebuild its Gantt cohort rows after Resources is confirmed again. Existing Gantt Plans for the old cohort name will be removed.</p>
+        <label class="unlock-dialog__field">
+          <span>New cohort name <span aria-hidden="true">*</span></span>
+          <input v-model="renameDraftName" type="text" maxlength="120" required @keydown.enter.prevent="submitRenameCohort" />
+        </label>
+        <p v-if="renameError" class="unlock-dialog__error" role="alert">{{ renameError }}</p>
+        <div class="unlock-dialog__actions gsc-request-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeRenameDialog" />
+          <mc-button type="button" appearance="primary" label="Rename Cohort" :disabled="!!busy" @click="submitRenameCohort" />
+        </div>
+      </mc-dialog>
       <mc-dialog class="gsc-request-dialog" :open="gscRequestDialogOpen" heading="Request another GSC Site" dimension="small" showclosebutton @closing="closeGscRequestDialog">
         <p>The request will be sent to the Migration Manager assigned to this project. The site becomes selectable after approval.</p>
         <div class="gsc-request-approvers" aria-label="Migration Manager approver">
@@ -313,6 +325,10 @@ const areaReason = ref('')
 const unlockDialogOpen = ref(false)
 const unlockReason = ref('')
 const unlockReasonError = ref('')
+const renameDialogOpen = ref(false)
+const renameSource = ref('')
+const renameDraftName = ref('')
+const renameError = ref('')
 const fileInput = ref(null)
 const activeHiringStatusId = ref('')
 const GSC_SITE_REQUEST_OPTION = '__request_new_gsc_site__'
@@ -860,30 +876,49 @@ async function createCohort() {
   cancelCohortCreation()
   success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. There are now ${cohorts.value.length} Resource cohorts; this count determines Gantt cohort options and rows after Resources is confirmed and locked.`
 }
-async function renameCohort(cohortName) {
-  const name = window.prompt('Rename cohort', cohortName)
-  if (name === null) return
-  const nextName = name.trim()
+function openRenameDialog(cohortName) {
+  renameSource.value = cohortName
+  renameDraftName.value = cohortName
+  renameError.value = ''
+  renameDialogOpen.value = true
+}
+function closeRenameDialog() {
+  if (busy.value) return
+  renameDialogOpen.value = false
+  renameSource.value = ''
+  renameDraftName.value = ''
+  renameError.value = ''
+}
+async function submitRenameCohort() {
+  const cohortName = renameSource.value
+  const nextName = renameDraftName.value.trim()
   if (!nextName) {
-    error.value = 'Enter a cohort name.'
+    renameError.value = 'Enter a cohort name.'
     return
   }
   if (cohorts.value.some(cohort => cohort.name !== cohortName && cohort.name.toLocaleLowerCase() === nextName.toLocaleLowerCase())) {
-    error.value = 'A cohort with this name already exists.'
+    renameError.value = 'A cohort with this name already exists.'
     return
   }
   const rows = resourceRows.value.filter(row => String(row.cohort || '').trim() === cohortName)
-  if (!rows.length || nextName === cohortName) return
-  if (!window.confirm(
-    `Renaming "${cohortName}" to "${nextName}" changes its Gantt cohort rows. After Resources is confirmed again, the old rows and their Plans will be removed and new rows created. Continue?`
-  )) return
+  if (!rows.length) {
+    renameError.value = 'No resource positions were found for this cohort.'
+    return
+  }
+  if (nextName === cohortName) {
+    closeRenameDialog()
+    return
+  }
+  renameError.value = ''
   error.value = ''
   success.value = ''
   rows.forEach(row => { row.cohort = nextName })
   if (!await save()) {
     rows.forEach(row => { row.cohort = cohortName })
+    renameError.value = error.value || 'Unable to rename this cohort. Please try again.'
     return
   }
+  closeRenameDialog()
   success.value = `${cohortName} renamed to ${nextName}.`
 }
 async function deleteCohort(cohort) {
