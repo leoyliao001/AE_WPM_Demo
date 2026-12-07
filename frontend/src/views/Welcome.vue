@@ -177,7 +177,7 @@ const go = (route) => router.push(route)
 .hero-highlight small { color: var(--muted); font-size: 11px; line-height: 1.45; margin-top: 4px; }
 .hero-image { background: linear-gradient(110deg, rgba(11, 43, 75, .08), transparent 35%), url('/Collaboration-Hero.jpg') center 35% / cover; min-height: 0; min-width: 0; clip-path: polygon(10% 0, 100% 0, 100% 100%, 0 100%); }
 .hub-section { padding: 10px 0 22px; }
-.section-heading { align-items: center; display: grid; gap: 16px; grid-template-columns: minmax(220px, .8fr) minmax(280px, 1.2fr); margin-top: 22px; margin-bottom: 10px; padding: 0 clamp(24px, 2vw, 32px); }
+.section-heading { align-items: center; display: grid; gap: 16px; grid-template-columns: minmax(220px, .8fr) minmax(280px, 1.2fr); margin-top: 4px; margin-bottom: 10px; padding: 0 clamp(24px, 2vw, 32px); }
 .eyebrow--dark { color: var(--blue); }
 .section-heading h2 { color: var(--navy); font-size: 23px; letter-spacing: -.01em; margin: 3px 0 0; }
 .section-note { color: var(--muted); font-size: 14px; justify-self: end; line-height: 1.5; margin: 0; max-width: 470px; text-align: right; }
