@@ -1,5 +1,5 @@
 <template>
-  <PageShell title="Resources" :show-heading="false" :back-to="backTo" :back-label="backLabel" back-link-to-topbar full-width>
+  <PageShell title="Resources" :show-heading="false" :back-to="backTo" :back-label="backLabel" back-link-to-topbar full-width class="resources-shell">
     <div class="pa-page pa-resources-page">
       <div v-if="loading" class="pa-panel" role="status">Loading project resources...</div>
       <div v-if="error" class="pa-feedback pa-feedback--error" role="alert">{{ error }} <button v-if="!record" class="pa-text-button" @click="load">Retry</button></div>
@@ -1288,7 +1288,7 @@ async function importData(event) {
 .pa-cohort-create:disabled { cursor: not-allowed; opacity: .5; }
 .pa-cohort-group { background: #f4f7fa; cursor: pointer; }
 .pa-cohort-group:hover { background: #edf4f8; }
-.pa-cohort-group td { color: #344054; font-size: 10px; }
+.pa-cohort-group td { color: #344054; font-size: 12px; }
 .pa-cohort-group__arrow { color: #0073ab; display: inline-block; margin-right: 7px; width: 10px; }
 .pa-cohort-group td > b { margin-left: 9px; }
 .pa-cohort-tag { background: #e8f4fa; border-radius: 10px; color: var(--cohort-accent); padding: 3px 8px; }

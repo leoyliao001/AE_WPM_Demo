@@ -925,7 +925,7 @@ onBeforeUnmount(() => {
 
 .artefact-grid {
   display: grid;
-  gap: 14px;
+  gap: clamp(8px, 1vw, 14px);
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
@@ -1232,7 +1232,7 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 
-@media (max-width: 1400px) {
+@media (max-width: 1200px) {
   .artefact-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

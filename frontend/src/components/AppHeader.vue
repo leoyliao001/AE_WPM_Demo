@@ -439,6 +439,8 @@ watch(topbarNotice, (notice) => {
 
 .app-top-bar {
   display: block;
+  height: 44px;
+  transform: translateY(-10px);
 }
 
 .app-header-divider {

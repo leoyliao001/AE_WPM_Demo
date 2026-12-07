@@ -95,15 +95,16 @@
   --pa-muted: #617783;
   --pa-line: #dce5e8;
   color: var(--pa-ink);
-  padding: 8px 14px 28px;
+  padding: 8px 0 28px;
 }
+.resources-shell.page-shell--full-width .page-content { padding-left: 20px; padding-right: 20px; }
+.resources-shell.page-shell { background: #fff; }
 .pa-resources-page .pa-hero {
-  padding: 16px 18px 14px;
-  border: 1px solid var(--pa-line);
-  border-top: 3px solid #42b0d5;
-  border-radius: 6px;
-  background: #fff;
-  box-shadow: 0 2px 8px #17374708;
+  padding: 8px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .pa-resources-page .pa-heading h1 { color: #102d3b; font-size: 24px; }
 .pa-resources-page .pa-project-meta {
@@ -111,7 +112,7 @@
   margin-top: 12px;
   padding-top: 9px;
   border-top: 1px solid #e3ebee;
-  font-size: 12px;
+  font-size: 10px;
 }
 .pa-resources-page .pa-project-meta strong { color: #284b5b; font-size: 13px; }
 .pa-resources-page .pa-project-meta span + span { border-color: #d5e0e5; }
@@ -129,7 +130,8 @@
   min-height: 78px;
   padding: 12px 14px;
   border-radius: 6px;
-  box-shadow: 0 1px 5px #17374708;
+  background: #fff;
+  box-shadow: 0 2px 4px rgba(16, 49, 79, .06), 0 10px 20px rgba(16, 49, 79, .1);
 }
 .pa-resources-page .pa-metric--green { --pa-metric-accent: #218558; --pa-metric-tint: #e4f5eb; --pa-metric-border: #d3ebdc; }
 .pa-resources-page .pa-metric--teal { --pa-metric-accent: #12877f; --pa-metric-tint: #def4f1; --pa-metric-border: #cce9e5; }
@@ -165,7 +167,7 @@
   line-height: 1.1;
 }
 .pa-resources-page .pa-metric-info { color: #7b909a; }
-.pa-resources-page .pa-metric--risk { background: #fff8f7; border-color: var(--pa-metric-border); }
+.pa-resources-page .pa-metric--risk { background: #fff; border-color: var(--pa-metric-border); }
 .pa-resources-page .pa-metric--risk .pa-metric-content > strong { color: var(--pa-metric-accent); }
 .pa-resources-page .pa-hiring-status {
   border: 0;
@@ -197,7 +199,7 @@
   border: 1px solid var(--pa-line);
   border-radius: 6px;
   background: #fff;
-  box-shadow: 0 1px 5px #17374708;
+  box-shadow: 0 2px 4px rgba(16, 49, 79, .05), 0 8px 18px rgba(16, 49, 79, .08);
 }
 .pa-resources-page .pa-jl-card__title {
   margin: 0;
@@ -246,7 +248,7 @@
 .pa-resources-page .pa-panel {
   padding: 16px 18px 14px;
   border-radius: 6px;
-  box-shadow: 0 2px 8px #17374708;
+  box-shadow: 0 2px 5px rgba(16, 49, 79, .05), 0 10px 24px rgba(16, 49, 79, .09);
   margin-top: 14px;
 }
 .pa-resources-page .pa-panel h2 { color: #183b4c; font-size: 17px; }
@@ -282,6 +284,7 @@
 }
 .pa-resources-page .pa-resource-table th,
 .pa-resources-page .pa-resource-table td { height: 42px; }
+.pa-resources-page .pa-resource-table th { font-size: 12px; }
 .pa-resources-page .pa-resource-table { min-width: 1560px; }
 .pa-resources-page .pa-resource-table td { padding: 5px 6px; }
 .pa-resources-page .pa-resource-table .pa-column--select { width: 32px; }
@@ -312,7 +315,7 @@
 .pa-resources-page .pa-resource-table td > input:not([type="checkbox"]),
 .pa-resources-page .pa-resource-table td > mc-select {
   height: 30px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .pa-resources-page .pa-resource-table th,
 .pa-resources-page .pa-resource-table td,
@@ -323,7 +326,7 @@
 .pa-resources-page .pa-resource-table mc-option,
 .pa-resources-page .pa-resource-table mc-select::part(input),
 .pa-resources-page .pa-resource-table mc-select::part(selected-option) {
-  font-size: 10px;
+  font-size: 12px;
 }
 .pa-resources-page .pa-resource-table :is(
   .pa-column--site,
@@ -337,45 +340,45 @@
   .pa-column--language,
   .pa-column--jobLevel
 ) mc-select::part(selected-option) {
-  font-size: 11px !important;
+  font-size: 12px !important;
 }
 .pa-resources-page .pa-resource-table mc-select.pa-compact-select {
-  --mds_brand_typography_text_small_mobile_font-size: 11px;
-  --mds_brand_typography_text_small_desktop_font-size: 11px;
+  --mds_brand_typography_text_small_mobile_font-size: 12px;
+  --mds_brand_typography_text_small_desktop_font-size: 12px;
   --mds_brand_typography_text_small_mobile_line-height: 16px;
   --mds_brand_typography_text_small_desktop_line-height: 16px;
-  font-size: 11px !important;
+  font-size: 12px !important;
 }
 .pa-resources-page .pa-resource-table mc-select.pa-compact-select::part(input),
 .pa-resources-page .pa-resource-table mc-select.pa-compact-select::part(selected-option) {
-  font-size: 11px !important;
+  font-size: 12px !important;
 }
 .pa-resources-page .pa-resource-table mc-select.pa-status-select,
 .pa-resources-page .pa-resource-table mc-select.pa-status-select::part(input),
 .pa-resources-page .pa-resource-table mc-select.pa-status-select::part(selected-option),
 .pa-resources-page .pa-resource-table mc-option.pa-status-option {
-  font-size: 10px !important;
+  font-size: 12px !important;
 }
 .pa-resources-page .pa-resource-table mc-select.pa-status-select,
 .pa-resources-page .pa-resource-table mc-option.pa-status-option {
-  --mds_brand_typography_text_small_mobile_font-size: 10px;
-  --mds_brand_typography_text_small_desktop_font-size: 10px;
-  --mds_brand_typography_text_medium_mobile_font-size: 10px;
-  --mds_brand_typography_text_medium_desktop_font-size: 10px;
-  --mds_brand_typography_text_small_mobile_line-height: 14px;
-  --mds_brand_typography_text_small_desktop_line-height: 14px;
-  --mds_brand_typography_text_medium_mobile_line-height: 14px;
-  --mds_brand_typography_text_medium_desktop_line-height: 14px;
+  --mds_brand_typography_text_small_mobile_font-size: 12px;
+  --mds_brand_typography_text_small_desktop_font-size: 12px;
+  --mds_brand_typography_text_medium_mobile_font-size: 12px;
+  --mds_brand_typography_text_medium_desktop_font-size: 12px;
+  --mds_brand_typography_text_small_mobile_line-height: 16px;
+  --mds_brand_typography_text_small_desktop_line-height: 16px;
+  --mds_brand_typography_text_medium_mobile_line-height: 16px;
+  --mds_brand_typography_text_medium_desktop_line-height: 16px;
 }
 .pa-resources-page .pa-resource-table mc-select.pa-job-level-select,
 .pa-resources-page .pa-resource-table mc-select.pa-job-level-select::part(input),
 .pa-resources-page .pa-resource-table mc-select.pa-job-level-select::part(selected-option),
 .pa-resources-page .pa-resource-table mc-option.pa-job-level-option {
-  --mds_brand_typography_text_small_mobile_font-size: 10px;
-  --mds_brand_typography_text_small_desktop_font-size: 10px;
-  --mds_brand_typography_text_medium_mobile_font-size: 10px;
-  --mds_brand_typography_text_medium_desktop_font-size: 10px;
-  font-size: 10px !important;
+  --mds_brand_typography_text_small_mobile_font-size: 12px;
+  --mds_brand_typography_text_small_desktop_font-size: 12px;
+  --mds_brand_typography_text_medium_mobile_font-size: 12px;
+  --mds_brand_typography_text_medium_desktop_font-size: 12px;
+  font-size: 12px !important;
 }
 .pa-resources-page .pa-resource-table td > input:not([type="checkbox"]) {
   padding: 5px 7px;
@@ -393,7 +396,7 @@
 }
 @media (max-width: 700px) {
   .pa-resources-page { padding: 0 0 24px; }
-  .pa-resources-page .pa-hero { padding: 20px 16px 18px; }
+  .pa-resources-page .pa-hero { padding: 20px 0 18px; }
   .pa-resources-page .pa-panel { padding: 18px 14px; }
   .pa-resources-page .pa-project-meta span + span { border-left: 0; padding-left: 0; }
   .pa-resources-page .pa-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
