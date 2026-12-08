@@ -213,7 +213,7 @@ const go = (route) => router.push(route)
   .explore-card--migration { grid-area: 1 / 1 / 3 / 2; }
   .explore-card--leadership { grid-area: 1 / 2 / 2 / 3; }
   .explore-card--partners { grid-area: 2 / 2 / 3 / 3; }
-  .hero-section { min-height: calc(clamp(290px, 33vh, 350px) + 50px); }
+  .hero-section { min-height: calc(clamp(290px, 33vh, 350px) + 65px); }
   .hero-copy { padding-top: 32px; padding-bottom: 32px; }
   .hero-title { font-size: 40px; margin-bottom: 28px; }
   .hero-slogan { font-size: 22px; margin-bottom: 24px; }
@@ -225,7 +225,7 @@ const go = (route) => router.push(route)
   .hero-highlight small { font-size: 10px; line-height: 1.3; margin-top: 2px; }
   .hub-section { display: flex; flex: 1 0 auto; flex-direction: column; justify-content: flex-start; min-height: 0; padding-bottom: 0; }
   .section-heading { margin-bottom: 10px; }
-  .explore-grid { flex: 0 0 auto; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); grid-template-rows: repeat(2, minmax(118px, 1fr)); height: clamp(290px, 36vh, 350px); }
+  .explore-grid { flex: 0 0 auto; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); grid-template-rows: repeat(2, minmax(118px, 1fr)); height: clamp(280px, 33vh, 340px); }
   .hub-principles { margin-top: auto; margin-bottom: 24px; }
   .explore-card { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative; }
   .explore-card__visual { inset: 0; position: absolute; }
@@ -248,7 +248,7 @@ const go = (route) => router.push(route)
 @media (min-width: 821px) and (max-width: 1100px) { .hero-title { font-size: 32px; } .hero-slogan { font-size: 18px; } }
 @media (max-width: 520px) { .hero-title { font-size: 28px; } .hero-slogan { font-size: 18px; margin-left: 0; } .hero-highlights { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hub-principles { grid-template-columns: 1fr; } }
 @media (min-width: 821px) and (max-height: 850px) {
-  .hero-section { min-height: 280px; }
+  .hero-section { min-height: 295px; }
   .hero-copy { padding: 28px 24px; }
   .hero-title { font-size: 34px; line-height: 1.15; margin-bottom: 24px; }
   .hero-slogan { font-size: 20px; line-height: 1.4; margin-bottom: 20px; }
@@ -283,7 +283,7 @@ const go = (route) => router.push(route)
   .hub-principle p { font-size: 9px; line-height: 1.2; }
 }
 @media (min-width: 821px) and (max-height: 700px) {
-  .hero-section { min-height: 240px; }
+  .hero-section { min-height: 255px; }
   .hero-copy { padding-top: 24px; padding-bottom: 24px; }
   .hero-title { font-size: 32px; margin-bottom: 20px; }
   .hero-slogan { font-size: 18px; line-height: 1.35; margin-bottom: 16px; }
@@ -316,5 +316,8 @@ const go = (route) => router.push(route)
   .hub-principle__icon { flex-basis: 26px; height: 26px; width: 26px; }
   .hub-principle h3 { font-size: 10px; line-height: 1.15; margin: 0 0 2px; }
   .hub-principle p { font-size: 9px; line-height: 1.2; }
+}
+@media (min-width: 821px) {
+  .explore-grid { column-gap: 24px; }
 }
 </style>

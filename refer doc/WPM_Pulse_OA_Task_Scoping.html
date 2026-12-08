@@ -9,9 +9,9 @@ button,select,input{font:inherit;color:var(--ink)}
 .brand{display:flex;align-items:center;gap:8px;font-weight:800;letter-spacing:.5px}.brand i{width:26px;height:26px;border-radius:5px;background:#42b0d5;display:grid;place-items:center;color:#fff;font-style:normal}
 .nav{margin-left:auto;display:flex;gap:20px;align-items:center;font-size:12px}.nav .on{color:var(--b);font-weight:700}.me{border:1px solid var(--l);border-radius:14px;padding:4px 10px;background:#eef6fb}
 main{padding:14px 24px 80px}
-.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spacer{flex:1}
-.chip{padding:3px 9px;border-radius:12px;background:#eef2f6;font-size:12px}.chip.blue{background:#e1effa;color:var(--bd);font-weight:600}
-h1{font-size:18px;margin:0}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:8px 0 16px;margin-bottom:12px;border-bottom:1px solid var(--l)}.bar-copy{min-width:0}.bar-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.bar h1{font-family:"Maersk Headline","Maersk Text",sans-serif;font-size:30px;font-weight:700;line-height:1.15;margin:0;color:#102542}.bar-subtitle{margin:5px 0 0;color:var(--mut);font-size:14px}.bar-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.chip{padding:3px 9px;border-radius:12px;background:#eef2f6;font-size:12px}
 .btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 13px;border:1px solid #b9c3cd;border-radius:6px;background:#fff;cursor:pointer;font-weight:600;white-space:nowrap}
 .btn:hover:not(:disabled){background:var(--head)}.btn.pri{background:var(--b);border-color:var(--b);color:#fff}.btn.pri:hover:not(:disabled){background:var(--bd)}
 .btn.danger{color:var(--err);border-color:#f0b4ae}.btn:disabled{opacity:.45;cursor:not-allowed}
@@ -86,9 +86,9 @@ input[type=checkbox]{width:15px;height:15px;accent-color:var(--b);cursor:pointer
 <nav class="nav"><span>Welcome</span><span>Intake</span><span class="on">Dashboard</span><span>Chatbot</span><span>Admin</span><span class="me">madhura.fadnis@lns.maersk.com</span></nav></header>
 <main>
 <div class="bar">
-  <button class="btn" onclick="history.back()">← Back</button><span class="chip blue">Opportunity Assessment</span><h1>Task-level Scoping</h1>
-  <span class="chip" id="idChip"></span><span class="chip" id="rowChip">0 rows</span><span class="spacer"></span>
-  <button class="btn" id="tplBtn">↓ Download template</button><button class="btn" id="upBtn">↑ Bulk upload</button><button class="btn" id="expBtn">↓ Export</button>
+  <button class="btn" onclick="history.back()">← Back</button>
+  <div class="bar-copy"><h1>Opportunity Assessment</h1><p class="bar-subtitle">Task-level Scoping</p><div class="bar-meta"><span class="chip" id="idChip"></span><span class="chip" id="rowChip">0 rows</span></div></div>
+  <div class="bar-actions"><button class="btn" id="tplBtn">↓ Download template</button><button class="btn" id="upBtn">↑ Bulk upload</button><button class="btn" id="expBtn">↓ Export</button></div>
   <input type="file" id="file" accept=".csv" hidden>
 </div>
 <div class="lock"><b>migration_request_id:</b> this page is locked to <code id="idCode"></code>. Bulk upload rejects any row whose migration_request_id does not match.</div>

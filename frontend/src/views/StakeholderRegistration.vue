@@ -1266,7 +1266,12 @@ watch(projectId, loadData, { immediate: true })
 }
 
 .stakeholder-shell {
-  background: #f5f8fc;
+  background: #fff;
+}
+
+.stakeholder-shell :deep(.page-content) {
+  padding-left: 24px;
+  padding-right: 24px;
 }
 
 .stakeholder-page {
@@ -1277,18 +1282,22 @@ watch(projectId, loadData, { immediate: true })
   --orange: #f28a24;
   --green: #249a69;
   gap: 18px;
-  max-width: 1540px;
-  padding: 12px 10px 40px;
+  max-width: none;
+  padding: 8px 0 40px;
+  font-family: var(--mds_brand_typography_text_font-family, 'Maersk Text'), Arial, sans-serif;
+}
+
+.stakeholder-page :is(button, input, select, textarea, table) {
+  font-family: inherit;
 }
 
 .project-header {
-  background: linear-gradient(110deg, #fff 0%, #fff 68%, #f5f9ff 100%);
-  border: 1px solid #e1e8f2;
-  border-left: 4px solid #2d8cff;
-  border-radius: 11px;
-  box-shadow: 0 8px 24px rgba(32, 73, 125, 0.07);
-  min-height: 100px;
-  padding: 20px 24px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 0;
+  padding: 8px 0 0;
 }
 
 .title-line {
@@ -1782,10 +1791,20 @@ watch(projectId, loadData, { immediate: true })
 }
 
 @media (max-width: 760px) {
+  .stakeholder-shell :deep(.page-content) {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .stakeholder-page {
+    padding: 8px 0 24px;
+  }
+
   .project-header {
-    background: #fff;
-    border-left-width: 3px;
-    padding: 17px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 8px 0 0;
   }
 
   .title-line h1 {

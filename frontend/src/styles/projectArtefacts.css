@@ -79,6 +79,21 @@
 .pa-barrier--resolved { border-left-color: #42a87d; }
 .pa-audit { margin-top: 24px; color: var(--pa-muted); font-size: 12px; }
 .pa-audit summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.access-enablement-shell.page-shell { background: #fff; }
+.access-enablement-shell.page-shell--full-width .page-content { padding-left: 24px; padding-right: 24px; }
+.access-enablement-shell .pa-page { --pa-line: #e0e8ed; padding: 8px 0 32px; font-family: var(--mds_brand_typography_text_font-family, 'Maersk Text'), Arial, sans-serif; }
+.access-enablement-shell .pa-page :is(table, button, input, select, textarea) { font-family: inherit; }
+.access-enablement-shell .pa-hero { padding: 28px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.access-enablement-shell .pa-metric { box-shadow: 0 2px 4px rgba(16, 49, 79, .05), 0 8px 18px rgba(16, 49, 79, .08); }
+.access-enablement-shell .pa-panel { box-shadow: 0 2px 5px rgba(16, 49, 79, .05), 0 10px 24px rgba(16, 49, 79, .09); }
+.access-enablement-shell .pa-barrier { box-shadow: 0 2px 4px rgba(16, 49, 79, .04), 0 6px 14px rgba(16, 49, 79, .07); }
+.safety-resilience-shell.page-shell { background: #fff; }
+.safety-resilience-shell.page-shell--full-width .page-content { padding-left: 24px; padding-right: 24px; }
+.safety-resilience-shell .pa-page { --pa-line: #e0e8ed; padding: 8px 0 32px; font-family: var(--mds_brand_typography_text_font-family, 'Maersk Text'), Arial, sans-serif; }
+.safety-resilience-shell .pa-page :is(table, button, input, select, textarea) { font-family: inherit; }
+.safety-resilience-shell .pa-panel { box-shadow: 0 2px 5px rgba(16, 49, 79, .05), 0 10px 24px rgba(16, 49, 79, .09); }
+.safety-resilience-shell .bia-review-card,
+.safety-resilience-shell .bia-action { box-shadow: 0 2px 4px rgba(16, 49, 79, .04), 0 6px 14px rgba(16, 49, 79, .07); }
 @media (max-width: 700px) {
   .pa-page { padding: 0 0 20px; }
   .pa-hero, .pa-panel { padding: 18px; }
@@ -89,6 +104,13 @@
   .pa-tabs button { padding: 10px 12px; }
   .pa-actions { width: 100%; }
 }
+@media (max-width: 700px) {
+  .access-enablement-shell.page-shell--full-width .page-content { padding-left: 12px; padding-right: 12px; }
+  .access-enablement-shell .pa-page { padding: 0 0 20px; }
+  .access-enablement-shell .pa-hero { padding: 18px 0 0; }
+  .safety-resilience-shell.page-shell--full-width .page-content { padding-left: 12px; padding-right: 12px; }
+  .safety-resilience-shell .pa-page { padding: 0 0 20px; }
+}
 
 .pa-resources-page {
   --pa-ink: #173747;
@@ -97,7 +119,7 @@
   color: var(--pa-ink);
   padding: 8px 0 28px;
 }
-.resources-shell.page-shell--full-width .page-content { padding-left: 20px; padding-right: 20px; }
+.resources-shell.page-shell--full-width .page-content { padding-left: 24px; padding-right: 24px; }
 .resources-shell.page-shell { background: #fff; }
 .pa-resources-page .pa-hero {
   padding: 8px 0 0;

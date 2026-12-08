@@ -87,7 +87,7 @@ useTopbarBackLink(
 .page-shell--full-width .page-content {
   margin: 0;
   max-width: none;
-  padding: 40px 24px 72px;
+  padding: 14px 24px 40px;
   width: 100%;
 }
 

@@ -1,5 +1,5 @@
 <template>
-  <PageShell title="Safety & Resilience" :show-heading="false" :back-to="backTo" back-label="Back to Toll Gates" back-link-to-topbar full-width>
+  <PageShell class="safety-resilience-shell" title="Safety & Resilience" :show-heading="false" :back-to="backTo" back-label="Back to Toll Gates" back-link-to-topbar full-width>
     <div class="pa-page bia-page">
       <div v-if="loading" class="pa-panel" role="status">Loading Safety &amp; Resilience...</div>
       <div v-if="error" class="pa-feedback pa-feedback--error" role="alert">{{ error }} <button v-if="!record" class="pa-text-button" @click="load">Retry</button></div>
@@ -245,7 +245,7 @@ function exportData() {
 
 <style scoped>
 .bia-page { width: 100%; max-width: none; margin: 0; }
-.bia-hero { border-top-color: #1d7f91; background: linear-gradient(115deg, #f1f8f9, #fff 75%); }
+.bia-hero { padding: 28px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .bia-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 26px; border-top: 1px solid #dfe7ec; padding-top: 22px; gap: 20px; }
 .bia-overview > div { border-right: 1px solid #dfe7ec; padding-right: 16px; }
 .bia-overview > div:last-child { border: 0; }

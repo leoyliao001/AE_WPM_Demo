@@ -1377,7 +1377,7 @@ async function decideParallel(role, action) {
   --ac-ink: #141414;
   --ac-ink-soft: #6d6d6d;
   --ac-line: #e0e0e0;
-  --ac-bg: #f7f7f7;
+  --ac-bg: #fff;
   background: var(--ac-bg);
   color: var(--ac-ink);
   display: flex;
@@ -1390,7 +1390,7 @@ async function decideParallel(role, action) {
 /* ---------- layout ---------- */
 .ac-main {
   flex: 1;
-  padding: 24px 24px 120px;
+  padding: 14px 24px 40px;
   width: 100%;
 }
 

@@ -6,6 +6,7 @@
     back-label="Back to Artefact Delivery Dashboard"
     back-link-to-topbar
     full-width
+    class="consultation-shell"
   >
     <main class="consultation-page">
       <div v-if="loading" class="page-state" role="status">
@@ -723,17 +724,21 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
   --line: #d7dfeb;
   --blue: #1464dc;
   width: 100%;
-  padding: 8px 14px 32px;
+  padding: 8px 0 32px;
   color: var(--ink);
   font-size: 13px;
 }
-.page-hero, .checklist-panel, .audit-panel {
+.consultation-shell :deep(.page-content) {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+.checklist-panel, .audit-panel {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: #fff;
   box-shadow: 0 2px 7px #17283e0d;
 }
-.page-hero { padding: 18px 20px; }
+.page-hero { padding: 8px 0 0; }
 .hero-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
 h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.3px; }
 .state-chip, .status-select {
@@ -825,9 +830,13 @@ h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.3px; }
 .notice--success { background: #e8f6ee; color: #176345; }
 @media (max-width: 760px) {
   .consultation-page { padding: 0 0 24px; }
+  .consultation-shell :deep(.page-content) {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
   .hero-row { flex-direction: column; }
   .toolbar { justify-content: flex-start; }
-  .page-hero { padding: 15px; }
+  .page-hero { padding: 8px 0 0; }
   h1 { font-size: 23px; }
   .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .project-meta { gap: 5px 8px; }

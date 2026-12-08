@@ -1,8 +1,8 @@
 <template>
   <PageShell
+    class="gantt-page-shell"
     :title="pageTitle"
     :subtitle="pageSubtitle"
-    tag="Gantt"
     :back-to="backTo"
     :back-label="backLabel"
     back-link-to-topbar
@@ -1003,6 +1003,22 @@ onMounted(loadAll)
 watch(() => route.params.id, loadAll)
 </script>
 <style scoped>
+.gantt-page-shell {
+  font-family: var(--mds_brand_typography_text_font-family, 'Maersk Text'), Arial, sans-serif;
+}
+
+.gantt-page-shell :deep(button),
+.gantt-page-shell :deep(input),
+.gantt-page-shell :deep(select),
+.gantt-page-shell :deep(textarea),
+.gantt-page-shell :deep(table) {
+  font-family: inherit;
+}
+
+.gantt-page-shell.page-shell--full-width :deep(.page-content) {
+  padding-top: 14px;
+}
+
 .gantt-phase-filter {
   display: flex;
   flex-direction: column;

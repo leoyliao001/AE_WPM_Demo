@@ -264,12 +264,15 @@ onMounted(loadProjects)
 </script>
 
 <style scoped>
-.portfolio-content { width: 100%; max-width: none; margin: 0; color: #15232d; font: 13px Arial, Helvetica, sans-serif; }
+.portfolio-page { background: #f3f7f9; }
+.portfolio-content { width: 100%; max-width: none; margin: 0; color: #15232d; font: 13px var(--mds_brand_typography_text_font-family, 'Maersk Text'), Arial, sans-serif; }
+.portfolio-content :is(button, input, select, table) { font-family: inherit; }
 .portfolio-title-row { display: flex; justify-content: space-between; align-items: flex-end; margin: 0 0 14px; }
 .portfolio-button { height: 34px; padding: 0 14px; border: 1px solid #bfd0d8; border-radius: 6px; background: #fff; color: #20333f; font-weight: 700; cursor: pointer; }
 .portfolio-button:disabled { opacity: .5; cursor: not-allowed; }
 .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
-.metric { position: relative; min-height: 92px; padding: 15px 16px; border: 1px solid #dfe5e8; border-radius: 10px; background: #fff; }
+.metric { position: relative; min-height: 92px; padding: 15px 16px; border: 1px solid #e0e8ed; border-radius: 10px; background: #fff; box-shadow: 0 2px 5px rgba(16, 49, 79, .05), 0 8px 18px rgba(16, 49, 79, .08); transition: box-shadow .2s ease, transform .2s ease; }
+.metric:hover { box-shadow: 0 4px 8px rgba(16, 49, 79, .07), 0 12px 24px rgba(16, 49, 79, .11); transform: translateY(-2px); }
 .metric::before { position: absolute; top: 15px; bottom: 15px; left: 0; width: 3px; border-radius: 3px; background: #42b0d5; content: ''; }
 .metric--green::before { background: #318b4f; }
 .metric--amber::before { background: #db8c00; }
@@ -278,12 +281,12 @@ onMounted(loadProjects)
 .metric-value { margin-top: 8px; font-size: 27px; font-weight: 800; line-height: 1; }
 .metric-value span { margin-left: 4px; color: #667985; font-size: 11px; font-weight: 400; }
 .metric-foot { margin-top: 8px; color: #667985; font-size: 11px; }
-.toolbar { display: flex; align-items: center; gap: 9px; margin-top: 4px; padding: 11px; border: 1px solid #dfe5e8; border-radius: 10px 10px 0 0; background: #fff; }
+.toolbar { display: flex; align-items: center; gap: 9px; margin-top: 4px; padding: 11px; border: 1px solid #e0e8ed; border-radius: 10px 10px 0 0; background: #fff; }
 .search-field { flex: 1; min-width: 220px; }
 .toolbar input, .toolbar select { height: 34px; padding: 0 10px; border: 1px solid #cfd9de; border-radius: 6px; background: #fff; color: #263842; }
 .toolbar input { width: 100%; }
 .toolbar select { max-width: 190px; }
-.table-card { overflow: hidden; border: 1px solid #dfe5e8; border-top: 0; border-radius: 0 0 12px 12px; background: #fff; box-shadow: 0 2px 8px rgba(0,31,51,.04); }
+.table-card { overflow: hidden; border: 1px solid #e0e8ed; border-top: 0; border-radius: 0 0 12px 12px; background: #fff; box-shadow: 0 3px 7px rgba(16, 49, 79, .05), 0 12px 26px rgba(16, 49, 79, .09); }
 .table-head, .table-footer { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px 9px; }
 .table-head h2 { margin: 0; font-size: 14px; }
 .record-count { padding: 4px 9px; border-radius: 20px; background: #eef2f4; color: #50646f; font-size: 10px; font-weight: 700; }

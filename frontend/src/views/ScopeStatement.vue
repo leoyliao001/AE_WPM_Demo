@@ -762,7 +762,7 @@ watch(projectId, loadData, { immediate: true })
 }
 .scope-page.page-shell { background: #fff; }
 .scope-page mc-icon { color: inherit; }
-.scope-page :deep(.page-content) { padding: 28px 32px 64px; }
+.scope-page :deep(.page-content) { padding: 14px 24px 40px; }
 .scope-workspace { width: 100%; max-width: none; margin: 0; }
 .scope-hero { border: 0; background: transparent; border-radius: 0; box-shadow: none; padding: 8px 0 0; margin-bottom: 26px; }
 .scope-hero__top { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
@@ -932,7 +932,7 @@ textarea:disabled { background: #f7f9fa; opacity: 1; color: var(--scope-muted); 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 button:focus-visible, a:focus-visible, .table-scroll:focus-visible { outline: 2px solid #42b0d5; outline-offset: 3px; border-radius: 4px; }
 @media (min-width: 1700px) {
-  .scope-page :deep(.page-content) { padding-top: 36px; }
+  .scope-page :deep(.page-content) { padding-top: 14px; }
   .scope-hero { padding: 8px 0 0; }
   .metric-card { padding: 19px 20px; }
 }
@@ -944,7 +944,7 @@ button:focus-visible, a:focus-visible, .table-scroll:focus-visible { outline: 2p
   .readiness-bar { align-items: flex-start; flex-direction: column; gap: 16px; }
 }
 @media (max-width: 760px) {
-  .scope-page :deep(.page-content) { padding: 20px 16px 40px; }
+  .scope-page :deep(.page-content) { padding: 14px 16px 40px; }
   .scope-hero { padding: 20px 0 0; }
   .scope-heading__title { gap: 12px; }
   .hero-actions { align-items: flex-start; flex-direction: column; gap: 12px; }
