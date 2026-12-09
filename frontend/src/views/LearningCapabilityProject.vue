@@ -12,18 +12,18 @@
         </p>
         <p v-if="!canEdit" class="note note--warning">Only the assigned Project Migration Manager or a Platform Super Admin can save L&amp;D data.</p>
         <div class="kt-heading">
-          <div>
-            <div class="title-row"><span class="execute-chip">Execute</span><h1>Knowledge Transfer</h1><span class="project-chip">{{ project.migrationRequestId }}</span></div>
+          <div class="kt-heading__details">
+            <div class="title-row"><h1>Knowledge Transfer</h1><span class="project-chip">{{ project.migrationRequestId }}</span></div>
+            <div class="project-context">
+              <span>Project: <b>{{ project.projectName }}</b></span>
+              <span>Region: <b>{{ project.region || '—' }}</b></span>
+              <span>Area: <b>{{ project.areas?.join(', ') || '—' }}</b></span>
+              <span>Product: <b>{{ project.products?.join(', ') || '—' }}</b></span>
+            </div>
           </div>
           <button type="button" class="kt-button" @click="exportKnowledgeTransfer">↓ Export</button>
         </div>
-        <div class="project-context">
-          <span>Project: <b>{{ project.projectName }}</b></span>
-          <span>Region: <b>{{ project.region || '—' }}</b></span>
-          <span>Area: <b>{{ project.areas?.join(', ') || '—' }}</b></span>
-          <span>Product: <b>{{ project.products?.join(', ') || '—' }}</b></span>
-        </div>
-
+        <div class="kt-body">
         <section class="summary-tiles" aria-label="Project learning summary">
           <article><span>Approved FTEs</span><b>{{ approvedFtes }}</b><small>From project resources</small></article>
           <article><span>Cohorts planned</span><b>{{ cohorts.length }}</b><small>{{ allocatedFtes }} of {{ approvedFtes }} FTE in cohorts</small></article>
@@ -167,6 +167,7 @@
           <button type="button" class="kt-button kt-button--primary" :disabled="!dirty || !canEdit || saving || (legacyDraftAvailable && !legacyDraftHandled)" @click="saveProject">{{ saving ? 'Saving…' : 'Save' }}</button>
         </footer>
         <div v-if="notice" class="kt-toast" role="status">{{ notice }}</div>
+        </div>
       </template>
     </main>
   </div>
@@ -178,9 +179,14 @@ import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 
-useTopbarBackLink('/migration-success-partners/learning-development', 'Back to L&D')
-
 const route = useRoute()
+const fromTollGates = computed(() => route.query.from === 'toll-gates')
+const backTo = computed(() => fromTollGates.value
+  ? { path: '/toll-gates', query: { project: route.params.id, from: 'project-dashboard' } }
+  : '/migration-success-partners/learning-development')
+const backLabel = computed(() => fromTollGates.value ? 'Back to Tollgate' : 'Back to L&D')
+useTopbarBackLink(backTo, backLabel)
+
 const project = ref(null)
 const record = ref(null)
 const loading = ref(false)
@@ -683,13 +689,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .kt-page { --ink: #101828; --muted: #667085; --line: #d9e1e8; --blue: #0073ab; background: #fff; color: var(--ink); flex: 1 0 auto; min-height: 100%; }
-.kt-content { margin: 0 auto; max-width: 1580px; padding: 18px; }
+.kt-content { padding: 22px 24px 40px; }
 .kt-heading, .title-row, .project-context, .toolbar, .kt-footer { align-items: center; display: flex; gap: 10px; }
-.kt-heading { justify-content: space-between; margin-bottom: 12px; }
-.title-row { margin-top: 6px; }.title-row h1 { font-size: 20px; margin: 0; }
-.execute-chip, .project-chip { background: #e1effa; border-radius: 12px; color: #005a87; font-size: 10px; font-weight: 700; padding: 4px 9px; }
+.kt-heading { align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
+.kt-heading__details { min-width: 0; }
+.title-row { flex-wrap: wrap; gap: 14px; }.title-row h1 { color: #102542; font-family: 'Maersk Headline', 'Maersk Text', sans-serif; font-size: 29px; letter-spacing: -.025em; line-height: 1.15; margin: 0; }
+.project-chip { border-radius: 12px; font-size: 10px; font-weight: 700; padding: 4px 9px; }
 .project-chip { background: #eef2f6; color: #344054; }
-.project-context { background: #fbfcfd; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); flex-wrap: wrap; font-size: 10px; margin-bottom: 12px; padding: 9px 12px; }
+.project-context { color: var(--muted); flex-wrap: wrap; font-size: 12px; gap: 10px; margin-top: 9px; }
+.project-context span + span::before { color: #a7b2bb; content: '|'; margin-right: 10px; }
 .project-context b { color: var(--ink); }.summary-tiles { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; max-width: 560px; }
 .summary-tiles article, .score-summary article { border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 4px; padding: 10px 13px; }
 .summary-tiles span, .score-summary span { color: var(--muted); font-size: 11px; }.summary-tiles b { font-size: 20px; }.summary-tiles small { color: var(--muted); font-size: 10px; }
@@ -704,5 +712,14 @@ onBeforeUnmount(() => {
 .score-summary { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0; max-width: 700px; }.score-summary b { font-size: 18px; }.score-summary article { align-content: center; grid-template-columns: 1fr; }.score-toolbar { align-items: end; }.evidence-link { background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-size: 10px; max-width: 200px; overflow: hidden; padding: 0; text-align: left; text-decoration: underline; text-overflow: ellipsis; white-space: nowrap; }.na-label { color: var(--muted); font-size: 10px; }.result-pill { border-radius: 10px; display: inline-block; font-size: 10px; padding: 3px 8px; }.result-pill--pass { background: #e3f5ea; color: #167a3e; }.result-pill--fail { background: #fde8e7; color: #b42318; }.result-pill--pending { background: #eef0f2; color: #475467; }
 .inline-action { background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-weight: 700; }
 .kt-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; margin-top: 12px; padding: 10px 0; }.feedback { color: var(--muted); font-size: 11px; }.feedback--error { color: #b42318; }.feedback button { background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-weight: 700; }.kt-toast { background: #0b2a4a; border-radius: 7px; bottom: 20px; color: #fff; left: 50%; padding: 9px 15px; position: fixed; transform: translateX(-50%); z-index: 10; }
+.summary-tiles span, .score-summary span, .summary-tiles small, .score-summary small, .legend, .kt-footer { font-size: 12px; }
+.summary-tiles article, .score-summary article { padding: 14px 16px; }
+.kt-tabs button, .cohort-tabs button { font-size: 13px; padding: 10px 14px; }
+.kt-tabs small, .cohort-tabs small { font-size: 11px; }
+.note, .allocation, .toolbar label { font-size: 12px; }
+.kt-table, .kt-table thead th { font-size: 12px; }
+.kt-table th, .kt-table td { padding: 7px 8px; }
+.kt-table input, .kt-table select, .toolbar select { min-height: 34px; }
+.kt-button { font-size: 12px; min-height: 36px; padding: 0 14px; }
 @media (max-width: 700px) { .kt-content { padding: 12px 10px; }.kt-heading { align-items: flex-end; }.title-row { align-items: flex-start; flex-wrap: wrap; }.title-row h1 { font-size: 17px; }.allocation { grid-template-columns: auto auto; }.allocation-track { grid-column: 1 / -1; grid-row: 2; }.summary-tiles { grid-template-columns: 1fr 1fr; }.score-summary { grid-template-columns: 1fr; }.toolbar-spacer { display: none; } }
 </style>
