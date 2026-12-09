@@ -446,7 +446,7 @@ const ARTEFACT_STAGES = [
       { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Knowledge Transfer', source: 'knowledge-transfer' },
       { label: 'Gantt', source: 'gantt' },
-      { label: 'Baseline & KPIs', source: null }
+      { label: 'Baseline & KPIs', source: 'baseline_kpis' }
     ]
   },
   {
@@ -460,7 +460,7 @@ const ARTEFACT_STAGES = [
       { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Access and enablement requirements', source: 'access_enablement' },
       { label: 'Knowledge transfer', source: 'knowledge-transfer' },
-      { label: 'Baseline & KPIs', source: null },
+      { label: 'Baseline & KPIs', source: 'baseline_kpis' },
       { label: 'Safety & Resilience', source: 'business_impact_analysis' },
       { label: 'Gantt', source: 'gantt' }
     ]

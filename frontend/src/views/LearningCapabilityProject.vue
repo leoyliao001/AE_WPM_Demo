@@ -13,7 +13,6 @@
         <p v-if="!canEdit" class="note note--warning">Only the assigned Project Migration Manager or a Platform Super Admin can save L&amp;D data.</p>
         <div class="kt-heading">
           <div>
-            <RouterLink class="back-link" to="/migration-success-partners/learning-development">← L&amp;D Portfolio</RouterLink>
             <div class="title-row"><span class="execute-chip">Execute</span><h1>Knowledge Transfer</h1><span class="project-chip">{{ project.migrationRequestId }}</span></div>
           </div>
           <button type="button" class="kt-button" @click="exportKnowledgeTransfer">↓ Export</button>
@@ -175,7 +174,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, RouterLink, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 
@@ -687,7 +686,6 @@ onBeforeUnmount(() => {
 .kt-content { margin: 0 auto; max-width: 1580px; padding: 18px; }
 .kt-heading, .title-row, .project-context, .toolbar, .kt-footer { align-items: center; display: flex; gap: 10px; }
 .kt-heading { justify-content: space-between; margin-bottom: 12px; }
-.back-link { color: var(--blue); font-size: 11px; font-weight: 600; text-decoration: none; }
 .title-row { margin-top: 6px; }.title-row h1 { font-size: 20px; margin: 0; }
 .execute-chip, .project-chip { background: #e1effa; border-radius: 12px; color: #005a87; font-size: 10px; font-weight: 700; padding: 4px 9px; }
 .project-chip { background: #eef2f6; color: #344054; }
