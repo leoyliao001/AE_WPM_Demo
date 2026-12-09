@@ -163,14 +163,16 @@
           <article class="support-panel">
             <header class="support-header">
               <div class="support-title"><span class="number-badge">6</span><h2>Change Log</h2><span class="neutral-badge">AUDIT</span></div>
-              <small>Every edit, lock and unlock</small>
+              <button class="text-button" type="button" :aria-expanded="auditExpanded" aria-controls="stakeholder-change-log" @click="auditExpanded = !auditExpanded">{{ auditExpanded ? 'Hide records' : 'Show records' }}</button>
             </header>
-            <div v-if="registration.auditLog.length" class="audit-list">
-              <div v-for="(entry, index) in [...registration.auditLog].reverse().slice(0, 8)" :key="`${entry.at}-${index}`" class="audit-row">
-                <time>{{ formatDate(entry.at) }}</time><strong>{{ entry.by }}</strong><span>{{ entry.details || auditLabel(entry) }}</span>
+            <div id="stakeholder-change-log" v-show="auditExpanded">
+              <div v-if="registration.auditLog.length" class="audit-list">
+                <div v-for="(entry, index) in [...registration.auditLog].reverse().slice(0, 8)" :key="`${entry.at}-${index}`" class="audit-row">
+                  <time>{{ formatDate(entry.at) }}</time><strong>{{ entry.by }}</strong><span>{{ entry.details || auditLabel(entry) }}</span>
+                </div>
               </div>
+              <p v-else class="empty-audit">Changes will appear here after the first save.</p>
             </div>
-            <p v-else class="empty-audit">Changes will appear here after the first save.</p>
           </article>
         </section>
       </template>
@@ -196,11 +198,28 @@
 
             <template v-if="activeRole.code === 'msp_focals'">
               <div class="section-row"><div><h3>MSP assignments</h3><p>Select a Project Team focal or search the directory for each MSP.</p></div><button class="button button--small button--outline" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="addMspRow">+ Add MSP</button></div>
-              <div v-for="(row, index) in activeAssignment.mspRows" :key="row.localId || row.mspName || index" class="msp-edit-row">
+              <div v-for="(row, index) in activeAssignment.mspRows" :key="row.localId || index" class="msp-edit-row">
                 <label class="field-label">MSP name<input v-model="row.mspName" type="text" placeholder="e.g. MSP A" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
-                <label class="field-label">Project Team focal<select :value="row.personIds[0] || ''" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="setMspPerson(row, $event.target.value)"><option value="">Select a team member</option><option v-for="person in roleTeamMembers" :key="person.id" :value="person.id">{{ person.fullName }} · {{ person.email }}</option></select></label>
+                <div class="msp-focal"><span class="field-label">Focal</span><strong>{{ roleTeamMembers.find((person) => person.id === row.personIds[0])?.fullName || 'No focal selected' }}</strong><button class="text-button" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" :aria-expanded="roleDirectoryMspIndex === index" @click="toggleMspPicker(index)">{{ roleDirectoryMspIndex === index ? 'Close' : row.personIds.length ? 'Change' : 'Select' }}</button><button v-if="row.personIds.length" class="remove-link" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="setMspPerson(row, '')">Clear</button></div>
                 <button class="remove-link" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="removeMspRow(index)">Remove</button>
-                <button class="text-button msp-search-button" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="openRoleDirectory(index)">Search directory for this MSP</button>
+                <div v-if="roleDirectoryMspIndex === index" class="msp-picker">
+                  <label class="search-box"><span class="sr-only">Search focal for MSP {{ index + 1 }}</span><input v-model="memberQuery" type="search" autocomplete="off" placeholder="Search Project Team or directory by name or email…" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
+                  <div v-if="filteredTeamMembers.length || availableDirectoryPeople.length" class="member-picker">
+                    <label v-for="person in filteredTeamMembers" :key="person.id" class="member-option" :class="{ 'member-option--selected': row.personIds.includes(person.id) }">
+                      <input type="radio" :name="`msp-focal-${index}`" :checked="row.personIds.includes(person.id)" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="selectMspPerson(row, person.id)" />
+                      <span class="avatar" :style="avatarStyle(person)">{{ initials(person.fullName) }}</span><span class="member-copy"><strong>{{ person.fullName }}</strong><small>{{ person.email }}</small></span>
+                    </label>
+                    <label v-for="person in availableDirectoryPeople" :key="`directory-${person.id}`" class="member-option">
+                      <input type="radio" :name="`msp-focal-${index}`" :disabled="!person.mail || roleTeamMembers.length >= 100 || isLocked(activeRole.code) || !canEditActiveRole" @change="assignDirectoryPerson(person)" />
+                      <span class="avatar" :style="avatarStyle({ email: person.mail || '', id: String(person.id) })">{{ initials(person.displayName || person.mail) }}</span><span class="member-copy"><strong>{{ person.displayName || person.mail || 'Unknown person' }}</strong><small>{{ person.mail || 'No email address' }} · Directory</small></span>
+                    </label>
+                  </div>
+                  <p v-if="memberQuery.trim().length === 1" class="directory-message">Enter at least 2 characters to search the directory.</p>
+                  <p v-if="availableDirectoryPeople.length && roleTeamMembers.length >= 100" class="directory-message">A project can have at most 100 Project Team members.</p>
+                  <p v-if="roleDirectoryLoading" class="directory-message" role="status">Searching directory…</p>
+                  <p v-if="roleDirectoryError" class="directory-message directory-message--error" role="alert">{{ roleDirectoryError }}</p>
+                  <div v-if="!filteredTeamMembers.length && !availableDirectoryPeople.length && !roleDirectoryLoading && !roleDirectoryError" class="empty-picker"><strong>{{ memberQuery.trim() ? 'No matching person' : 'Project Team is empty' }}</strong><span>Search the directory to assign someone.</span></div>
+                </div>
               </div>
               <p v-if="!activeAssignment.mspRows.length" class="empty-picker">No MSP entries yet.</p>
             </template>
@@ -237,21 +256,6 @@
               </template>
             </template>
 
-            <div v-if="activeRole.code === 'msp_focals' && roleDirectoryMspIndex !== null" class="role-directory">
-              <h3>Search directory for MSP {{ roleDirectoryMspIndex + 1 }}</h3>
-              <p>Search by name or email. Selecting a person adds them to the Project Team when you save.</p>
-              <form class="directory-lookup" @submit.prevent="searchRoleDirectory(roleDirectoryQuery)">
-                <label class="field-label">Name or email<input v-model="roleDirectoryQuery" type="search" autocomplete="off" placeholder="Enter a name or email" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
-                <button class="button button--outline" type="submit" :disabled="roleDirectoryLoading || isLocked(activeRole.code) || !canEditActiveRole">{{ roleDirectoryLoading ? 'Searching…' : 'Search' }}</button>
-              </form>
-              <p v-if="roleDirectoryError" class="directory-message directory-message--error" role="alert">{{ roleDirectoryError }}</p>
-              <div v-if="roleDirectorySearched" class="directory-results" aria-live="polite">
-                <button v-for="person in roleDirectoryResults" :key="person.id" class="directory-result" type="button" :disabled="!person.mail || isLocked(activeRole.code) || !canEditActiveRole" @click="assignDirectoryPerson(person)">
-                  <span><strong>{{ person.displayName || person.mail }}</strong><small>{{ person.mail || 'No email address' }}</small></span><span class="directory-result__action">Select</span>
-                </button>
-                <p v-if="!roleDirectoryResults.length && !roleDirectoryLoading && !roleDirectoryError" class="directory-message">No directory matches found.</p>
-              </div>
-            </div>
             <p v-if="error" class="directory-message directory-message--error" role="alert">{{ error }}</p>
             <label class="field-label notes-field">Notes (optional)<textarea v-model="activeAssignment.notes" rows="3" placeholder="Add a note…" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
             <div class="drawer-note">{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Migration Manager options come from the Migration Team table. The selected assignment is saved only for this project.' : 'Directory selections are added to the Project Team when saved. Locked stakeholders are used for approvals and notifications.' }}</div>
@@ -335,6 +339,7 @@ const activeRole = ref(null)
 const roleDraft = ref(null)
 const managerCandidateScope = ref('migration_team')
 const teamPanelOpen = ref(false)
+const auditExpanded = ref(false)
 const memberQuery = ref('')
 const newMember = ref(emptyMember())
 const directoryQuery = ref('')
@@ -342,7 +347,6 @@ const directoryResults = ref([])
 const directorySearched = ref(false)
 const directoryLoading = ref(false)
 const directoryError = ref('')
-const roleDirectoryQuery = ref('')
 const roleDirectoryResults = ref([])
 const roleDirectorySearched = ref(false)
 const roleDirectoryLoading = ref(false)
@@ -474,7 +478,6 @@ function resetRoleDirectory() {
   clearTimeout(roleDirectoryTimer)
   roleDirectoryTimer = null
   roleDirectoryRequest += 1
-  roleDirectoryQuery.value = ''
   roleDirectoryResults.value = []
   roleDirectorySearched.value = false
   roleDirectoryLoading.value = false
@@ -482,9 +485,11 @@ function resetRoleDirectory() {
   roleDirectoryMspIndex.value = null
 }
 
-function openRoleDirectory(index) {
+function toggleMspPicker(index) {
+  const opening = roleDirectoryMspIndex.value !== index
   resetRoleDirectory()
-  roleDirectoryMspIndex.value = index
+  memberQuery.value = ''
+  if (opening) roleDirectoryMspIndex.value = index
 }
 
 function switchManagerCandidateScope() {
@@ -536,8 +541,7 @@ function assignDirectoryPerson(person) {
   if (activeRole.value.code === 'msp_focals') {
     const row = roleDraft.value.mspRows[roleDirectoryMspIndex.value]
     if (!row) return
-    setMspPerson(row, member.id)
-    resetRoleDirectory()
+    selectMspPerson(row, member.id)
   } else {
     togglePerson(member.id, true)
   }
@@ -567,6 +571,12 @@ function prunePendingRoleMembers() {
 function setMspPerson(row, personId) {
   row.personIds = personId ? [personId] : []
   prunePendingRoleMembers()
+}
+
+function selectMspPerson(row, personId) {
+  setMspPerson(row, personId)
+  resetRoleDirectory()
+  memberQuery.value = ''
 }
 
 function addMspRow() {
@@ -672,6 +682,7 @@ function applyRegistration(data) {
 async function loadData() {
   loading.value = true
   error.value = ''
+  auditExpanded.value = false
   try {
     const { data } = await axios.get(`/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/`)
     applyRegistration(data)
@@ -783,10 +794,9 @@ function clearRoleDirectoryResults() {
   roleDirectoryError.value = ''
 }
 
-watch(roleDirectoryQuery, clearRoleDirectoryResults, { flush: 'sync' })
 watch(memberQuery, (query) => {
   clearRoleDirectoryResults()
-  if (!activeRole.value || activeRole.value.code === 'msp_focals' || !canSearchRoleDirectory.value || query.trim().length < 2) return
+  if (!activeRole.value || (activeRole.value.code === 'msp_focals' && roleDirectoryMspIndex.value === null) || !canSearchRoleDirectory.value || query.trim().length < 2) return
   roleDirectoryLoading.value = true
   roleDirectoryTimer = setTimeout(() => searchRoleDirectory(query), 300)
 }, { flush: 'sync' })
@@ -967,11 +977,10 @@ watch(projectId, loadData, { immediate: true })
 .directory-result:disabled .directory-result__action { color: #84919a; }
 .directory-message { color: var(--muted); font-size: 10px; margin: 0; padding: 9px 10px; }
 .directory-message--error { color: #ad3932; padding: 0; }
-.role-directory { border-top: 1px solid #e7edf1; margin-top: 18px; padding-top: 16px; }
-.role-directory h3 { font-size: 13px; margin: 0 0 5px; }
-.role-directory > p:not(.directory-message) { color: var(--muted); font-size: 11px; margin: 0 0 10px; }
-.role-directory .directory-results,.role-directory .directory-message { margin-top: 8px; }
-.msp-search-button { grid-column: 2 / -1; justify-self: start; }
+.msp-focal { align-items: center; display: flex; flex-wrap: wrap; gap: 5px 8px; min-width: 0; }
+.msp-focal .field-label { flex-basis: 100%; }
+.msp-focal strong { font-size: 11px; overflow-wrap: anywhere; }
+.msp-picker { grid-column: 1 / -1; min-width: 0; }
 .form-pair { display: grid; gap: 9px; grid-template-columns: 1fr 1fr; }
 .roster-heading { margin: 17px 0 7px; }
 .sr-only { clip: rect(0,0,0,0); height: 1px; margin: -1px; overflow: hidden; position: absolute; width: 1px; }
