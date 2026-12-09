@@ -13,22 +13,22 @@
       <div v-if="success" class="bk-alert bk-alert--success" role="status">{{ success }}</div>
 
       <template v-if="record && !loading">
-        <header class="bk-hero">
-          <div class="bk-title-row">
-            <div>
-              <p class="bk-eyebrow">Monitor &amp; Control</p>
-              <h1>Baseline &amp; KPIs</h1>
-              <p class="bk-subtitle">Track weekly performance against the approved project baseline.</p>
-            </div>
-            <div class="bk-project"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span></div>
+        <header class="bk-title-row bk-heading">
+          <div>
+            <p class="bk-eyebrow">Monitor &amp; Control</p>
+            <h1>Baseline &amp; KPIs</h1>
+            <p class="bk-subtitle">Track weekly performance against the approved project baseline.</p>
           </div>
+          <div class="bk-project"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span></div>
+        </header>
+        <div class="bk-hero">
           <div class="bk-metrics">
             <article><span>TOTAL COHORTS</span><strong>{{ record.cohorts.length }}</strong></article>
             <article><span>SUBMITTED</span><strong>{{ setupCount }}</strong></article>
             <article><span>DRAFT</span><strong>{{ weeklyResultCount }}</strong></article>
             <article><span>PROJECT LOCATION</span><strong>—</strong></article>
           </div>
-        </header>
+        </div>
 
         <details class="bk-guide">
           <summary>How to use Baseline &amp; KPIs</summary>
@@ -823,15 +823,16 @@ onMounted(load)
 </script>
 
 <style scoped>
-.bk-page { background: #f3f6f8; color: #17324d; min-height: 100%; padding: 18px 22px 32px; }
+.bk-page { background: #fff; color: #17324d; min-height: 100%; padding: 8px 0 32px; }
 .bk-panel, .bk-hero { background: #fff; border: 1px solid #dbe5ea; border-radius: 8px; box-shadow: 0 3px 12px #163c500d; margin: 0 0 16px; padding: 18px; }
+.bk-heading { margin: 0 -24px 16px; padding: 8px 24px; }
 .bk-title-row, .bk-cohort__head, .bk-section-head { align-items: center; display: flex; gap: 16px; justify-content: space-between; }
 .bk-title-row h1 { color: #002b45; font-size: 28px; margin: 2px 0 4px; }
 .bk-subtitle, .bk-cohort__meta, .bk-section-head p { color: #62798a; margin: 0; }
 .bk-eyebrow { color: #0077b8; font-size: 11px; font-weight: 800; letter-spacing: .1em; margin: 0; text-transform: uppercase; }
 .bk-project { align-items: flex-end; color: #62798a; display: flex; flex-direction: column; font-size: 13px; gap: 4px; }
 .bk-project strong { color: #17324d; font-size: 15px; }
-.bk-metrics { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 20px; }
+.bk-metrics { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .bk-metrics article { background: #f4f7f9; border: 1px solid #e1e9ed; border-radius: 6px; min-height: 82px; padding: 12px; }
 .bk-metrics article span { color: #657b8b; display: block; font-size: 10px; font-weight: 800; letter-spacing: .06em; }
 .bk-metrics article strong { color: #002b45; display: block; font-size: 22px; margin-top: 7px; overflow-wrap: anywhere; }
@@ -903,7 +904,7 @@ onMounted(load)
 .bk-empty h2 { color: #17324d; }
 .bk-empty p { color: #62798a; }
 @media (max-width: 900px) {
-  .bk-page { padding: 12px; }
+  .bk-page { padding: 8px 0 24px; }
   .bk-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bk-setup-fields, .bk-owner-grid { grid-template-columns: 1fr; }
   .bk-extension-form { grid-template-columns: minmax(150px, .7fr) minmax(0, 2fr); }
