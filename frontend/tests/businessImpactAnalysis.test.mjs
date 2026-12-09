@@ -57,16 +57,21 @@ test('Excel roundtrip includes all answers, flags, mitigations, review actor and
   q.flags = [{ id: 'second_site', owner: 'risk@example.com', dueDate: '2027-01-01' }]
   q.mitigations = [{ id: 'a1', description: 'Backup coverage', owner: 'risk@example.com', dueDate: '2027-01-01', status: 'open' }]
   q.reviews.area = { by: 'admin@example.com', at: '2026-10-28T08:00:00Z', comment: 'Checked', adminOverride: true }
+  record.comments = { 'process-1': { general: { comment: 'Area note', by: 'area@example.com', updatedAt: '2026-10-28T09:00:00Z' } } }
   record.auditLog = [{ revision: 1, action: 'save', old: {}, new: { questionnaires: [q], source: record.source } }]
   const before = JSON.stringify(record)
   const workbook = buildArtefactWorkbook(record, biaExportSections(record))
   const result = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' })
-  assert.deepEqual(result.SheetNames, ['Overview', 'Questionnaires', 'Attention Flags', 'Mitigations', 'Joint Review', 'Audit Log'])
+  assert.deepEqual(result.SheetNames, ['Overview', 'Questionnaires', 'Attention Flags', 'Mitigations', 'Joint Review', 'Comments', 'Audit Log'])
   const answers = XLSX.utils.sheet_to_json(result.Sheets.Questionnaires)
   assert.equal(answers.find(row => row.Question === '7. Current GSC').Answer, 'None - new process')
   assert.equal(answers.find(row => row.Question.startsWith('4. Project total')).Answer, 12)
   assert.equal(answers.find(row => row.Question === '10. Other BCP information').Answer, 'None')
   assert.equal(XLSX.utils.sheet_to_json(result.Sheets.Mitigations)[0].Action, 'Backup coverage')
   assert.equal(XLSX.utils.sheet_to_json(result.Sheets['Joint Review'])[0]['Admin override'], 'Yes')
+  assert.deepEqual(XLSX.utils.sheet_to_json(result.Sheets.Comments)[0], {
+    Process: 'Invoicing', 'Comment scope': 'Free text', Comment: 'Area note',
+    'Last saved by': 'area@example.com', 'Last saved at': '2026-10-28T09:00:00Z',
+  })
   assert.equal(JSON.stringify(record), before)
 })

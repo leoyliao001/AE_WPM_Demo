@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from api.models import (
-    BusinessImpactAnalysis, MigrationIntakeSubmission, OpportunityAssessment,
+    BusinessImpactAnalysis, BusinessImpactAnalysisComment, MigrationIntakeSubmission, OpportunityAssessment,
     ProjectAttributesAccess, ScopeStatement, ScopeStatementLine, StakeholderRegistration,
 )
 
@@ -31,16 +31,16 @@ class BusinessImpactAnalysisTests(TestCase):
             project=self.project,
             team_members=[
                 {"id": role, "fullName": role.title(), "email": f"{role}@example.com"}
-                for role in ("migration", "area", "execution", "resilience", "viewer")
+                for role in ("migration", "area", "area-poc", "execution", "resilience", "viewer")
             ],
             assignments={
                 code: {"personIds": [role], "lockedAt": "2026-10-28"}
-                for code, role in [("wpm_focals", "migration"), ("area_sme", "area"),
+                for code, role in [("wpm_focals", "migration"), ("area_sme", "area"), ("area_poc", "area-poc"),
                                    ("gsc_leaders", "execution"), ("business_resilience", "resilience")]
             },
         )
         self.client = APIClient()
-        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         self.url = f"/api/migration-dashboard/projects/{self.project.pk}/business-impact-analysis/"
 
     def get(self):
@@ -67,6 +67,7 @@ class BusinessImpactAnalysisTests(TestCase):
         }, format="json")
 
     def submitted(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         q = self.complete(self.get()["questionnaires"][0])
         response = self.post("submit", q)
         self.assertEqual(response.status_code, 200, response.data)
@@ -96,18 +97,25 @@ class BusinessImpactAnalysisTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.client.credentials(HTTP_X_USER_EMAIL="viewer@example.com")
         self.assertEqual(self.post().status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertEqual(self.post().status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="migration@example.com")
+        self.assertEqual(self.post().status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        self.assertEqual(self.post().status_code, 200)
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         self.assertEqual(self.post().status_code, 200)
         ProjectAttributesAccess.objects.create(email="admin@example.com", business_impact_analysis=True)
         self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
         self.assertTrue(self.get()["permissions"]["admin"])
-        self.assertEqual(self.post().status_code, 200)
+        self.assertEqual(self.post().status_code, 403)
 
     def test_complete_workflow_freeze_role_identity_and_signoff(self):
         data = self.submitted()
         self.assertEqual(data["questionnaires"][0]["progress"]["answered"], 10)
         self.assertEqual(data["questionnaires"][0]["status"], "submitted")
         self.assertEqual(self.post().status_code, 409)
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         self.assertEqual(self.post("review", reviewRole="area").status_code, 403)
         self.assertEqual(self.post("sign_off").status_code, 403)
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
@@ -121,6 +129,8 @@ class BusinessImpactAnalysisTests(TestCase):
         self.assertEqual(response.data["questionnaires"][0]["signedOffBy"], "execution@example.com")
         self.assertEqual(self.post().status_code, 403)
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertEqual(self.post("reopen", reason="Update service window").status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         self.assertEqual(self.post("reopen", reason="").status_code, 400)
         reopened = self.post("reopen", reason="Update service window")
         self.assertEqual(reopened.status_code, 200)
@@ -132,6 +142,7 @@ class BusinessImpactAnalysisTests(TestCase):
     def test_exact_ten_answers_and_draft_without_ready_scope(self):
         q = self.complete(self.get()["questionnaires"][0])
         q["answers"]["otherInformation"] = ""
+        self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         response = self.post("save", q)
         self.assertEqual(response.data["questionnaires"][0]["progress"]["answered"], 9)
         self.assertEqual(self.post("submit", q).status_code, 400)
@@ -245,9 +256,23 @@ class BusinessImpactAnalysisTests(TestCase):
         self.registry.save()
         self.assertEqual(self.post("review", reviewRole="resilience").status_code, 400)
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
-        self.assertEqual(self.post("submit").status_code, 200)
+        self.assertEqual(self.post("submit").status_code, 403)
         self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
         self.assertEqual(self.post("review", reviewRole="resilience").status_code, 400)
+
+    def test_only_business_resilience_can_mark_reviewed_and_comment_is_persisted(self):
+        self.submitted()
+        self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
+        self.assertEqual(self.post("review", reviewRole="resilience", comment="Not my role").status_code, 403)
+        ProjectAttributesAccess.objects.create(email="admin@example.com", business_impact_analysis=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        self.assertEqual(self.post("review", reviewRole="resilience", comment="Admin override").status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="resilience@example.com")
+        response = self.post("review", reviewRole="resilience", comment="Reviewed with comments")
+        self.assertEqual(response.status_code, 200, response.data)
+        review = response.data["questionnaires"][0]["reviews"]["resilience"]
+        self.assertEqual(review["comment"], "Reviewed with comments")
+        self.assertEqual(review["by"], "resilience@example.com")
 
     def test_relocking_same_reviewer_invalidates_previous_reviews(self):
         self.submitted()
@@ -298,3 +323,33 @@ class BusinessImpactAnalysisTests(TestCase):
             self.assertEqual(self.post(action).status_code, 400)
         self.assertEqual(self.post(processId="not-a-process").status_code, 400)
         self.assertEqual(self.post("review", reviewRole=[]).status_code, 400)
+
+    def test_free_text_comment_saved_in_dedicated_table_for_any_viewer_and_status(self):
+        # A viewer without edit rights can still leave a comment while the questionnaire is a draft.
+        self.client.credentials(HTTP_X_USER_EMAIL="viewer@example.com")
+        self.assertEqual(self.post("save").status_code, 403)
+        self.assertEqual(self.post("save_comment", commentRole="general", comment="Area still validating volumes").status_code, 200)
+        row = BusinessImpactAnalysisComment.objects.get(project=self.project, role="general")
+        self.assertEqual(row.comment, "Area still validating volumes")
+        self.assertEqual(row.updated_by, "viewer@example.com")
+        stored = self.get()["comments"][row.process_id]["general"]
+        self.assertEqual(stored["comment"], "Area still validating volumes")
+        self.assertEqual(stored["by"], "viewer@example.com")
+        # Saving again overwrites the same row instead of duplicating it.
+        self.assertEqual(self.post("save_comment", commentRole="general", comment="Updated note").status_code, 200)
+        self.assertEqual(BusinessImpactAnalysisComment.objects.count(), 1)
+        self.assertEqual(BusinessImpactAnalysisComment.objects.get().comment, "Updated note")
+
+    def test_comment_validation_and_role_scoping(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="viewer@example.com")
+        process_id = self.get()["questionnaires"][0]["id"]
+        self.assertEqual(self.post("save_comment", comment="x" * 2001).status_code, 400)
+        self.assertEqual(self.post("save_comment", commentRole="unknown", comment="note").status_code, 400)
+        self.assertEqual(self.post("save_comment", commentRole="resilience", comment="Resilience note").status_code, 200)
+        data = self.get()
+        self.assertEqual(data["comments"][process_id]["resilience"]["comment"], "Resilience note")
+        self.assertNotIn("general", data["comments"][process_id])
+        # Comments are recorded in the audit trail without freezing or reopening the questionnaire.
+        actions = [entry["action"] for entry in data["auditLog"]]
+        self.assertIn("save_comment", actions)
+        self.assertEqual(data["questionnaires"][0]["status"], "draft")

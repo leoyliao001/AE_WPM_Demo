@@ -315,6 +315,7 @@ class StakeholderRegistrationTests(TestCase):
 	def test_migration_team_defaults_member_roster_and_manager_assignment(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
 		member = MigrationTeam.objects.create(role="Member", email="member@example.com")
+		MigrationTeam.objects.create(role="Other", email="other@example.com")
 		UserNameList.objects.create(display_name="Migration Manager", mail=manager.email)
 		UserNameList.objects.create(display_name="Project Member", mail=member.email)
 
@@ -369,6 +370,28 @@ class StakeholderRegistrationTests(TestCase):
 
 		self.assertEqual(save_response.status_code, 400)
 		self.assertFalse(StakeholderRegistration.objects.filter(project=self.project).exists())
+
+	def test_pending_defaults_exclude_other_roles_and_preserve_existing_members(self):
+		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+		member = MigrationTeam.objects.create(role="Member", email="member@example.com")
+		MigrationTeam.objects.create(role="Other", email="other@example.com")
+		StakeholderRegistration.objects.create(
+			project=self.project,
+			team_members=[{"id": "existing", "fullName": "Existing", "email": "existing@example.com"}],
+			migration_team_defaults_applied=False,
+		)
+
+		response = self.client.get(self.url, **self.headers)
+		self.assertEqual(
+			{person["email"] for person in response.data["teamMembers"]},
+			{"existing@example.com", manager.email, member.email},
+		)
+		save_response = self.client.post(self.save_url, {"assignments": {}}, format="json", **self.headers)
+		self.assertEqual(save_response.status_code, 200)
+		self.assertEqual(
+			{person["email"] for person in save_response.data["teamMembers"]},
+			{"existing@example.com", manager.email, member.email},
+		)
 
 	def test_super_admin_can_reassign_migration_manager_from_project_team(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")

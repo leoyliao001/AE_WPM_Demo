@@ -313,6 +313,32 @@ class BusinessImpactAnalysis(models.Model):
         db_table = "business_impact_analysis"
 
 
+class BusinessImpactAnalysisComment(models.Model):
+    """Free-text review comments, one row per project / process / role so they stay queryable."""
+
+    project = models.ForeignKey(
+        MigrationIntakeSubmission,
+        on_delete=models.CASCADE,
+        related_name="business_impact_analysis_comments",
+    )
+    process_id = models.CharField(max_length=64)
+    role = models.CharField(max_length=20, default="general")
+    comment = models.TextField(blank=True, default="")
+    updated_by = models.CharField(max_length=254, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "business_impact_analysis_comment"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "process_id", "role"],
+                name="uniq_business_impact_analysis_comment",
+            )
+        ]
+        ordering = ["process_id", "role"]
+
+
 class ScopeStatementLine(models.Model):
     statement = models.ForeignKey(
         ScopeStatement,

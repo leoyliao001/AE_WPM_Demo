@@ -63,5 +63,12 @@ export function biaExportSections(record) {
         q.reviews[role]?.by || '', q.reviews[role]?.at || '', q.reviews[role]?.comment || '', q.reviews[role]?.adminOverride ? 'Yes' : 'No',
       ])),
     ]],
+    ['Comments', [
+      ['Process', 'Comment scope', 'Comment', 'Last saved by', 'Last saved at'],
+      ...record.questionnaires.flatMap(q => Object.entries(record.comments?.[q.id] || {}).map(([role, entry]) => [
+        q.process.name, role === 'general' ? 'Free text' : record.reviewRoles[role]?.label || role,
+        entry.comment, entry.by, entry.updatedAt,
+      ])),
+    ]],
   ]
 }

@@ -49,7 +49,7 @@ def context(project, email):
     area = any(person["email"] == email for person in reviewers["area"])
     permissions = {
         "admin": admin, "view": admin or lead or any(normalize_email(person.get("email")) == email for person in members),
-        "edit": admin or lead or area,
+        "edit": area,
         "reviewRoles": [role for role, people in reviewers.items() if any(person["email"] == email for person in people)],
     }
     scope = ScopeStatement.objects.filter(project=project).first()

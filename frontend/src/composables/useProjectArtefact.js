@@ -62,6 +62,7 @@ export function useProjectArtefact(endpoint) {
         success.value = endpoint === 'business-impact-analysis' ? ({
           save: 'Questionnaire draft saved.', submit: 'Submitted for joint review. Answers are now frozen.',
           review: 'Review recorded with your identity and timestamp.', sign_off: 'Signed off as Toll Gates evidence.',
+          save_comment: 'Comment saved.',
           reopen: 'Questionnaire reopened. Previous reviews are retained in the audit history.',
         }[action] || 'Changes saved.') : action === 'submit' ? 'Confirmed and frozen as tollgate evidence.' :
           action === 'confirm_it' ? 'IT readiness confirmed and time-stamped.' :

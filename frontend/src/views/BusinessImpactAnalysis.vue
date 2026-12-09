@@ -123,6 +123,11 @@
                 <h3><span>10</span>Any other information for setting up BCP in GSC?</h3>
                 <label class="pa-field">Other BCP considerations<textarea v-model="answers.otherInformation" :disabled="!canEdit" maxlength="4000" rows="3" placeholder="Critical deadlines, dependencies, offline capability — or enter None." /></label>
               </article>
+              <div v-if="canEdit && progress.blockers.length" class="pa-feedback">Before submission: {{ progress.blockers.join(' · ') }}</div>
+              <div class="bia-footer">
+                <span class="pa-note">All 10 answers are required for submission.</span>
+                <mc-button v-if="canEdit" appearance="primary" label="Submit for Review" :disabled="!!busy || !!progress.blockers.length" @click="act('submit')" />
+              </div>
             </section>
             <section id="bia-review" class="pa-panel bia-review">
               <div class="pa-section-heading"><div><p class="pa-eyebrow">Assess / Mitigate / Review</p><h2>Review &amp; sign-off</h2></div><span class="pa-status">{{ Object.keys(questionnaire.reviews).length }} / 4 reviews</span></div>
@@ -140,20 +145,24 @@
                 <div class="bia-grid bia-grid--three"><label>Owner email<input v-model="action.owner" type="email" :disabled="!canEdit" maxlength="254" /></label><label>Target date<input v-model="action.dueDate" type="date" :disabled="!canEdit" /></label><label>Status<select v-model="action.status" :disabled="!canEdit"><option value="open">Open</option><option value="completed">Completed</option></select></label></div>
               </article>
               <h3 class="bia-mitigation-heading">Joint review <span class="bia-source-tag">From Stakeholder Registration</span></h3>
-              <p class="pa-note">Assign and lock the four review roles in <router-link class="pa-link" :to="`/migration-dashboard/${projectId}/stakeholder-registration`">Stakeholder Registration</router-link>. BIA administrators may record a review on behalf of an assigned role; this is explicitly logged.</p>
-              <label v-if="questionnaire.status === 'submitted'" class="pa-field">Review comment (optional)<textarea v-model="reviewComment" rows="2" maxlength="2000" :disabled="!!busy" /></label>
+              <p class="pa-note">Assign and lock review roles in <router-link class="pa-link" :to="`/migration-dashboard/${projectId}/stakeholder-registration`">Stakeholder Registration</router-link>. Only assigned Business Resilience members can mark this questionnaire Reviewed.</p>
+              <label class="pa-field">Comments<textarea v-model="reviewComment" rows="3" maxlength="2000" :disabled="!!busy" placeholder="Add free-text review comments for this process (saved in any status)." /></label>
+              <div class="bia-comment-meta">
+                <mc-button appearance="neutral" variant="outlined" label="Save comment" :disabled="!!busy || !reviewComment.trim()" @click="act('save_comment', { commentRole: 'general', comment: reviewComment })" />
+                <span v-if="storedComment" class="pa-note">Last saved by {{ storedComment.by }} · {{ dateTime(storedComment.updatedAt) }}</span>
+              </div>
               <div class="bia-review-grid">
                 <article v-for="(definition, role) in record.reviewRoles" :key="role" class="bia-review-card" :class="{ 'bia-review-card--done': questionnaire.reviews[role] }">
                   <div class="pa-section-heading"><strong>{{ definition.label }}</strong><span>{{ questionnaire.reviews[role] ? 'Reviewed' : 'Pending' }}</span></div>
                   <p>{{ record.source.reviewers[role].map(person => person.name).join(', ') || 'No locked reviewer assigned' }}</p>
                   <small v-if="questionnaire.reviews[role]">{{ questionnaire.reviews[role].by }}<br />{{ dateTime(questionnaire.reviews[role].at) }}<br />{{ questionnaire.reviews[role].comment }}<br v-if="questionnaire.reviews[role].adminOverride" /><span v-if="questionnaire.reviews[role].adminOverride">Administrator on behalf of assigned role</span></small>
-                  <button v-if="questionnaire.status === 'submitted' && !questionnaire.reviews[role] && (record.permissions.admin || record.permissions.reviewRoles.includes(role))" class="pa-text-button" :disabled="!!busy || dirty || !record.source.reviewers[role].length" @click="act('review', { reviewRole: role, comment: reviewComment })">Record {{ definition.label }} review</button>
+                  <button v-if="role !== 'resilience' && questionnaire.status === 'submitted' && !questionnaire.reviews[role] && (record.permissions.admin || record.permissions.reviewRoles.includes(role))" class="pa-text-button" :disabled="!!busy || dirty || !record.source.reviewers[role].length" @click="act('review', { reviewRole: role, comment: reviewComment })">Record {{ definition.label }} review</button>
                 </article>
               </div>
-              <div v-if="canEdit && progress.blockers.length" class="pa-feedback">Before submission: {{ progress.blockers.join(' · ') }}</div>
               <div class="bia-footer">
-                <span class="pa-note">All 10 answers are required for submission. Four joint reviews, including Area and Execution, are required for sign-off.</span>
-                <mc-button v-if="canEdit" appearance="primary" label="Submit for review" :disabled="!!busy || !!progress.blockers.length" @click="act('submit')" />
+                <span class="pa-note">Four joint reviews, including Area and Execution, are required for sign-off.</span>
+                <mc-button v-if="!questionnaire.reviews.resilience" appearance="primary" label="Reviewed" :disabled="!!busy || dirty || !canReviewResilience || questionnaire.status !== 'submitted' || !record.source.reviewers.resilience.length" :title="!canReviewResilience ? 'Only a locked Business Resilience member can mark this Reviewed.' : questionnaire.status !== 'submitted' ? 'Submit the questionnaire for review before marking it Reviewed.' : undefined" @click="act('review', { reviewRole: 'resilience', comment: reviewComment })" />
+                <span v-else class="pa-note">Reviewed by {{ questionnaire.reviews.resilience.by }} · {{ dateTime(questionnaire.reviews.resilience.at) }}</span>
                 <mc-button v-if="questionnaire.status === 'submitted' && (record.permissions.admin || record.permissions.reviewRoles.some(role => ['area', 'execution'].includes(role)))" appearance="primary" label="Sign off" :disabled="!!busy || dirty || Object.keys(questionnaire.reviews).length !== 4" @click="act('sign_off')" />
               </div>
               <div v-if="questionnaire.status === 'signed_off'" class="pa-feedback pa-feedback--success">Signed off by {{ questionnaire.signedOffBy }} · {{ dateTime(questionnaire.signedOffAt) }}. This process is secured for the current source version.</div>
@@ -189,6 +198,8 @@ const answers = computed(() => questionnaire.value?.answers || {})
 const applications = computed(() => answers.value.applications || [])
 const operatingDays = computed({ get: () => answers.value.operatingDays || [], set: value => { answers.value.operatingDays = value } })
 const canEdit = computed(() => record.value?.permissions.edit && ['draft', 'needs_review'].includes(questionnaire.value?.status) && !busy.value)
+const storedComment = computed(() => record.value?.comments?.[selectedId.value]?.general)
+const canReviewResilience = computed(() => record.value?.permissions.reviewRoles.includes('resilience'))
 const filteredProcesses = computed(() => record.value.questionnaires.filter(item => item.process.path.toLowerCase().includes(processSearch.value.toLowerCase())))
 const progressFor = item => questionnaireProgress(item, record.value.source)
 const progress = computed(() => questionnaire.value ? progressFor(questionnaire.value) : { answered: 0, blockers: [] })
@@ -198,9 +209,15 @@ const dependencies = computed(() => record.value.source.languageDependencies.map
 const label = value => String(value).replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())
 const dateTime = value => value ? new Date(value).toLocaleString() : '—'
 watch(record, value => {
-  if (value && !value.questionnaires.some(item => item.id === selectedId.value)) selectedId.value = value.questionnaires[0]?.id || ''
+  if (!value) return
+  if (!value.questionnaires.some(item => item.id === selectedId.value)) selectedId.value = value.questionnaires[0]?.id || ''
+  reviewComment.value = value.comments?.[selectedId.value]?.general?.comment || ''
 })
-watch(selectedId, () => { applicationSearch.value = ''; reviewComment.value = ''; reopenReason.value = '' })
+watch(selectedId, () => {
+  applicationSearch.value = ''
+  reopenReason.value = ''
+  reviewComment.value = record.value?.comments?.[selectedId.value]?.general?.comment || ''
+})
 function addApplication() {
   const name = applicationSearch.value.trim()
   if (!name || name.length > 128 || applications.value.length >= 50) {
@@ -234,7 +251,8 @@ function addMitigation() {
 }
 async function act(action, extra = {}) {
   const ok = await save(action, { processId: questionnaire.value.id, questionnaire: questionnaire.value, ...extra })
-  if (ok) { reopenReason.value = ''; reviewComment.value = '' }
+  if (ok && action !== 'save_comment') { reopenReason.value = ''; reviewComment.value = '' }
+  return ok
 }
 function exportData() {
   error.value = ''
@@ -317,6 +335,8 @@ function exportData() {
 .bia-footer .pa-note { max-width: 560px; }
 .bia-reopen { display: flex; gap: 16px; align-items: end; border-top: 1px solid #dfe7ec; padding-top: 20px; margin-top: 24px; }
 .bia-reopen label { flex: 1; }
+.bia-comment-meta { display: flex; align-items: center; gap: 16px; margin: -6px 0 18px; }
+.bia-comment-meta .pa-note { margin: 0; }
 .bia-audit, .pa-audit p { overflow-wrap: anywhere; }
 @media (max-width: 1050px) {
   .bia-layout { grid-template-columns: 215px minmax(0, 1fr); gap: 16px; }

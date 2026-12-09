@@ -106,7 +106,7 @@ def _migration_team_people(role=None):
     seen_emails = set()
     for row in source_rows:
         email = normalize_email(row.email)
-        if not email or email in seen_emails or (role and row.role != role):
+        if not email or email in seen_emails or row.role not in ({"Manager", "Member"} if role is None else {role}):
             continue
         seen_emails.add(email)
         people.append({

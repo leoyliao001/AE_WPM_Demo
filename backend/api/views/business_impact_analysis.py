@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import BusinessImpactAnalysis, MigrationIntakeSubmission
+from api.models import BusinessImpactAnalysis, BusinessImpactAnalysisComment, MigrationIntakeSubmission
 from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.business_impact_analysis import (
     APPLICATIONS, DAYS, FLAG_LABELS, REVIEW_ROLES, completion, context,
@@ -14,8 +14,20 @@ from api.services.business_impact_analysis import (
 from api.services.project_artefacts import text
 
 
+def stored_comments(project, processes):
+    active = {process["id"] for process in processes}
+    grouped = {}
+    for item in BusinessImpactAnalysisComment.objects.filter(project=project):
+        if item.process_id in active:
+            grouped.setdefault(item.process_id, {})[item.role] = {
+                "comment": item.comment, "by": item.updated_by, "updatedAt": item.updated_at.isoformat(),
+            }
+    return grouped
+
+
 def serialize(project, record, source, permissions):
     changed = bool(record and record.source_version != source["version"])
+    comments = stored_comments(project, source["processes"])
     questionnaires = [
         effective_questionnaire((record.questionnaires if record else {}).get(process["id"]), process, source, changed)
         for process in source["processes"]
@@ -24,7 +36,7 @@ def serialize(project, record, source, permissions):
     return {
         "projectId": project.pk, "projectName": project.project_name, "migrationRequestId": project.migration_request_id,
         "revision": record.revision if record else 0, "source": source, "sourceChanged": changed,
-        "permissions": permissions, "saved": record is not None, "questionnaires": questionnaires,
+        "permissions": permissions, "saved": record is not None, "questionnaires": questionnaires, "comments": comments,
         "status": "confirmed" if all_signed else "needs_review" if changed and record else
                   "in_review" if any(item["status"] == "submitted" for item in questionnaires) else "draft",
         "ready": all_signed, "updatedAt": record.updated_at.isoformat() if record else "",
@@ -56,13 +68,40 @@ def business_impact_analysis(request, project_id):
         if type(payload.get("revision")) is not int or payload["revision"] != (record.revision if record else 0) or payload.get("sourceVersion") != source["version"]:
             return Response({"error": "Questionnaire or source data changed. Reload before saving; your inputs are retained."}, status=409)
         action = payload.get("action", "save")
-        if not isinstance(action, str) or action not in {"save", "submit", "review", "sign_off", "reopen"}:
+        if not isinstance(action, str) or action not in {"save", "submit", "review", "sign_off", "reopen", "save_comment"}:
             return Response({"error": "Unsupported BIA action."}, status=400)
-        if action in {"save", "submit", "reopen"} and not permissions["edit"]:
-            return Response({"error": "Only the Requestor, locked WPM / Area team or BIA administrators can edit."}, status=403)
         process = next((item for item in source["processes"] if item["id"] == payload.get("processId")), None)
         if process is None:
             return Response({"error": "Select an active process."}, status=400)
+        if action == "save_comment":
+            # Anyone who can view the questionnaire may leave a free-text comment, in any status.
+            role = payload.get("commentRole", "general")
+            if not isinstance(role, str) or role not in {"general", *REVIEW_ROLES}:
+                return Response({"error": "Choose a valid comment role."}, status=400)
+            try:
+                body = text(payload.get("comment", ""), "Comment", 2000)
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=400)
+            row = BusinessImpactAnalysisComment.objects.filter(project=project, process_id=process["id"], role=role).first()
+            before = row.comment if row else ""
+            if row is None:
+                row = BusinessImpactAnalysisComment(project=project, process_id=process["id"], role=role)
+            row.comment, row.updated_by = body, email
+            if record is None:
+                record = BusinessImpactAnalysis.objects.create(project=project)
+            record.revision += 1
+            record.audit_log = [*record.audit_log, {
+                "action": "save_comment", "processId": process["id"], "by": email,
+                "at": timezone.now().isoformat(), "revision": record.revision, "reason": "",
+                "old": {"commentRole": role, "comment": before},
+                "new": {"commentRole": role, "comment": body},
+            }]
+            record.updated_by = email
+            record.save(update_fields=["revision", "audit_log", "updated_by", "updated_at"])
+            row.save()
+            return Response(serialize(project, record, source, permissions))
+        if action in {"save", "submit", "reopen"} and not permissions["edit"]:
+            return Response({"error": "Only locked Area POC / Area SME members can edit or submit this questionnaire."}, status=403)
         previous = deepcopy(record.questionnaires) if record else {}
         changed = bool(record and record.source_version != source["version"])
         current = effective_questionnaire(previous.get(process["id"]), process, source, changed)
@@ -97,6 +136,8 @@ def business_impact_analysis(request, project_id):
                         raise ValueError("Choose a joint-review role.")
                     if not source["reviewers"][role]:
                         raise ValueError("Assign and lock a reviewer in Stakeholder Registration first.")
+                    if role == "resilience" and role not in permissions["reviewRoles"]:
+                        return Response({"error": "Only an assigned, locked Business Resilience member can record the Reviewed action."}, status=403)
                     if role not in permissions["reviewRoles"] and not permissions["admin"]:
                         return Response({"error": "Only the locked reviewer for this role or a BIA administrator can record its review."}, status=403)
                     if role in updated["reviews"]:

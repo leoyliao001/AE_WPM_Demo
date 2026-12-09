@@ -35,7 +35,7 @@
               <section>
                 <h3>Project Team defaults and manual assignment</h3>
                 <ol>
-                  <li>Everyone in Migration Team is added as a Project Team default. You can also add a person manually with a full name and valid, unique email.</li>
+                  <li>Migration Team Managers and Members are Project Team defaults. Select a Project Team member or search the directory directly in a role; selected directory people are added to the team when saved.</li>
                   <li><strong>Migration Manager</strong> is initially selected from Migration Team records with Role=Manager. Super Admins can reassign Migration Manager from the full Project Team.</li>
                   <li>Select <strong>Save draft</strong> to persist changes. Adding people or changing selections locally is not a database save.</li>
                 </ol>
@@ -82,7 +82,7 @@
           <div class="registry-topline">
             <div class="registry-heading">
               <span class="number-badge">1</span>
-              <div><h2 id="registry-title">Project Stakeholders</h2><p>Migration Manager defaults from Migration Team; other roles are assigned from this project’s Project Team.</p></div>
+              <div><h2 id="registry-title">Project Stakeholders</h2><p>Choose Project Team members or search the directory when assigning roles.</p></div>
               <span class="manual-badge">MIXED SOURCES</span>
             </div>
             <div class="registry-actions">
@@ -179,27 +179,28 @@
       <div v-if="activeRole" class="drawer-backdrop" @click.self="closeRole">
         <aside class="drawer" aria-labelledby="role-editor-title">
           <header class="drawer-header">
-            <div><p class="eyebrow">{{ activeRole.required ? 'Required role' : 'If applicable' }}</p><h2 id="role-editor-title">Edit stakeholder: {{ activeRole.label }}</h2><span class="drawer-source">{{ activeRole.source === 'migration_team' ? 'SOURCE: MIGRATION TEAM · MANAGER' : 'SOURCE: MANUAL · PROJECT TEAM ONLY' }}</span></div>
+            <div><p class="eyebrow">{{ activeRole.required ? 'Required role' : 'If applicable' }}</p><h2 id="role-editor-title">Edit stakeholder: {{ activeRole.label }}</h2><span class="drawer-source">{{ activeRole.source === 'migration_team' ? 'SOURCE: MIGRATION TEAM · MANAGER' : 'SOURCE: PROJECT TEAM OR DIRECTORY' }}</span></div>
             <button class="close-button" type="button" aria-label="Close editor" @click="closeRole">×</button>
           </header>
           <div class="drawer-content">
             <p class="role-description">{{ activeRole.description }}</p>
             <div class="assignment-rule-note">
               <span class="assignment-rule-note__label">Assignment rule</span>
-              <strong>{{ activeRole.source === 'migration_team' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.assignmentRule ? `Assigned by ${activeRole.assignmentRule}` : 'Manually selected from the Project Team' }}</strong>
+              <strong>{{ activeRole.source === 'migration_team' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.assignmentRule ? `Assigned by ${activeRole.assignmentRule}` : 'Select from the Project Team or directory' }}</strong>
               <small v-if="activeRole.assignmentRule">The assigning person must already be assigned and locked in the specified role.</small>
               <small v-else-if="activeRole.source === 'migration_team'">Choose the Migration Team Managers to use for this project. Super Admins can switch to Project Team candidates; changes here do not modify Migration Team.</small>
-              <small v-else>Any authorized project editor can assign this role from the Project Team.</small>
+              <small v-else>Any authorized project editor can select a Project Team member or search the directory.</small>
             </div>
             <div v-if="!canEditActiveRole" class="assignment-readonly-note">You can view this role, but only a locked {{ activeRole.assignmentRule }} can change its assignment.</div>
             <div v-if="isLocked(activeRole.code)" class="locked-notice">Locked by {{ activeAssignment.lockedBy }}. Unlock before changing assigned people.</div>
 
             <template v-if="activeRole.code === 'msp_focals'">
-              <div class="section-row"><div><h3>MSP assignments</h3><p>One manually selected Project Team focal per MSP.</p></div><button class="button button--small button--outline" type="button" :disabled="isLocked(activeRole.code)" @click="addMspRow">+ Add MSP</button></div>
+              <div class="section-row"><div><h3>MSP assignments</h3><p>Select a Project Team focal or search the directory for each MSP.</p></div><button class="button button--small button--outline" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="addMspRow">+ Add MSP</button></div>
               <div v-for="(row, index) in activeAssignment.mspRows" :key="row.localId || row.mspName || index" class="msp-edit-row">
-                <label class="field-label">MSP name<input v-model="row.mspName" type="text" placeholder="e.g. MSP A" :disabled="isLocked(activeRole.code)" /></label>
-                <label class="field-label">Project Team focal<select v-model="row.personIds[0]" :disabled="isLocked(activeRole.code)"><option value="">Select a team member</option><option v-for="person in teamMembers" :key="person.id" :value="person.id">{{ person.fullName }} · {{ person.email }}</option></select></label>
-                <button class="remove-link" type="button" :disabled="isLocked(activeRole.code)" @click="removeMspRow(index)">Remove</button>
+                <label class="field-label">MSP name<input v-model="row.mspName" type="text" placeholder="e.g. MSP A" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
+                <label class="field-label">Project Team focal<select :value="row.personIds[0] || ''" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="setMspPerson(row, $event.target.value)"><option value="">Select a team member</option><option v-for="person in roleTeamMembers" :key="person.id" :value="person.id">{{ person.fullName }} · {{ person.email }}</option></select></label>
+                <button class="remove-link" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="removeMspRow(index)">Remove</button>
+                <button class="text-button msp-search-button" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="openRoleDirectory(index)">Search directory for this MSP</button>
               </div>
               <p v-if="!activeAssignment.mspRows.length" class="empty-picker">No MSP entries yet.</p>
             </template>
@@ -207,35 +208,59 @@
             <template v-else>
               <label v-if="!activeRole.required" class="na-option"><input v-model="activeAssignment.notApplicable" type="checkbox" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /> Not applicable</label>
               <template v-if="!activeAssignment.notApplicable">
-                <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.source === 'migration_team' ? (managerCandidateScope === 'project_team' ? 'Select one or more Project Team members.' : 'Select one or more Manager records.') : activeRole.multiple ? 'Select one or more Project Team members.' : 'Select one Project Team member.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
+                <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Select one or more Manager records.' : 'Select a Project Team member or search the directory by name or email.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
                 <button
                   v-if="activeRole.code === 'migration_manager' && registration.isSuperAdmin"
                   class="text-button"
                   type="button"
                   :disabled="isLocked(activeRole.code)"
-                  @click="managerCandidateScope = managerCandidateScope === 'project_team' ? 'migration_team' : 'project_team'"
+                  @click="switchManagerCandidateScope"
                 >{{ managerCandidateScope === 'project_team' ? 'Choose from Migration Team Managers' : 'Reassign from Project Team' }}</button>
-                <label class="search-box"><span class="sr-only">Search assignment candidates</span><input v-model="memberQuery" type="search" :placeholder="activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team by name or email…'" /></label>
-                <div v-if="filteredTeamMembers.length" class="member-picker">
+                <label class="search-box"><span class="sr-only">Search assignment candidates</span><input v-model="memberQuery" type="search" autocomplete="off" :placeholder="activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team or directory by name or email…'" /></label>
+                <div v-if="filteredTeamMembers.length || availableDirectoryPeople.length" class="member-picker">
                   <label v-for="person in filteredTeamMembers" :key="person.id" class="member-option" :class="{ 'member-option--selected': activeAssignment.personIds.includes(person.id) }">
                     <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :checked="activeAssignment.personIds.includes(person.id)" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="togglePerson(person.id, $event.target.checked)" />
                     <span class="avatar" :style="avatarStyle(person)">{{ initials(person.fullName) }}</span>
                     <span class="member-copy"><strong>{{ person.fullName }}</strong><small>{{ person.email }}<template v-if="person.organization"> · {{ person.organization }}</template><template v-if="person.location"> · {{ person.location }}</template></small></span>
                   </label>
+                  <label v-for="person in availableDirectoryPeople" :key="`directory-${person.id}`" class="member-option">
+                    <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :disabled="!person.mail || roleTeamMembers.length >= 100 || isLocked(activeRole.code) || !canEditActiveRole" @change="assignDirectoryPerson(person)" />
+                    <span class="avatar" :style="avatarStyle({ email: person.mail || '', id: String(person.id) })">{{ initials(person.displayName || person.mail) }}</span>
+                    <span class="member-copy"><strong>{{ person.displayName || person.mail || 'Unknown person' }}</strong><small>{{ person.mail || 'No email address' }} · Directory</small></span>
+                  </label>
                 </div>
-                <div v-else class="empty-picker"><strong>{{ assignmentCandidates.length ? 'No matching person' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'No Manager records available' : 'Project Team is empty' }}</strong><span>{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Add Manager records in the Migration Team table.' : 'Add the person to the Project Team roster first.' }}</span></div>
-                <button v-if="activeRole.source !== 'migration_team'" class="text-button add-person-link" type="button" :disabled="isLocked(activeRole.code)" @click="teamPanelOpen = true">+ Add person to Project Team</button>
+                <p v-if="canSearchRoleDirectory && memberQuery.trim().length === 1" class="directory-message">Enter at least 2 characters to search the directory.</p>
+                <p v-if="availableDirectoryPeople.length && roleTeamMembers.length >= 100" class="directory-message">A project can have at most 100 Project Team members.</p>
+                <p v-if="roleDirectoryLoading" class="directory-message" role="status">Searching directory…</p>
+                <p v-if="roleDirectoryError" class="directory-message directory-message--error" role="alert">{{ roleDirectoryError }}</p>
+                <div v-if="!filteredTeamMembers.length && !availableDirectoryPeople.length && !roleDirectoryLoading && !roleDirectoryError" class="empty-picker"><strong>{{ memberQuery.trim() ? 'No matching person' : canSearchRoleDirectory ? 'Project Team is empty' : 'No Manager records available' }}</strong><span>{{ canSearchRoleDirectory ? 'Search the directory to assign someone.' : 'Add Manager records in the Migration Team table.' }}</span></div>
               </template>
             </template>
 
+            <div v-if="activeRole.code === 'msp_focals' && roleDirectoryMspIndex !== null" class="role-directory">
+              <h3>Search directory for MSP {{ roleDirectoryMspIndex + 1 }}</h3>
+              <p>Search by name or email. Selecting a person adds them to the Project Team when you save.</p>
+              <form class="directory-lookup" @submit.prevent="searchRoleDirectory(roleDirectoryQuery)">
+                <label class="field-label">Name or email<input v-model="roleDirectoryQuery" type="search" autocomplete="off" placeholder="Enter a name or email" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
+                <button class="button button--outline" type="submit" :disabled="roleDirectoryLoading || isLocked(activeRole.code) || !canEditActiveRole">{{ roleDirectoryLoading ? 'Searching…' : 'Search' }}</button>
+              </form>
+              <p v-if="roleDirectoryError" class="directory-message directory-message--error" role="alert">{{ roleDirectoryError }}</p>
+              <div v-if="roleDirectorySearched" class="directory-results" aria-live="polite">
+                <button v-for="person in roleDirectoryResults" :key="person.id" class="directory-result" type="button" :disabled="!person.mail || isLocked(activeRole.code) || !canEditActiveRole" @click="assignDirectoryPerson(person)">
+                  <span><strong>{{ person.displayName || person.mail }}</strong><small>{{ person.mail || 'No email address' }}</small></span><span class="directory-result__action">Select</span>
+                </button>
+                <p v-if="!roleDirectoryResults.length && !roleDirectoryLoading && !roleDirectoryError" class="directory-message">No directory matches found.</p>
+              </div>
+            </div>
+            <p v-if="error" class="directory-message directory-message--error" role="alert">{{ error }}</p>
             <label class="field-label notes-field">Notes (optional)<textarea v-model="activeAssignment.notes" rows="3" placeholder="Add a note…" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
-            <div class="drawer-note">{{ activeRole.source === 'migration_team' ? 'Migration Manager options come from the Migration Team table. The selected assignment is saved only for this project.' : 'Only people in this project’s Project Team can be assigned. Locked stakeholders are used for approvals and notifications.' }}</div>
+            <div class="drawer-note">{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Migration Manager options come from the Migration Team table. The selected assignment is saved only for this project.' : 'Directory selections are added to the Project Team when saved. Locked stakeholders are used for approvals and notifications.' }}</div>
           </div>
           <footer class="drawer-footer">
             <button class="button button--outline" type="button" :disabled="Boolean(busy)" @click="closeRole">Cancel</button>
             <button v-if="isLocked(activeRole.code)" class="button button--outline" type="button" :disabled="Boolean(busy)" @click="unlockRole">Unlock</button>
             <button class="button button--outline" type="button" :disabled="Boolean(busy) || isLocked(activeRole.code) || !canEditActiveRole" @click="saveDraft">Save draft</button>
-            <button v-if="!isLocked(activeRole.code)" class="button button--primary" type="button" :disabled="Boolean(busy) || !isRoleFilled(activeRole)" @click="saveAndLock">Save and lock</button>
+            <button v-if="!isLocked(activeRole.code)" class="button button--primary" type="button" :disabled="Boolean(busy) || !canEditActiveRole || !isRoleFilled(activeRole, activeAssignment)" @click="saveAndLock">Save and lock</button>
           </footer>
         </aside>
       </div>
@@ -244,7 +269,7 @@
         <aside class="drawer drawer--team" aria-labelledby="team-editor-title">
           <header class="drawer-header"><div><p class="eyebrow">Project roster</p><h2 id="team-editor-title">Project Team</h2><span class="drawer-source">{{ teamMembers.length }} people · {{ registration.migrationTeamMemberCount }} Migration Team defaults</span></div><button class="close-button" type="button" aria-label="Close Project Team" @click="teamPanelOpen = false">×</button></header>
           <div class="drawer-content">
-            <p class="role-description">Everyone in Migration Team is included as a default. You can also add people manually; stakeholder roles other than Migration Manager use this roster.</p>
+            <p class="role-description">Migration Team Managers and Members are included as defaults. You can also add people manually or select them from a role's directory search.</p>
             <p v-if="registration.migrationTeamDefaultsPending && registration.migrationTeamMemberCount" class="directory-message">These defaults are not saved yet. Select Save Project Team or Save draft to keep them.</p>
             <form class="team-form" @submit.prevent="addTeamMember">
               <div class="directory-lookup">
@@ -289,7 +314,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import { writeFile } from 'xlsx'
@@ -317,13 +342,23 @@ const directoryResults = ref([])
 const directorySearched = ref(false)
 const directoryLoading = ref(false)
 const directoryError = ref('')
+const roleDirectoryQuery = ref('')
+const roleDirectoryResults = ref([])
+const roleDirectorySearched = ref(false)
+const roleDirectoryLoading = ref(false)
+const roleDirectoryError = ref('')
+const roleDirectoryMspIndex = ref(null)
+const pendingRoleMembers = ref([])
+let roleDirectoryRequest = 0
+let roleDirectoryTimer = null
 
 const teamMembers = computed(() => registration.value?.teamMembers || [])
+const roleTeamMembers = computed(() => [...teamMembers.value, ...pendingRoleMembers.value])
 const allRoles = computed(() => (registration.value?.groups || []).flatMap((group) => group.roles || []))
 const roleByCode = computed(() => Object.fromEntries(allRoles.value.map((role) => [role.code, role])))
 const requiredRoles = computed(() => allRoles.value.filter((role) => role.required))
 const requiredCount = computed(() => requiredRoles.value.length)
-const filledCount = computed(() => requiredRoles.value.filter(isRoleFilled).length)
+const filledCount = computed(() => requiredRoles.value.filter((role) => isRoleFilled(role)).length)
 const lockedRequiredCount = computed(() => requiredRoles.value.filter((role) => isRoleFilled(role) && isLocked(role.code)).length)
 const progressPercent = computed(() => requiredCount.value ? Math.round((filledCount.value / requiredCount.value) * 100) : 0)
 const unassignedCount = computed(() => requiredCount.value - filledCount.value)
@@ -333,14 +368,29 @@ const mspRows = computed(() => registration.value?.assignments?.msp_focals?.mspR
 const assignmentCandidates = computed(() =>
   activeRole.value?.source === 'migration_team'
     ? managerCandidateScope.value === 'project_team' && registration.value?.isSuperAdmin
-      ? teamMembers.value
+      ? roleTeamMembers.value
       : registration.value?.migrationManagerOptions || []
-    : teamMembers.value
+    : roleTeamMembers.value
 )
+const canSearchRoleDirectory = computed(() => activeRole.value?.source !== 'migration_team' || (registration.value?.isSuperAdmin && managerCandidateScope.value === 'project_team'))
 const filteredTeamMembers = computed(() => {
   const query = memberQuery.value.trim().toLowerCase()
   if (!query) return assignmentCandidates.value
-  return assignmentCandidates.value.filter((person) => `${person.fullName} ${person.email} ${person.organization} ${person.location}`.toLowerCase().includes(query))
+  const directoryEmails = new Set(roleDirectoryResults.value.map((person) => (person.mail || '').trim().toLowerCase()).filter(Boolean))
+  return assignmentCandidates.value.filter((person) =>
+    `${person.fullName} ${person.email} ${person.organization} ${person.location}`.toLowerCase().includes(query)
+    || (canSearchRoleDirectory.value && directoryEmails.has(person.email.trim().toLowerCase()))
+  )
+})
+const availableDirectoryPeople = computed(() => {
+  if (!canSearchRoleDirectory.value || !roleDirectorySearched.value) return []
+  const emails = new Set(roleTeamMembers.value.map((person) => person.email.trim().toLowerCase()))
+  return roleDirectoryResults.value.filter((person) => {
+    const email = (person.mail || '').trim().toLowerCase()
+    if (email && emails.has(email)) return false
+    if (email) emails.add(email)
+    return true
+  })
 })
 const activeAssignment = computed(() => roleDraft.value || { personIds: [], mspRows: [], notes: '', notApplicable: false })
 const assignmentPermissions = computed(() => registration.value?.assignmentPermissions || {})
@@ -371,8 +421,7 @@ function isNotApplicable(roleCode) {
   return Boolean(assignmentFor(roleCode).notApplicable)
 }
 
-function isRoleFilled(role) {
-  const assignment = assignmentFor(role.code)
+function isRoleFilled(role, assignment = assignmentFor(role.code)) {
   if (assignment.notApplicable) return !role.required
   if (role.code === 'msp_focals') return assignment.mspRows.length > 0 && assignment.mspRows.every((row) => row.personIds?.length === 1)
   return assignment.personIds.length > 0
@@ -408,6 +457,8 @@ function openRole(role) {
   managerCandidateScope.value = 'migration_team'
   roleDraft.value = clone(assignmentFor(role.code))
   memberQuery.value = ''
+  pendingRoleMembers.value = []
+  resetRoleDirectory()
   error.value = ''
 }
 
@@ -415,6 +466,81 @@ function closeRole() {
   activeRole.value = null
   roleDraft.value = null
   memberQuery.value = ''
+  pendingRoleMembers.value = []
+  resetRoleDirectory()
+}
+
+function resetRoleDirectory() {
+  clearTimeout(roleDirectoryTimer)
+  roleDirectoryTimer = null
+  roleDirectoryRequest += 1
+  roleDirectoryQuery.value = ''
+  roleDirectoryResults.value = []
+  roleDirectorySearched.value = false
+  roleDirectoryLoading.value = false
+  roleDirectoryError.value = ''
+  roleDirectoryMspIndex.value = null
+}
+
+function openRoleDirectory(index) {
+  resetRoleDirectory()
+  roleDirectoryMspIndex.value = index
+}
+
+function switchManagerCandidateScope() {
+  managerCandidateScope.value = managerCandidateScope.value === 'project_team' ? 'migration_team' : 'project_team'
+  memberQuery.value = ''
+  resetRoleDirectory()
+}
+
+async function searchRoleDirectory(searchText) {
+  const query = searchText.trim()
+  const request = ++roleDirectoryRequest
+  roleDirectoryResults.value = []
+  roleDirectoryError.value = ''
+  roleDirectorySearched.value = true
+  if (query.length < 2) {
+    roleDirectoryLoading.value = false
+    roleDirectoryError.value = 'Enter at least 2 characters to search.'
+    return
+  }
+  roleDirectoryLoading.value = true
+  try {
+    const { data } = await axios.get(
+      `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/people/`,
+      { params: { q: query } }
+    )
+    if (request !== roleDirectoryRequest) return
+    roleDirectoryResults.value = data.rows || []
+    if (data.hasMore) roleDirectoryError.value = `Showing the first ${roleDirectoryResults.value.length} matches. Refine your search for more specific results.`
+  } catch (caught) {
+    if (request !== roleDirectoryRequest) return
+    roleDirectoryError.value = caught?.response?.data?.error || caught?.response?.data?.detail || caught.message || 'Unable to search the directory.'
+  } finally {
+    if (request === roleDirectoryRequest) roleDirectoryLoading.value = false
+  }
+}
+
+function assignDirectoryPerson(person) {
+  if (!activeRole.value || !roleDraft.value || !person.mail || isLocked(activeRole.value.code) || !canEditActiveRole.value) return
+  const email = person.mail.trim().toLowerCase()
+  let member = roleTeamMembers.value.find((item) => item.email.trim().toLowerCase() === email)
+  if (!member) {
+    if (roleTeamMembers.value.length >= 100) {
+      roleDirectoryError.value = 'A project can have at most 100 Project Team members.'
+      return
+    }
+    member = { ...emptyMember(), id: crypto.randomUUID(), fullName: person.displayName || email, email }
+    pendingRoleMembers.value.push(member)
+  }
+  if (activeRole.value.code === 'msp_focals') {
+    const row = roleDraft.value.mspRows[roleDirectoryMspIndex.value]
+    if (!row) return
+    setMspPerson(row, member.id)
+    resetRoleDirectory()
+  } else {
+    togglePerson(member.id, true)
+  }
 }
 
 function togglePerson(personId, checked) {
@@ -428,6 +554,19 @@ function togglePerson(personId, checked) {
     roleDraft.value.personIds = checked ? [personId] : []
   }
   roleDraft.value.notApplicable = false
+  prunePendingRoleMembers()
+}
+
+function prunePendingRoleMembers() {
+  const selectedIds = new Set(activeRole.value.code === 'msp_focals'
+    ? roleDraft.value.mspRows.flatMap((row) => row.personIds)
+    : roleDraft.value.personIds)
+  pendingRoleMembers.value = pendingRoleMembers.value.filter((person) => selectedIds.has(person.id))
+}
+
+function setMspPerson(row, personId) {
+  row.personIds = personId ? [personId] : []
+  prunePendingRoleMembers()
 }
 
 function addMspRow() {
@@ -436,10 +575,17 @@ function addMspRow() {
 
 function removeMspRow(index) {
   roleDraft.value.mspRows.splice(index, 1)
+  prunePendingRoleMembers()
+  resetRoleDirectory()
 }
 
 function commitRoleDraft() {
   if (!activeRole.value || !roleDraft.value) return
+  const selectedIds = new Set(activeRole.value.code === 'msp_focals'
+    ? roleDraft.value.mspRows.flatMap((row) => row.personIds)
+    : roleDraft.value.personIds)
+  registration.value.teamMembers.push(...pendingRoleMembers.value.filter((person) => selectedIds.has(person.id)))
+  pendingRoleMembers.value = []
   registration.value.assignments[activeRole.value.code] = clone(roleDraft.value)
 }
 
@@ -627,6 +773,24 @@ function auditLabel(entry) {
   return `${String(entry.action || '').replaceAll('_', ' ')}${label ? ` · ${label}` : ''}`
 }
 
+function clearRoleDirectoryResults() {
+  clearTimeout(roleDirectoryTimer)
+  roleDirectoryTimer = null
+  roleDirectoryRequest += 1
+  roleDirectoryResults.value = []
+  roleDirectorySearched.value = false
+  roleDirectoryLoading.value = false
+  roleDirectoryError.value = ''
+}
+
+watch(roleDirectoryQuery, clearRoleDirectoryResults, { flush: 'sync' })
+watch(memberQuery, (query) => {
+  clearRoleDirectoryResults()
+  if (!activeRole.value || activeRole.value.code === 'msp_focals' || !canSearchRoleDirectory.value || query.trim().length < 2) return
+  roleDirectoryLoading.value = true
+  roleDirectoryTimer = setTimeout(() => searchRoleDirectory(query), 300)
+}, { flush: 'sync' })
+onBeforeUnmount(resetRoleDirectory)
 watch(projectId, loadData, { immediate: true })
 </script>
 
@@ -803,6 +967,11 @@ watch(projectId, loadData, { immediate: true })
 .directory-result:disabled .directory-result__action { color: #84919a; }
 .directory-message { color: var(--muted); font-size: 10px; margin: 0; padding: 9px 10px; }
 .directory-message--error { color: #ad3932; padding: 0; }
+.role-directory { border-top: 1px solid #e7edf1; margin-top: 18px; padding-top: 16px; }
+.role-directory h3 { font-size: 13px; margin: 0 0 5px; }
+.role-directory > p:not(.directory-message) { color: var(--muted); font-size: 11px; margin: 0 0 10px; }
+.role-directory .directory-results,.role-directory .directory-message { margin-top: 8px; }
+.msp-search-button { grid-column: 2 / -1; justify-self: start; }
 .form-pair { display: grid; gap: 9px; grid-template-columns: 1fr 1fr; }
 .roster-heading { margin: 17px 0 7px; }
 .sr-only { clip: rect(0,0,0,0); height: 1px; margin: -1px; overflow: hidden; position: absolute; width: 1px; }
