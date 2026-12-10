@@ -213,8 +213,10 @@ async function saveRecord() {
   const isEditing = form.id !== null
   const payload = { state, revision: form.revision }
   try {
-    if (isEditing) await axios.put(`${endpoint}${form.id}/`, payload)
-    else await axios.post(endpoint, { ...payload, projectId: Number(form.projectId) })
+    const saved = await withEditOverride(reason => isEditing
+      ? axios.put(`${endpoint}${form.id}/`, { ...payload, overrideReason: reason })
+      : axios.post(endpoint, { ...payload, projectId: Number(form.projectId), overrideReason: reason }))
+    if (!saved) return
     success.value = isEditing ? 'Baseline & KPI record updated.' : 'Baseline & KPI record created.'
     resetForm()
     await loadData()
@@ -231,13 +233,28 @@ async function deleteRecord(row) {
   error.value = ''
   success.value = ''
   try {
-    await axios.delete(`${endpoint}${row.id}/`)
+    if (!await withEditOverride(reason => axios.delete(`${endpoint}${row.id}/`, { data: { overrideReason: reason } }))) return
     success.value = 'Baseline & KPI record deleted.'
     await loadData()
   } catch (failure) {
     error.value = failure.response?.data?.error || failure.message || 'Unable to delete the Baseline & KPI record.'
   } finally {
     busy.value = false
+  }
+}
+
+async function withEditOverride(operation) {
+  try {
+    await operation('')
+    return true
+  } catch (failure) {
+    if (failure.response?.status !== 423 || failure.response?.data?.code !== 'edit_locked') throw failure
+    const owner = failure.response.data.ownerEmail || 'another user'
+    const reason = window.prompt(`${owner} is editing this project. Enter a reason to end their session and continue:`)
+    if (reason === null) return false
+    if (!reason.trim() || reason.trim().length > 2000) throw new Error('Enter an override reason of up to 2,000 characters.')
+    await operation(reason.trim())
+    return true
   }
 }
 

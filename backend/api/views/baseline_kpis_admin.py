@@ -3,8 +3,26 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import BaselineKpiRecord, MigrationIntakeSubmission
+from api.models import BaselineKpiRecord, MigrationIntakeSubmission, ProjectPageEditLease
 from api.permissions.attributes_access import require_attributes_access
+from api.services import project_page_edit_lease as edit_leases
+
+
+def _override_active_lease(project, request, action):
+    lease = ProjectPageEditLease.objects.filter(project=project, page="baseline-kpis").first()
+    if not edit_leases.active(lease):
+        return None
+    reason = request.data.get("overrideReason")
+    if not reason:
+        return Response({
+            "error": "This project is being edited. Provide a reason to override the edit session.",
+            "code": "edit_locked",
+            **edit_leases.status(lease),
+        }, status=423)
+    error = edit_leases.override(project, "baseline-kpis", lease, request.attributes_email, action, reason)
+    if error:
+        return Response({"error": error}, status=400)
+    return None
 
 
 def _serialize_record(record):
@@ -67,6 +85,9 @@ def baseline_kpi_records(request):
                     {"error": "This project already has a Baseline & KPI record."},
                     status=status.HTTP_409_CONFLICT,
                 )
+            blocked = _override_active_lease(project, request, "admin_create")
+            if blocked:
+                return blocked
             record = BaselineKpiRecord.objects.create(
                 project=project,
                 state=state,
@@ -90,12 +111,16 @@ def baseline_kpi_records(request):
 @require_attributes_access("baseline_kpis")
 def baseline_kpi_record_detail(request, record_id):
     if request.method == "DELETE":
-        deleted, _ = BaselineKpiRecord.objects.filter(pk=record_id).delete()
-        if not deleted:
-            return Response(
-                {"error": "Baseline & KPI record not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        project_id = BaselineKpiRecord.objects.filter(pk=record_id).values_list("project_id", flat=True).first()
+        with transaction.atomic():
+            project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+            record = BaselineKpiRecord.objects.select_for_update().filter(pk=record_id, project=project).first() if project else None
+            if not record:
+                return Response({"error": "Baseline & KPI record not found."}, status=status.HTTP_404_NOT_FOUND)
+            blocked = _override_active_lease(project, request, "admin_delete")
+            if blocked:
+                return blocked
+            record.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     state = request.data.get("state")
@@ -113,9 +138,11 @@ def baseline_kpi_record_detail(request, record_id):
         )
 
     with transaction.atomic():
-        record = BaselineKpiRecord.objects.select_for_update().select_related(
-            "project"
-        ).filter(pk=record_id).first()
+        project_id = BaselineKpiRecord.objects.filter(pk=record_id).values_list("project_id", flat=True).first()
+        project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+        record = BaselineKpiRecord.objects.select_for_update().select_related("project").filter(
+            pk=record_id, project=project,
+        ).first() if project else None
         if record is None:
             return Response(
                 {"error": "Baseline & KPI record not found."},
@@ -126,6 +153,9 @@ def baseline_kpi_record_detail(request, record_id):
                 {"error": "This record changed since it was loaded. Reload before saving."},
                 status=status.HTTP_409_CONFLICT,
             )
+        blocked = _override_active_lease(project, request, "admin_update")
+        if blocked:
+            return blocked
         record.state = state
         record.revision += 1
         record.updated_by = request.attributes_email

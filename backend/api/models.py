@@ -159,6 +159,34 @@ class BaselineKpiRecord(models.Model):
         db_table = "baseline_kpi_record"
 
 
+class ProjectPageEditLease(models.Model):
+    project = models.ForeignKey(MigrationIntakeSubmission, on_delete=models.CASCADE)
+    page = models.CharField(max_length=64)
+    owner_email = models.CharField(max_length=254, blank=True, default="")
+    token_hash = models.CharField(max_length=64, blank=True, default="")
+    expires_at = models.DateTimeField(null=True, blank=True)
+    heartbeat_expires_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "project_page_edit_lease"
+        constraints = [
+            models.UniqueConstraint(fields=("project", "page"), name="uniq_project_page_edit_lease"),
+        ]
+
+
+class ProjectPageEditLeaseAudit(models.Model):
+    project = models.ForeignKey(MigrationIntakeSubmission, on_delete=models.CASCADE)
+    page = models.CharField(max_length=64)
+    action = models.CharField(max_length=32)
+    actor_email = models.CharField(max_length=254)
+    previous_owner_email = models.CharField(max_length=254)
+    reason = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "project_page_edit_lease_audit"
+
+
 class LessonLearnt(models.Model):
     TYPE_CHOICES = [
         ("Repeat", "Repeat"),

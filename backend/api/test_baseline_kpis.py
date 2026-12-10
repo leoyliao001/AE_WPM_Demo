@@ -12,6 +12,24 @@ from api.models import (
 )
 
 
+class LeaseAwareAPIClient(APIClient):
+    def credentials(self, **kwargs):
+        if getattr(self, "edit_token", ""):
+            super().post(self.lease_url, {"action": "release", "token": self.edit_token}, format="json")
+            self.edit_token = ""
+        super().credentials(**kwargs)
+
+    def put(self, path, data=None, format=None, **extra):
+        if path == self.baseline_url:
+            if not getattr(self, "edit_token", ""):
+                response = super().post(self.lease_url, {"action": "acquire"}, format="json")
+                if response.status_code == 200:
+                    self.edit_token = response.data["token"]
+            if isinstance(data, dict):
+                data = {**data, "editToken": getattr(self, "edit_token", "")}
+        return super().put(path, data, format=format, **extra)
+
+
 class BaselineKpiTests(TestCase):
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
@@ -73,8 +91,10 @@ class BaselineKpiTests(TestCase):
                 ],
             },
         )
-        self.client = APIClient()
+        self.client = LeaseAwareAPIClient()
         self.url = f"/api/migration-dashboard/projects/{self.project.pk}/baseline-kpis/"
+        self.client.baseline_url = self.url
+        self.client.lease_url = f"/api/migration-dashboard/projects/{self.project.pk}/edit-lease/baseline-kpis/"
 
     def kpi(self, **overrides):
         return {

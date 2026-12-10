@@ -170,6 +170,60 @@ procedure above after deploying code that includes a migration. Migration
 the record's JSON state; weekly results no longer store corrective-action
 comments.
 
+### Reusable project page edit sessions
+
+Baseline & KPIs uses a project-and-page edit lease. Opening the page is read-only;
+an eligible editor chooses **Edit**, and **Finish editing** releases the lease.
+The existing setup locks, Group source rules, role permissions, and revision
+checks still apply. The page shows the current editor's email and remaining time.
+Viewers can manually refresh the lock status. The 10-second auto-refresh switch
+is off by default; while off, a status request is made 45 seconds after the last
+manual or automatic request. Switching it on checks every 10 seconds. This
+preference resets when the page is reopened and does not change the editor's
+heartbeat or the lease expiration.
+Local changes are not persisted until the relevant existing save action succeeds.
+There is no automatic draft recovery: finishing or leaving with unsaved inputs
+requires confirmation, and an expired or revoked session retains visible inputs
+until the user chooses to reload.
+
+The database stores one `ProjectPageEditLease` per project and page, with the
+owner's email, a hash of a random per-session token, an absolute ten-minute
+deadline, and a 75-second heartbeat deadline. The client sends a heartbeat every
+20 seconds; a heartbeat never extends the ten-minute deadline. Normal exit
+attempts a best-effort release, while disconnects, browser crashes and failed
+exit requests are recovered by the heartbeat deadline. A temporary network
+failure pauses editing until the session is verified. Once either deadline
+passes, a new editor can acquire the lease and stale tokens cannot save or
+release it. Server time and transactional validation are authoritative; the
+displayed countdown is informational.
+
+The lease endpoint is
+`/api/migration-dashboard/projects/<project_id>/edit-lease/baseline-kpis/`.
+It provides status plus acquire, heartbeat and release actions. Each Baseline
+write sends its token and checks it inside the same transaction as the write;
+project row locking serializes acquisition, writes and administrator overrides.
+Database administration of Baseline records normally works as before; if an
+active session exists, create, update or delete requires an override reason.
+The operation and session revocation are atomic, and
+`ProjectPageEditLeaseAudit` records the administrator, previous editor, action,
+reason and time even if the Baseline record is deleted.
+
+To adopt this mechanism for another page, explicitly add the page to the lease
+endpoint with its own view/edit permission checks, use
+`useProjectPageEditLease` in the UI, and enforce the token in **every** backend
+write path inside the relevant transaction. Administrative bypasses must use
+the same project lock and audited override policy. Keep page-level validation,
+business locks and optimistic revision checks; the lease does not lock data
+owned by other pages, such as Resources or Opportunity Assessment.
+
+Deploy frontend and backend together and apply migration
+`0088_projectpageeditleaseaudit_projectpageeditlease` before enabling the
+feature. All application instances must share the same database. Edit ownership
+also requires synchronized application server clocks. Edit ownership uses the
+existing SSO email resolution; the production gateway must authenticate
+and protect identity headers/tokens, since the current email helper itself does
+not verify JWT signatures. Do not rely on browser state for access enforcement.
+
 If the migration command reports a historical migration-record or schema
 inconsistency, inspect the database before making manual changes. The
 repository helper [`repair_and_migrate_mssql.py`](backend/scripts/repair_and_migrate_mssql.py)

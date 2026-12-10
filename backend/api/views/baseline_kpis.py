@@ -14,6 +14,7 @@ from api.models import (
     MigrationTeam,
     OpportunityAssessment,
     OpportunityAssessmentScope,
+    ProjectPageEditLease,
     ProjectResources,
     StakeholderRegistration,
 )
@@ -23,6 +24,7 @@ from api.permissions.attributes_access import (
     normalize_email,
 )
 from api.services.intake_options import INTAKE_OPTIONS
+from api.services import project_page_edit_lease as edit_leases
 from api.services.project_artefacts import project_permissions
 
 DIMENSIONS = [
@@ -547,6 +549,9 @@ def baseline_kpis(request, project_id):
             return Response({"error": "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."}, status=403)
         if action in {"weekly", "extend"} and not permissions["weekly"]:
             return Response({"error": "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."}, status=403)
+        lease = ProjectPageEditLease.objects.filter(project=project, page="baseline-kpis").first()
+        if not edit_leases.verify(lease, email, request.data.get("editToken")):
+            return Response({"error": "Your edit session is not active. Reload and start editing again.", "code": "edit_lease_lost"}, status=409)
         record = BaselineKpiRecord.objects.select_for_update().filter(project=project).first()
         current_revision = record.revision if record else 0
         if revision != current_revision:
@@ -811,6 +816,8 @@ def baseline_kpis(request, project_id):
         except ValueError as exc:
             return Response({"error": str(exc)}, status=400)
 
+        if not edit_leases.verify(lease, email, request.data.get("editToken")):
+            return Response({"error": "Your edit session expired before the changes could be saved.", "code": "edit_lease_lost"}, status=409)
         state = {**old_state, "cohorts": stored_cohorts, "mode": mode, "groups": groups}
         record = _save_record(project, record, state, email)
 
