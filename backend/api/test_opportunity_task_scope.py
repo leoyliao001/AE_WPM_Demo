@@ -34,6 +34,18 @@ class OpportunityTaskScopeTests(TestCase):
         return self.client.post(self.url, {"migration_request_id": self.project.migration_request_id,
                                          "state": state, "revision": revision, **extra}, format="json")
 
+    def test_first_load_has_unlocked_permissions_without_creating_a_record(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["revision"], 0)
+        self.assertEqual(response.data["lockedAt"], "")
+        self.assertEqual(response.data["lockedBy"], "")
+        self.assertEqual(response.data["unlockHistory"], [])
+        self.assertTrue(response.data["permissions"]["edit"])
+        self.assertTrue(response.data["permissions"]["lock"])
+        self.assertFalse(response.data["permissions"]["unlock"])
+        self.assertFalse(OpportunityAssessmentScope.objects.exists())
+
     def test_round_trip_both_modes_and_sync_active_rows(self):
         state = {"cat": [self.row(0, "c0")], "task": [self.row(1)], "seq": 2, "mode": "task"}
         response = self.save(state)

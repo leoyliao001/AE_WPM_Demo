@@ -312,19 +312,20 @@ def opportunity_task_scope(request, project_id):
     super_admin = is_super_admin(email)
     migration_managers = set(_migration_manager_emails(project, registration))
     can_edit_and_lock = normalize_email(project.requestor) == email or super_admin
+    locked = bool(scope and scope.locked_at)
     permissions = {
-        "edit": not bool(scope.locked_at) and can_edit_and_lock,
-        "lock": not bool(scope.locked_at) and can_edit_and_lock,
-        "unlock": bool(scope.locked_at) and (super_admin or email in migration_managers),
+        "edit": not locked and can_edit_and_lock,
+        "lock": not locked and can_edit_and_lock,
+        "unlock": locked and (super_admin or email in migration_managers),
         "migrationManager": email in migration_managers,
         "superAdmin": super_admin,
     }
     return Response({
         "migration_request_id": project.migration_request_id,
         "state": state, "revision": scope.revision if scope else 0,
-        "lockedAt": scope.locked_at.isoformat() if scope.locked_at else "",
-        "lockedBy": scope.locked_by,
-        "unlockHistory": scope.unlock_history or [],
+        "lockedAt": scope.locked_at.isoformat() if locked else "",
+        "lockedBy": scope.locked_by if scope else "",
+        "unlockHistory": (scope.unlock_history or []) if scope else [],
         "permissions": permissions,
         "fpo_approver_email": fpo_approvers[0] if len(fpo_approvers) == 1 else "",
         "catalogue_requests": catalogue_request_reminders(project),
