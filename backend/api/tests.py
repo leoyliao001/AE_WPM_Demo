@@ -11,6 +11,8 @@ from api.models import (
 	StakeholderRegistration,
 	 UserNameList,
 )
+from api.views.project_gantt import _phase_tracker_states
+from api.views.stakeholder_registration import ROLE_DEFINITIONS
 
 
 class ScopeStatementAccessTests(TestCase):
@@ -350,8 +352,13 @@ class StakeholderRegistrationTests(TestCase):
 		self.assertEqual(save_response.data["assignments"]["migration_manager"]["personIds"], [])
 
 	def test_migration_manager_rejects_ids_outside_manager_directory(self):
-		MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
 		MigrationTeam.objects.create(role="Member", email="member@example.com")
+		StakeholderRegistration.objects.create(
+			project=self.project,
+			team_members=[{"id": f"migration-team-{manager.id}", "fullName": "Manager", "email": manager.email}],
+			assignments={"migration_manager": {"personIds": [f"migration-team-{manager.id}"]}},
+		)
 		response = self.client.get(self.url, **self.headers)
 		member_id = next(
 			person["id"] for person in response.data["teamMembers"]
@@ -365,11 +372,95 @@ class StakeholderRegistrationTests(TestCase):
 				"assignments": {"migration_manager": {"personIds": [member_id]}},
 			},
 			format="json",
-			HTTP_X_USER_EMAIL="project.owner@example.com",
+			HTTP_X_USER_EMAIL="manager@example.com",
 		)
 
 		self.assertEqual(save_response.status_code, 400)
-		self.assertFalse(StakeholderRegistration.objects.filter(project=self.project).exists())
+		self.assertEqual(StakeholderRegistration.objects.get(project=self.project).assignments["migration_manager"]["personIds"], [f"migration-team-{manager.id}"])
+
+	def test_page_lock_requires_manual_confirmation_and_controls_status(self):
+		manager = {"id": "manager", "fullName": "Manager", "email": "manager@example.com"}
+		assignments = {
+			code: ({"mspRows": [{"mspName": "MSP", "personIds": ["manager"]}]}
+				   if code == "msp_focals" else {"personIds": ["manager"]})
+			for code, role in ROLE_DEFINITIONS.items() if role["required"]
+		}
+		for assignment in assignments.values():
+			assignment["lockedAt"] = timezone.now().isoformat()
+		assignments["migration_manager"] = {"personIds": ["manager"]}
+		registration = StakeholderRegistration.objects.create(
+			project=self.project, team_members=[manager], assignments=assignments,
+		)
+		headers = {"HTTP_X_USER_EMAIL": manager["email"]}
+		get_status = lambda: self.client.get(self.url, **headers).data["status"]
+		gantt_status = lambda: _phase_tracker_states(self.project)["phase-stakeholder-registration"]["status"]
+		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
+
+		locked = self.client.post(self.save_url, {"action": "lock_page"}, format="json", **headers)
+		self.assertEqual(locked.status_code, 200)
+		self.assertEqual((get_status(), gantt_status()), ("secured", "secured"))
+		self.assertIsNotNone(locked.data["pageLockedAt"])
+		self.assertEqual(self.client.post(self.save_url, {"action": "save"}, format="json", **headers).status_code, 409)
+		self.assertEqual(self.client.post(self.save_url, {"action": "unlock", "roleCode": "migration_manager"}, format="json", **headers).status_code, 409)
+
+		unlocked = self.client.post(self.save_url, {"action": "unlock_page"}, format="json", **headers)
+		self.assertEqual(unlocked.status_code, 200)
+		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
+		self.assertEqual(self.client.post(self.save_url, {"action": "lock_page"}, format="json", **headers).status_code, 200)
+		role_unlock = self.client.post(self.save_url, {"action": "unlock", "roleCode": "area_poc"}, format="json", **headers)
+		self.assertEqual(role_unlock.status_code, 200)
+		registration.refresh_from_db()
+		self.assertIsNone(registration.page_locked_at)
+		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
+		self.assertEqual(self.client.post(self.save_url, {"action": "lock_page"}, format="json", **headers).status_code, 400)
+
+	def test_view_only_and_saved_manager_permissions(self):
+		manager = {"id": "manager", "fullName": "Manager", "email": "manager@example.com"}
+		registration = StakeholderRegistration.objects.create(
+			project=self.project, team_members=[manager],
+			assignments={"migration_manager": {"personIds": ["manager"]}},
+		)
+		for email in ("project.owner@example.com", "viewer@example.com"):
+			view = self.client.get(self.url, HTTP_X_USER_EMAIL=email)
+			self.assertEqual(view.status_code, 200)
+			self.assertFalse(view.data["permissions"]["edit"])
+			self.assertEqual(self.client.post(self.save_url, {"action": "unlock_page"}, format="json", HTTP_X_USER_EMAIL=email).status_code, 403)
+		self.assertTrue(self.client.get(self.url, HTTP_X_USER_EMAIL=manager["email"]).data["permissions"]["edit"])
+		registration.assignments["migration_manager"]["personIds"] = []
+		registration.save()
+		self.assertEqual(self.client.post(self.save_url, {"action": "save"}, format="json", HTTP_X_USER_EMAIL=manager["email"]).status_code, 403)
+
+	def test_unstarted_ignores_saved_empty_registration_and_counts_optional_roles(self):
+		registration = StakeholderRegistration.objects.create(project=self.project, assignments={})
+		def statuses():
+			return (
+				self.client.get(self.url, **self.headers).data["status"],
+				_phase_tracker_states(self.project)["phase-stakeholder-registration"]["status"],
+			)
+		self.assertEqual(statuses(), ("not_started", "not_started"))
+		registration.assignments = {"business_resilience": {"personIds": ["person"]}}
+		registration.save()
+		self.assertEqual(statuses(), ("in_progress", "in_progress"))
+
+	def test_manager_still_needs_designated_assigner_role(self):
+		manager = {"id": "manager", "fullName": "Manager", "email": "manager@example.com"}
+		registration = StakeholderRegistration.objects.create(
+			project=self.project, team_members=[manager],
+			assignments={"migration_manager": {"personIds": ["manager"]}},
+		)
+		headers = {"HTTP_X_USER_EMAIL": manager["email"]}
+		data = self.client.get(self.url, **headers).data
+		self.assertFalse(data["assignmentPermissions"]["project_sponsor"])
+		data["assignments"]["project_sponsor"]["personIds"] = ["manager"]
+		payload = {"action": "save", "teamMembers": data["teamMembers"], "assignments": data["assignments"]}
+		self.assertEqual(self.client.post(self.save_url, payload, format="json", **headers).status_code, 403)
+		registration.assignments["area_poc"] = {"personIds": ["manager"], "lockedAt": timezone.now().isoformat()}
+		registration.save()
+		data = self.client.get(self.url, **headers).data
+		self.assertTrue(data["assignmentPermissions"]["project_sponsor"])
+		data["assignments"]["project_sponsor"]["personIds"] = ["manager"]
+		payload.update(teamMembers=data["teamMembers"], assignments=data["assignments"])
+		self.assertEqual(self.client.post(self.save_url, payload, format="json", **headers).status_code, 200)
 
 	def test_pending_defaults_exclude_other_roles_and_preserve_existing_members(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")

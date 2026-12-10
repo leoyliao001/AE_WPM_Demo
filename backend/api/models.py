@@ -428,6 +428,8 @@ class StakeholderRegistration(models.Model):
     migration_team_defaults_applied = models.BooleanField(default=False)
     assignments = models.JSONField(default=dict)
     audit_log = models.JSONField(default=list)
+    page_locked_at = models.DateTimeField(null=True, blank=True)
+    page_locked_by = models.CharField(max_length=254, blank=True, default="")
     revision = models.PositiveIntegerField(default=0)
     updated_by = models.CharField(max_length=254, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)

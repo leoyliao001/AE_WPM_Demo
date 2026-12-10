@@ -244,7 +244,7 @@ const selectedProjectId = ref(String(route.query.project || ''))
 const project = ref(null)
 const ganttTasks = ref([])
 const ganttSaved = ref(false)
-const stakeholderRegistrationComplete = ref(false)
+const stakeholderRegistrationState = ref('pending')
 const scopeStatementState = ref('pending')
 const resourcesState = ref('pending')
 const accessEnablementState = ref('pending')
@@ -334,7 +334,7 @@ const milestoneStateById = computed(() => {
   return {
     intake: 'complete',
     project_charter: p.projectCharterSaved ? 'active' : 'pending',
-    stakeholders: stakeholderRegistrationComplete.value ? 'complete' : 'pending',
+    stakeholders: stakeholderRegistrationState.value,
     scope_statement: scopeStatementState.value,
     resources: resourcesState.value,
     access_enablement: accessEnablementState.value,
@@ -554,7 +554,7 @@ const loadProjectData = async (id) => {
   ganttTasks.value = []
   ganttSaved.value = false
   oaHasRows.value = false
-  stakeholderRegistrationComplete.value = false
+  stakeholderRegistrationState.value = 'pending'
   scopeStatementState.value = 'pending'
   resourcesState.value = 'pending'
   accessEnablementState.value = 'pending'
@@ -623,19 +623,10 @@ const loadProjectData = async (id) => {
 
   try {
     const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/stakeholder-registration/`)
-    const roles = (data.groups || []).flatMap((group) => group.roles || [])
-    stakeholderRegistrationComplete.value = Boolean(data.saved) && roles
-      .filter((role) => role.required)
-      .every((role) => {
-        const assignment = data.assignments?.[role.code]
-        if (!assignment?.lockedAt) return false
-        if (assignment.notApplicable) return true
-        return role.code === 'msp_focals'
-          ? (assignment.mspRows || []).length > 0 && assignment.mspRows.every((row) => row.personIds?.length === 1)
-          : (assignment.personIds || []).length > 0
-      })
+    stakeholderRegistrationState.value = data.status === 'secured'
+      ? 'complete' : data.status === 'in_progress' ? 'active' : 'pending'
   } catch {
-    stakeholderRegistrationComplete.value = false
+    stakeholderRegistrationState.value = 'pending'
   }
 }
 

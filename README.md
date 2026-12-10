@@ -492,6 +492,13 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   locking, revision or assignment rules and dashboard completion. Stakeholder
   assigner rules and the current user's assignment permissions are displayed
   from the API; the guides do not change permissions or project data.
+- Stakeholder Registration is viewable by signed-in users; only saved, assigned
+  Migration Managers and Super Admins can edit it. Existing restricted-role
+  assigner rules still apply. Lock each required role, then manually select
+  **Lock Page** to mark the registration Secured in Project Phases and Gantt.
+  Optional roles need not be locked, but the page must be unlocked before
+  changing them. Unlocking a required role also clears page completion. Existing
+  registrations require a manual Lock Page after deploying migration 0089.
 - Export uses the browser's Print / Save as PDF for the online view. No new
   package or Word/PPT export service is required. Apply backend migrations before
   opening the new pages.

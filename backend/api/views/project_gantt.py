@@ -43,7 +43,7 @@ from api.services.business_impact_analysis import (
     effective_questionnaire,
 )
 from api.services.project_artefacts import access_summary, resource_ready, scope_source
-from api.views.stakeholder_registration import ROLE_DEFINITIONS
+from api.views.stakeholder_registration import stakeholder_status
 
 MAX_WEEK = 44
 MIN_WEEK = 1
@@ -147,32 +147,12 @@ def _phase_tracker_states(project, plan=None):
         states[task_id] = {"status": state, "completedAt": completed_at if complete else None}
 
     registration = StakeholderRegistration.objects.filter(project=project).first()
-    assignments = registration.assignments if registration and isinstance(registration.assignments, dict) else {}
-    required_roles_secured = True
-    has_assignments = bool(registration)
-    for role_code, role in ROLE_DEFINITIONS.items():
-        if not role["required"]:
-            continue
-        assignment = assignments.get(role_code, {})
-        assignment = assignment if isinstance(assignment, dict) else {}
-        if assignment.get("notApplicable"):
-            filled = True
-        elif role_code == "msp_focals":
-            rows = assignment.get("mspRows", [])
-            filled = bool(rows) and all(
-                isinstance(row, dict)
-                and isinstance(row.get("personIds"), list)
-                and len(row["personIds"]) == 1
-                for row in rows
-            )
-        else:
-            filled = bool(assignment.get("personIds"))
-        required_roles_secured = required_roles_secured and filled and bool(assignment.get("lockedAt"))
+    registration_status = stakeholder_status(registration)
     set_state(
         "phase-stakeholder-registration",
-        complete=bool(registration and required_roles_secured),
-        started=has_assignments,
-        completed_at=registration.updated_at if registration else None,
+        complete=registration_status == "secured",
+        started=registration_status == "in_progress",
+        completed_at=registration.page_locked_at if registration else None,
     )
 
     opportunity_scope = OpportunityAssessmentScope.objects.filter(project=project).first()

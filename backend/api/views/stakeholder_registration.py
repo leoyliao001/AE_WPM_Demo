@@ -165,12 +165,11 @@ def _authorize(request, project):
             {"error": "Sign in required. Missing SSO email."},
             status=status.HTTP_401_UNAUTHORIZED,
         )
-    if email != normalize_email(project.requestor) and not can_access_table(email, "stakeholder_registration"):
-        return None, Response(
-            {"error": "Only the project requestor or a user with Stakeholder Registration access can manage this registration."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
     return email, None
+
+
+def _can_edit_registration(registration, email):
+    return is_super_admin(email) or email in _assigned_role_emails(registration, "migration_manager")
 
 
 def _can_assign_role(registration, email, role_code):
@@ -199,6 +198,7 @@ def _can_assign_role(registration, email, role_code):
 
 def _serialize(project, registration, email):
     super_admin = is_super_admin(email)
+    can_edit = _can_edit_registration(registration, email)
     assignments = copy.deepcopy(registration.assignments or {}) if registration else {}
     manager_options = _migration_team_people("Manager")
     member_defaults = _migration_team_people()
@@ -223,11 +223,15 @@ def _serialize(project, registration, email):
         "requestor": project.requestor,
         "saved": bool(registration),
         "revision": registration.revision if registration else 0,
+        "pageLockedAt": registration.page_locked_at.isoformat() if registration and registration.page_locked_at else "",
+        "pageLockedBy": registration.page_locked_by if registration else "",
+        "status": stakeholder_status(registration),
+        "permissions": {"edit": can_edit},
         "updatedAt": registration.updated_at.isoformat() if registration else "",
         "updatedBy": registration.updated_by if registration else "",
         "groups": STAKEHOLDER_GROUPS,
         "assignmentPermissions": {
-            role_code: super_admin or _can_assign_role(registration, email, role_code)
+            role_code: can_edit and (super_admin or _can_assign_role(registration, email, role_code))
             for role_code in ROLE_DEFINITIONS
         },
         "teamMembers": team_members,
@@ -307,7 +311,7 @@ def _normalize_person_ids(raw_ids, valid_ids, role):
     return person_ids
 
 
-def _normalize_assignments(raw_assignments, team_members, manager_ids, super_admin):
+def _normalize_assignments(raw_assignments, team_members, manager_ids, super_admin, existing_manager_ids=()):
     if not isinstance(raw_assignments, dict):
         raise ValueError("Role assignments must be an object.")
     valid_ids = {person["id"] for person in team_members}
@@ -342,7 +346,7 @@ def _normalize_assignments(raw_assignments, team_members, manager_ids, super_adm
                 assignment["mspRows"].append({"mspName": msp_name[:120], "personIds": person_ids})
         else:
             if role_code == "migration_manager":
-                assignment_ids = manager_ids | valid_ids if super_admin else manager_ids
+                assignment_ids = manager_ids | valid_ids if super_admin else manager_ids | (set(existing_manager_ids) & valid_ids)
             else:
                 assignment_ids = valid_ids
             assignment["personIds"] = _normalize_person_ids(raw.get("personIds", []), assignment_ids, role)
@@ -366,11 +370,30 @@ def _assignment_content(assignment):
 
 def _role_is_filled(role, assignment):
     if assignment.get("notApplicable"):
-        return True
+        return not role["required"]
     if role["code"] == "msp_focals":
         rows = assignment.get("mspRows", [])
         return bool(rows) and all(len(row.get("personIds", [])) == 1 for row in rows)
     return bool(assignment.get("personIds"))
+
+
+def stakeholder_status(registration):
+    if not registration:
+        return "not_started"
+    assignments = registration.assignments or {}
+    required_complete = all(
+        _role_is_filled(role, assignments.get(code, {}))
+        and bool(assignments.get(code, {}).get("lockedAt"))
+        for code, role in ROLE_DEFINITIONS.items() if role["required"]
+    )
+    if registration.page_locked_at and required_complete:
+        return "secured"
+    started = any(
+        assignment.get("personIds") or assignment.get("mspRows")
+        or assignment.get("notApplicable") or assignment.get("notes")
+        for assignment in assignments.values() if isinstance(assignment, dict)
+    )
+    return "in_progress" if started or registration.page_locked_at else "not_started"
 
 
 def _append_audit(registration, email, action, role_code="", details=""):
@@ -403,15 +426,18 @@ def search_stakeholder_people(request, project_id):
     project = _get_project(project_id)
     if not project:
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
-    _email, error = _authorize(request, project)
+    email, error = _authorize(request, project)
     if error:
         return error
 
+    registration = StakeholderRegistration.objects.filter(project=project).first()
+    if not (_can_edit_registration(registration, email) or email == normalize_email(project.requestor)
+            or can_access_table(email, "stakeholder_registration")):
+        return Response({"error": "You do not have access to search the people directory."}, status=status.HTTP_403_FORBIDDEN)
     query = str(request.query_params.get("q") or "").strip()
     if len(query) < 2:
         return Response({"error": "Enter at least 2 characters to search."}, status=status.HTTP_400_BAD_REQUEST)
 
-    registration = StakeholderRegistration.objects.filter(project=project).first()
     existing_emails = {
         normalize_email(person.get("email"))
         for person in (registration.team_members if registration else [])
@@ -432,12 +458,23 @@ def save_stakeholder_registration(request, project_id):
         return error
     payload = request.data if isinstance(request.data, dict) else {}
     action = str(payload.get("action") or "save").strip().lower()
-    if action not in {"save", "lock", "unlock", "lock_all"}:
+    if action not in {"save", "lock", "unlock", "lock_page", "unlock_page"}:
         return Response({"error": "Unsupported action."}, status=status.HTTP_400_BAD_REQUEST)
 
     super_admin = is_super_admin(email)
     with transaction.atomic():
+        MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
         registration = StakeholderRegistration.objects.select_for_update().filter(project=project).first()
+        if not _can_edit_registration(registration, email):
+            return Response({"error": "Only an assigned Migration Manager or Super Admin can edit this registration."}, status=status.HTTP_403_FORBIDDEN)
+        if registration and registration.page_locked_at:
+            is_required_unlock = (
+                action == "unlock"
+                and payload.get("roleCode") in ROLE_DEFINITIONS
+                and ROLE_DEFINITIONS[payload["roleCode"]]["required"]
+            )
+            if action != "unlock_page" and not is_required_unlock:
+                return Response({"error": "The page is locked. Unlock the page before making changes."}, status=status.HTTP_409_CONFLICT)
         if action == "save":
             try:
                 team_members_payload = payload.get(
@@ -462,6 +499,7 @@ def save_stakeholder_registration(request, project_id):
                     team_members,
                     manager_ids,
                     super_admin,
+                    (registration.assignments or {}).get("migration_manager", {}).get("personIds", []) if registration else [],
                 )
             except ValueError as exc:
                 return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -506,20 +544,30 @@ def save_stakeholder_registration(request, project_id):
                     status=status.HTTP_409_CONFLICT,
                 )
             assignments = copy.deepcopy(registration.assignments)
-            if action == "lock_all":
+            if action == "lock_page":
                 missing = [
                     role["label"] for role in ROLE_DEFINITIONS.values()
-                    if role["required"] and not _role_is_filled(role, assignments.get(role["code"], {}))
+                    if role["required"] and (
+                        not _role_is_filled(role, assignments.get(role["code"], {}))
+                        or not assignments.get(role["code"], {}).get("lockedAt")
+                    )
                 ]
                 if missing:
                     return Response(
-                        {"error": f"Assign required roles before locking: {', '.join(missing)}."},
+                        {"error": f"Fill and lock required roles before locking the page: {', '.join(missing)}."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                role_codes = [
-                    code for code, assignment in assignments.items()
-                    if _role_is_filled(ROLE_DEFINITIONS[code], assignment)
-                ]
+                if registration.page_locked_at:
+                    return Response({"error": "The page is already locked."}, status=status.HTTP_409_CONFLICT)
+                registration.page_locked_at = timezone.now()
+                registration.page_locked_by = email
+                role_codes = []
+            elif action == "unlock_page":
+                if not registration.page_locked_at:
+                    return Response({"error": "The page is already unlocked."}, status=status.HTTP_409_CONFLICT)
+                registration.page_locked_at = None
+                registration.page_locked_by = ""
+                role_codes = []
             else:
                 role_code = str(payload.get("roleCode") or "")
                 if role_code not in ROLE_DEFINITIONS:
@@ -529,23 +577,32 @@ def save_stakeholder_registration(request, project_id):
             for role_code in role_codes:
                 role = ROLE_DEFINITIONS[role_code]
                 assignment = assignments.setdefault(role_code, _empty_assignment(role_code))
-                if action in {"lock", "lock_all"}:
+                if action == "lock":
                     if not _role_is_filled(role, assignment):
                         return Response({"error": f"Assign {role['label']} before locking."}, status=status.HTTP_400_BAD_REQUEST)
                     if not assignment.get("lockedAt"):
                         assignment["lockedAt"] = timezone.now().isoformat()
                         assignment["lockedBy"] = email
                 else:
+                    if not assignment.get("lockedAt"):
+                        return Response({"error": f"{role['label']} is already unlocked."}, status=status.HTTP_409_CONFLICT)
                     assignment["lockedAt"] = ""
                     assignment["lockedBy"] = ""
+                    if role["required"]:
+                        registration.page_locked_at = None
+                        registration.page_locked_by = ""
             registration.assignments = assignments
-            registration.save(update_fields=["assignments", "updated_at"])
+            registration.save(update_fields=["assignments", "page_locked_at", "page_locked_by", "updated_at"])
             _append_audit(
                 registration,
                 email,
                 action,
-                role_code="*" if action == "lock_all" else role_codes[0],
-                details=f"{action.replace('_', ' ').title()} stakeholder assignment.",
+                role_code=role_codes[0] if role_codes else "*",
+                details=(
+                    f"{action.replace('_', ' ').title()} stakeholder registration."
+                    if action in {"lock_page", "unlock_page"}
+                    else f"{action.title()} stakeholder assignment."
+                ),
             )
 
     return Response(_serialize(project, registration, email))
