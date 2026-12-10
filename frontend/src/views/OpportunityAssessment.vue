@@ -165,6 +165,7 @@ const unlockReasonOpen = ref(false)
 const unlockReason = ref('')
 const assessmentLocked = ref(false)
 const assessmentLockedBy = ref('')
+const migrationManagerEmails = ref([])
 const assessmentMigrationRequestId = ref('')
 const assessmentLockPermissions = ref({ edit: true, lock: true, unlock: false })
 let frameDialogRequest = null
@@ -189,6 +190,12 @@ useTopbarNotice(computed(() => {
       ? 'Unlock it with a reason before making changes.'
       : 'Ask an authorised user to unlock it before making changes.'
     warnings.push({ key: 'locked', message: `The assessment is locked${owner}. ${action}` })
+    warnings.push({
+      key: 'migration-managers',
+      message: migrationManagerEmails.value.length
+        ? `Migration Manager: ${migrationManagerEmails.value.join(', ')}`
+        : 'No Migration Manager is assigned in the saved Stakeholder Registration. Contact a Super Admin.'
+    })
   } else if (!assessmentLockPermissions.value.edit) {
     warnings.push({ key: 'permission', message: 'You do not have permission to edit this assessment.' })
   }
@@ -631,6 +638,7 @@ async function submitLockAction(action, reason = '') {
     revision = data.revision
     assessmentLocked.value = Boolean(data.lockedAt)
     assessmentLockedBy.value = data.lockedBy || ''
+    migrationManagerEmails.value = data.migrationManagerEmails
     assessmentMigrationRequestId.value = data.migration_request_id || ''
     assessmentLockPermissions.value = data.permissions || { edit: true, lock: true, unlock: false }
     dirty.value = false
@@ -677,6 +685,7 @@ async function loadAssessment() {
     assessmentMigrationRequestId.value = data.migration_request_id || ''
     assessmentLocked.value = Boolean(data.lockedAt)
     assessmentLockedBy.value = data.lockedBy || ''
+    migrationManagerEmails.value = data.migrationManagerEmails
     assessmentLockPermissions.value = data.permissions || { edit: true, lock: true, unlock: false }
     dirty.value = false
     documentSource.value = buildDocument(data)

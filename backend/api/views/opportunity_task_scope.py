@@ -310,7 +310,7 @@ def opportunity_task_scope(request, project_id):
     ).first()
     fpo_approvers = _assigned_role_emails(registration, "fpo")
     super_admin = is_super_admin(email)
-    migration_managers = set(_migration_manager_emails(project, registration))
+    migration_managers = _migration_manager_emails(project, registration)
     can_edit_and_lock = normalize_email(project.requestor) == email or super_admin
     locked = bool(scope and scope.locked_at)
     permissions = {
@@ -327,6 +327,7 @@ def opportunity_task_scope(request, project_id):
         "lockedBy": scope.locked_by if scope else "",
         "unlockHistory": (scope.unlock_history or []) if scope else [],
         "permissions": permissions,
+        "migrationManagerEmails": migration_managers,
         "fpo_approver_email": fpo_approvers[0] if len(fpo_approvers) == 1 else "",
         "catalogue_requests": catalogue_request_reminders(project),
         "catalogue_additions": _catalogue_additions(),

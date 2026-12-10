@@ -44,6 +44,7 @@ class OpportunityTaskScopeTests(TestCase):
         self.assertTrue(response.data["permissions"]["edit"])
         self.assertTrue(response.data["permissions"]["lock"])
         self.assertFalse(response.data["permissions"]["unlock"])
+        self.assertEqual(response.data["migrationManagerEmails"], [])
         self.assertFalse(OpportunityAssessmentScope.objects.exists())
 
     def test_round_trip_both_modes_and_sync_active_rows(self):
@@ -102,6 +103,29 @@ class OpportunityTaskScopeTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["fpo_approver_email"], "area-fpo@example.com")
+
+    def test_scope_returns_saved_assigned_migration_manager_emails(self):
+        registration = StakeholderRegistration.objects.create(
+            project=self.project,
+            team_members=[
+                {"id": "manager-1", "email": "Manager1@Example.com"},
+                {"id": "manager-2", "email": "manager2@example.com"},
+                {"id": "other", "email": "other@example.com"},
+            ],
+            assignments={"migration_manager": {"personIds": ["manager-1", "manager-2", "manager-1"]}},
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["migrationManagerEmails"], ["manager1@example.com", "manager2@example.com"])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager1@example.com")
+        self.assertEqual(self.client.get(self.url).data["migrationManagerEmails"], response.data["migrationManagerEmails"])
+
+        registration.assignments = {"migration_manager": {"personIds": ["manager-2"]}}
+        registration.save()
+        self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
+        self.assertEqual(self.client.get(self.url).data["migrationManagerEmails"], ["manager2@example.com"])
 
     def test_country_and_duplicate_validation(self):
         state = {"cat": None, "task": [self.row()], "seq": 2, "mode": "task"}
