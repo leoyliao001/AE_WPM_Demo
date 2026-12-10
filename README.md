@@ -719,6 +719,13 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   artefacts use the same presentation for their own applicable requirements.
   Approval and Gantt reminders reached from Project Phases are scoped to that
   navigation context; their existing contextual messages remain available.
+- Plan, Execute, Monitor & Control, and Close & Realise Value reuse these
+  reminders for shared artefacts. Knowledge Transfer shows edit-permission and
+  local-draft guidance; Baseline & KPIs highlights missing sources and relevant
+  edit-session restrictions; Lessons Learnt shows required details or an
+  existing submission; BAU Controls shows acceptance requirements or the effect
+  of editing a confirmed agreement. Edit-session controls, draft-import actions,
+  field validation and operation results remain on their respective pages.
 - Toll Gates links **Resources** to `/migration-dashboard/:id/resources` and
   **Access & Enablement Requirements** to `/migration-dashboard/:id/access-enablement`.
   The Resources portfolio at `/resources` shows accessible projects, product /

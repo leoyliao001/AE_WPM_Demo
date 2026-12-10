@@ -393,6 +393,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import {
   BAU_REVIEW_CADENCE_OPTIONS,
   BAU_WORKING_CADENCE_OPTIONS
@@ -458,6 +459,16 @@ const successMessage = ref('')
 const areaAcceptanceValue = computed(() => form.areaAccepted ? ['accepted'] : [])
 const gscAcceptanceValue = computed(() => form.gscAccepted ? ['accepted'] : [])
 const statusLabel = computed(() => agreementStatus.value === 'confirmed' ? 'CONFIRMED' : 'POST-HYPERCARE · DRAFT')
+useTopbarNotice(computed(() => {
+  if (loading.value || loadError.value || !project.value) return null
+  if (agreementStatus.value === 'confirmed') {
+    return { heading: 'BAU agreement needs attention', warnings: [{ key: 'confirmed', message: 'Saving changes returns the agreement to draft and requires re-confirmation by both parties.' }] }
+  }
+  const blockers = []
+  if (!form.areaAccepted) blockers.push({ key: 'area', message: 'Area must accept the agreement before confirmation.' })
+  if (!form.gscAccepted) blockers.push({ key: 'gsc', message: 'GSC must accept the agreement before confirmation.' })
+  return blockers.length ? { heading: 'BAU agreement needs attention', blockersHeading: 'Before confirming', blockers } : null
+}))
 
 async function loadAgreement() {
   if (!projectId.value) {

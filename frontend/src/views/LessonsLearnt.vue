@@ -180,6 +180,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import {
   LESSON_ARTEFACT_OPTIONS,
   LESSON_PHASE_OPTIONS,
@@ -226,6 +227,17 @@ const savedLesson = ref(null)
 const hasRequiredDetails = computed(() =>
   Boolean(form.happened.trim() && form.learned.trim() && form.nextTime.trim())
 )
+useTopbarNotice(computed(() => {
+  if (loading.value || loadError.value) return null
+  if (savedLesson.value) {
+    return { heading: 'Lessons Learnt needs attention', warnings: [{ key: 'submitted', message: 'This project already has a saved lesson and cannot submit another here.' }] }
+  }
+  const blockers = []
+  if (!form.happened.trim()) blockers.push({ key: 'happened', message: 'Describe what happened.' })
+  if (!form.learned.trim()) blockers.push({ key: 'learned', message: 'Describe what was learned.' })
+  if (!form.nextTime.trim()) blockers.push({ key: 'next-time', message: 'Describe what to do differently next time.' })
+  return blockers.length ? { heading: 'Lessons Learnt needs attention', blockersHeading: 'Before saving', blockers } : null
+}))
 
 async function loadLessons() {
   loading.value = true

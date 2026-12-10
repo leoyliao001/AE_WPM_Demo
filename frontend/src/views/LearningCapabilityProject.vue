@@ -10,7 +10,6 @@
           <button type="button" class="inline-action" :disabled="!canEdit" @click="importLegacyDraft">Import browser draft</button>
           <button type="button" class="inline-action" @click="ignoreLegacyDraft">Continue without importing</button>
         </p>
-        <p v-if="!canEdit" class="note note--warning">Only the assigned Project Migration Manager or a Platform Super Admin can save L&amp;D data.</p>
         <div class="kt-heading">
           <div class="kt-heading__details">
             <div class="title-row"><h1>Knowledge Transfer</h1><span class="project-chip">{{ project.migrationRequestId }}</span></div>
@@ -178,6 +177,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 
 const route = useRoute()
 const fromTollGates = computed(() => route.query.from === 'toll-gates')
@@ -264,6 +264,13 @@ const legacyStorageKey = computed(() => `wpm_kt_v2_${storageId.value}`)
 const legacyEvidenceKey = computed(() => `wpm_kt_evidence_${storageId.value}`)
 const learningCapabilityUrl = computed(() => `/api/migration-dashboard/projects/${encodeURIComponent(route.params.id)}/learning-capability/`)
 const canEdit = computed(() => Boolean(learningAccess.value.edit))
+useTopbarNotice(computed(() => {
+  if (!project.value || loading.value) return null
+  const warnings = []
+  if (!canEdit.value) warnings.push({ key: 'permission', message: 'Only the assigned Project Migration Manager or a Platform Super Admin can save L&D data.' })
+  if (legacyDraftAvailable.value) warnings.push({ key: 'legacy-draft', message: 'This browser contains an older local draft. Import it or continue without importing using the actions on this page.' })
+  return warnings.length ? { heading: 'Knowledge Transfer needs attention', warnings } : null
+}))
 let noticeTimer
 let hydrating = false
 

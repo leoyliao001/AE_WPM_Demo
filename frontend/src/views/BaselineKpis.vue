@@ -618,6 +618,7 @@ import '@maersk-global/mds-components-core/mc-select'
 import '@maersk-global/mds-components-core/mc-textarea'
 import '@maersk-global/mds-components-core/mc-dialog'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { useProjectPageEditLease } from '../composables/useProjectPageEditLease.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { canEditGroupCohort as isGroupSourceOrUngrouped, syncGroupDraft } from '../utils/baselineKpiGroups.js'
@@ -675,6 +676,23 @@ const dimensionOptions = ['Service', 'Quality', 'Governance', 'Customer', 'Opera
 const measureOptions = ['>=', '<=', '=', '>', '<']
 
 const processOptions = computed(() => record.value?.processOptions || [])
+useTopbarNotice(computed(() => {
+  if (!record.value || loading.value) return null
+  const warnings = []
+  if (!record.value.cohorts.length) {
+    warnings.push({ key: 'cohorts', message: 'Create cohorts in Resources before maintaining Baseline & KPIs.', to: `/migration-dashboard/${projectId.value}/resources?from=toll-gates&project=${projectId.value}`, linkLabel: 'Open Resources' })
+  } else if (!processOptions.value.length) {
+    warnings.push({ key: 'processes', message: 'Complete and save Opportunity Assessment to provide selected L3 Process options.', to: `/migration-dashboard/${projectId.value}/opportunity-assessment?from=toll-gates&project=${projectId.value}`, linkLabel: 'Open Opportunity Assessment' })
+  }
+  if (!canStartEditing.value) {
+    warnings.push({ key: 'permission', message: 'You do not have a role that can edit this page.' })
+  } else if (!leaseToken.value && leaseStatus.value.locked) {
+    warnings.push({ key: 'locked', message: `An edit session is held by ${leaseStatus.value.ownerEmail || 'another user'}. Refresh the session status before editing.` })
+  } else if (leaseCanEdit.value && leaseRemaining.value <= 120) {
+    warnings.push({ key: 'expiring', message: 'Your edit session is ending soon. Save your changes before time runs out.' })
+  }
+  return warnings.length ? { heading: 'Baseline & KPIs needs attention', warnings } : null
+}))
 const setupCount = computed(() => record.value?.cohorts.filter(cohort => cohort.setupSubmitted).length || 0)
 const weeklyResultCount = computed(() => record.value?.cohorts.reduce(
   (count, cohort) => count + cohort.kpis.reduce(
