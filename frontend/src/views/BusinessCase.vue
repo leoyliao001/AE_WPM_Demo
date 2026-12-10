@@ -64,6 +64,24 @@
             <mc-select v-else-if="choiceOptions(field.key) || field.key === 'location_strategy_custom'" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked || isReadOnlyIntakeField(field.key)" :listsearch="field.key === 'function_name'" fit="medium" width="full-width" optionsheight="320px" :placeholder="`Select ${field.label.toLowerCase()}`" @optionselected="changeIntakeChoice(field.key, $event)">
               <mc-option v-for="option in field.key === 'location_strategy_custom' ? [{ value: 'Y', label: 'Yes' }, { value: 'N', label: 'No' }] : displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
             </mc-select>
+            <div v-else-if="field.key === 'business_owner'" class="bc-owner-picker">
+              <label for="bc-owner-search">Business owner</label>
+              <div class="bc-owner-selected">
+                <span>Selected: <strong>{{ intakeDraft.business_owner || 'None' }}</strong></span>
+                <button v-if="intakeDraft.business_owner" type="button" :disabled="blocked" @click="intakeDraft.business_owner = ''">Clear</button>
+              </div>
+              <input id="bc-owner-search" v-model="ownerQuery" type="search" autocomplete="off" placeholder="Search directory by name or email" :disabled="blocked" />
+              <p v-if="ownerQuery.trim().length === 1" class="bc-owner-message">Enter at least 2 characters to search the directory.</p>
+              <p v-if="ownerSearchLoading" class="bc-owner-message" role="status">Searching directory…</p>
+              <p v-if="ownerSearchError" class="bc-owner-message bc-owner-message--error" role="alert">{{ ownerSearchError }}</p>
+              <div v-if="ownerResults.length" class="bc-owner-results" aria-label="Business owner search results">
+                <button v-for="person in ownerResults" :key="person.id" type="button" :disabled="blocked || !person.mail" @click="selectBusinessOwner(person)">
+                  <strong>{{ person.displayName || person.mail || 'Unknown person' }}</strong>
+                  <small>{{ person.mail || 'No email address' }}</small>
+                </button>
+              </div>
+              <p v-else-if="ownerSearched && !ownerSearchLoading && !ownerSearchError" class="bc-owner-message" role="status">No directory matches found.</p>
+            </div>
             <mc-textarea v-else-if="field.key === 'initial_rationale'" class="bc-intake-wide" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" fit="medium" :rows="3" @input="intakeDraft[field.key] = $event.target.value" />
             <mc-input v-else :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked || isReadOnlyIntakeField(field.key)" fit="medium" width="full-width" :type="field.type || 'text'" :min="field.key === 'target_end_date' ? intakeDraft.target_start_date : undefined" @input="intakeDraft[field.key] = $event.target.value" />
           </template>
@@ -164,6 +182,7 @@ import BusinessCaseSavedSnapshot from '../components/BusinessCaseSavedSnapshot.v
 import { businessCaseDetailFields as detailFields, useBusinessCase } from '../composables/useBusinessCase.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
+import { useDirectorySearch } from '../composables/useDirectorySearch.js'
 import { canAccessAttributesTable, fetchMyAttributesAccess } from '../utils/attributesAccess.js'
 import '../styles/businessCase.css'
 import '@maersk-global/mds-components-core/mc-button'
@@ -185,6 +204,11 @@ const { record, details, financialInputs, loading, pending, error, success, dirt
 const editIntake = ref(false)
 const intakeDraft = ref({})
 const intakeBaseline = ref('')
+const ownerQuery = ref('')
+const {
+  results: ownerResults, searched: ownerSearched, loading: ownerSearchLoading,
+  error: ownerSearchError, reset: resetOwnerSearch, schedule: scheduleOwnerSearch,
+} = useDirectorySearch(computed(() => `/api/migration-dashboard/projects/${route.params.id}/business-case/people/`))
 const revisionReason = ref('')
 const canManageCostRates = ref(false)
 const costRatesAccessChecked = ref(false)
@@ -278,6 +302,11 @@ function resetIntake() {
   }))
   intakeBaseline.value = JSON.stringify(intakeDraft.value)
 }
+function selectBusinessOwner(person) {
+  if (!person.mail) return
+  intakeDraft.value.business_owner = person.displayName?.trim() || person.mail.trim()
+  ownerQuery.value = ''
+}
 const intakeEditOrder = [
   'project_name', 'migration_type', 'function_name', 'products', 'region', 'areas',
   'countries', 'business_owner', 'location_strategy_custom', 'default_location_strategies',
@@ -355,8 +384,16 @@ function cancelIntakeEdit() {
   editIntake.value = false
 }
 watch(editIntake, (enabled) => {
-  if (!enabled) resetIntake()
+  if (!enabled) {
+    ownerQuery.value = ''
+    resetOwnerSearch()
+    resetIntake()
+  }
 })
+watch(ownerQuery, query => {
+  if (editIntake.value) scheduleOwnerSearch(query)
+  else resetOwnerSearch()
+}, { flush: 'sync' })
 async function loadProject() {
   if (await load(route.params.id)) {
     editIntake.value = false
@@ -401,7 +438,11 @@ function printPage() {
   window.print()
 }
 onMounted(loadCostRatesAccess)
-watch(() => route.params.id, loadProject, { immediate: true })
+watch(() => route.params.id, () => {
+  ownerQuery.value = ''
+  resetOwnerSearch()
+  loadProject()
+}, { immediate: true })
 </script>
 
 <style scoped>

@@ -318,7 +318,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import { writeFile } from 'xlsx'
@@ -326,6 +326,7 @@ import { buildStakeholderWorkbook } from '../utils/stakeholderRegistrationExport
 import PageShell from '../components/PageShell.vue'
 import PermissionsRulesHelp from '../components/PermissionsRulesHelp.vue'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
+import { useDirectorySearch } from '../composables/useDirectorySearch.js'
 import '@maersk-global/mds-components-core/mc-icon'
 
 const route = useRoute()
@@ -348,14 +349,13 @@ const directoryResults = ref([])
 const directorySearched = ref(false)
 const directoryLoading = ref(false)
 const directoryError = ref('')
-const roleDirectoryResults = ref([])
-const roleDirectorySearched = ref(false)
-const roleDirectoryLoading = ref(false)
-const roleDirectoryError = ref('')
+const {
+  results: roleDirectoryResults, searched: roleDirectorySearched,
+  loading: roleDirectoryLoading, error: roleDirectoryError,
+  reset: clearRoleDirectoryResults, schedule: scheduleRoleDirectory,
+} = useDirectorySearch(computed(() => `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/people/`))
 const roleDirectoryMspIndex = ref(null)
 const pendingRoleMembers = ref([])
-let roleDirectoryRequest = 0
-let roleDirectoryTimer = null
 
 const teamMembers = computed(() => registration.value?.teamMembers || [])
 const roleTeamMembers = computed(() => [...teamMembers.value, ...pendingRoleMembers.value])
@@ -485,13 +485,7 @@ function closeRole() {
 }
 
 function resetRoleDirectory() {
-  clearTimeout(roleDirectoryTimer)
-  roleDirectoryTimer = null
-  roleDirectoryRequest += 1
-  roleDirectoryResults.value = []
-  roleDirectorySearched.value = false
-  roleDirectoryLoading.value = false
-  roleDirectoryError.value = ''
+  clearRoleDirectoryResults()
   roleDirectoryMspIndex.value = null
 }
 
@@ -506,34 +500,6 @@ function switchManagerCandidateScope() {
   managerCandidateScope.value = managerCandidateScope.value === 'project_team' ? 'migration_team' : 'project_team'
   memberQuery.value = ''
   resetRoleDirectory()
-}
-
-async function searchRoleDirectory(searchText) {
-  const query = searchText.trim()
-  const request = ++roleDirectoryRequest
-  roleDirectoryResults.value = []
-  roleDirectoryError.value = ''
-  roleDirectorySearched.value = true
-  if (query.length < 2) {
-    roleDirectoryLoading.value = false
-    roleDirectoryError.value = 'Enter at least 2 characters to search.'
-    return
-  }
-  roleDirectoryLoading.value = true
-  try {
-    const { data } = await axios.get(
-      `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/people/`,
-      { params: { q: query } }
-    )
-    if (request !== roleDirectoryRequest) return
-    roleDirectoryResults.value = data.rows || []
-    if (data.hasMore) roleDirectoryError.value = `Showing the first ${roleDirectoryResults.value.length} matches. Refine your search for more specific results.`
-  } catch (caught) {
-    if (request !== roleDirectoryRequest) return
-    roleDirectoryError.value = caught?.response?.data?.error || caught?.response?.data?.detail || caught.message || 'Unable to search the directory.'
-  } finally {
-    if (request === roleDirectoryRequest) roleDirectoryLoading.value = false
-  }
 }
 
 function assignDirectoryPerson(person) {
@@ -794,24 +760,15 @@ function auditLabel(entry) {
   return `${String(entry.action || '').replaceAll('_', ' ')}${label ? ` · ${label}` : ''}`
 }
 
-function clearRoleDirectoryResults() {
-  clearTimeout(roleDirectoryTimer)
-  roleDirectoryTimer = null
-  roleDirectoryRequest += 1
-  roleDirectoryResults.value = []
-  roleDirectorySearched.value = false
-  roleDirectoryLoading.value = false
-  roleDirectoryError.value = ''
-}
-
 watch(memberQuery, (query) => {
   clearRoleDirectoryResults()
   if (!activeRole.value || (activeRole.value.code === 'msp_focals' && roleDirectoryMspIndex.value === null) || !canSearchRoleDirectory.value || query.trim().length < 2) return
-  roleDirectoryLoading.value = true
-  roleDirectoryTimer = setTimeout(() => searchRoleDirectory(query), 300)
+  scheduleRoleDirectory(query)
 }, { flush: 'sync' })
-onBeforeUnmount(resetRoleDirectory)
-watch(projectId, loadData, { immediate: true })
+watch(projectId, () => {
+  clearRoleDirectoryResults()
+  loadData()
+}, { immediate: true })
 </script>
 
 <style scoped>

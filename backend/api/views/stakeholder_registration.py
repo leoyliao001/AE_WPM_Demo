@@ -19,6 +19,7 @@ from api.permissions.attributes_access import (
     normalize_email,
     require_attributes_access,
 )
+from api.services.people_directory import search_people
 
 STAKEHOLDER_GROUPS = [
     {
@@ -415,20 +416,10 @@ def search_stakeholder_people(request, project_id):
         normalize_email(person.get("email"))
         for person in (registration.team_members if registration else [])
     }
-    matches = UserNameList.objects.filter(
-        Q(display_name__icontains=query) | Q(mail__icontains=query)
-    ).order_by("display_name", "id")
-    count = matches.count()
-    rows = [
-        {
-            "id": person.id,
-            "displayName": person.display_name,
-            "mail": person.mail,
-            "alreadyInTeam": normalize_email(person.mail) in existing_emails,
-        }
-        for person in matches[:20]
-    ]
-    return Response({"count": count, "rows": rows, "hasMore": count > len(rows)})
+    result = search_people(query)
+    for person in result["rows"]:
+        person["alreadyInTeam"] = normalize_email(person["mail"]) in existing_emails
+    return Response(result)
 
 
 @api_view(["POST"])

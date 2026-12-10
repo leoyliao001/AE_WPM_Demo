@@ -16,6 +16,7 @@ from api.services.business_case import (
 )
 from api.services.migration_dashboard import serialize_business_case_file
 from api.services.intake_options import INTAKE_OPTIONS, validate_intake_selections
+from api.services.people_directory import search_people
 
 
 def _text(value, label, limit=10000):
@@ -67,6 +68,22 @@ def get_business_case(request, project_id):
     if not _permissions(project, email)[1]:
         return Response({"error": "Only the requestor, Business Case maintainers and configured approvers may view this case."}, status=403)
     return Response(_serialize(project, BusinessCase.objects.filter(project=project).first(), email))
+
+
+@api_view(["GET"])
+def search_business_case_people(request, project_id):
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required."}, status=401)
+    project = MigrationIntakeSubmission.objects.filter(pk=project_id).first()
+    if not project:
+        return Response({"error": "Project not found."}, status=404)
+    if not _permissions(project, email)[0]:
+        return Response({"error": "Only the requestor or a Business Case maintainer can search for a business owner."}, status=403)
+    query = str(request.query_params.get("q") or "").strip()
+    if len(query) < 2:
+        return Response({"error": "Enter at least 2 characters to search."}, status=400)
+    return Response(search_people(query))
 
 
 def _update_intake(project, values, email):

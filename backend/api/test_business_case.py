@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from api.models import (
     ApprovalInput, ApprovalWorkflow, BusinessCase, BusinessCaseCostRate,
     MigrationIntakeSubmission, ProjectAttributesAccess, ScopeStatement, ScopeStatementLine,
-    StakeholderRegistration,
+    StakeholderRegistration, UserNameList,
 )
 
 
@@ -174,6 +174,48 @@ class OnlineBusinessCaseTests(TestCase):
         self.assertEqual(self.project.project_name, "Updated original")
         self.assertEqual(MigrationIntakeSubmission.objects.count(), 1)
         self.assertEqual(self.project.intake_audit_log[-1]["changes"]["project_name"]["old"], "Online BC")
+
+    def test_business_owner_selection_saves_and_audits_existing_intake_field(self):
+        response = self.save(intake={"business_owner": "Alex Kim"})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.business_owner, "Alex Kim")
+        self.assertEqual(self.project.intake_audit_log[-1]["changes"]["business_owner"], {
+            "old": "Business Owner", "new": "Alex Kim",
+        })
+
+    def test_business_owner_directory_search_access_and_matching(self):
+        UserNameList.objects.create(display_name="Alex Kim", mail="alex@example.com")
+        UserNameList.objects.create(display_name="Jordan Lee", mail="jordan.alex@example.com")
+        url = self.url + "people/"
+
+        response = self.client.get(url, {"q": " alex "})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual([row["displayName"] for row in response.data["rows"]], ["Alex Kim", "Jordan Lee"])
+        self.assertEqual(self.client.get(url, {"q": "jordan.alex@"}).data["rows"][0]["displayName"], "Jordan Lee")
+        self.assertEqual(self.client.get(url, {"q": "a"}).status_code, 400)
+        ProjectAttributesAccess.objects.create(email="maintainer@example.com", business_case=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="maintainer@example.com")
+        self.assertEqual(self.client.get(url, {"q": "alex"}).status_code, 200)
+        self.assertEqual(self.client.get(
+            f"/api/migration-dashboard/projects/{self.project.pk}/stakeholder-registration/people/",
+            {"q": "alex"},
+        ).status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="stranger@example.com")
+        self.assertEqual(self.client.get(url, {"q": "alex"}).status_code, 403)
+        self.client.credentials()
+        self.assertEqual(self.client.get(url, {"q": "alex"}).status_code, 401)
+
+    def test_business_owner_directory_search_limits_results(self):
+        for index in range(21):
+            UserNameList.objects.create(display_name=f"Person {index:02}", mail=f"person{index}@example.com")
+        response = self.client.get(self.url + "people/", {"q": "person"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 21)
+        self.assertEqual(len(response.data["rows"]), 20)
+        self.assertTrue(response.data["hasMore"])
+        self.assertEqual(response.data["rows"][-1]["displayName"], "Person 19")
 
     def test_invalid_submit_rolls_back_intake_and_record(self):
         response = self.save(action="submit", intake={"project_name": "Must rollback"})

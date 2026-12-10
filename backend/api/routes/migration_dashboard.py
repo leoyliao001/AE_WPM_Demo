@@ -22,7 +22,7 @@ from api.views.people_consultation import (
     upload_consultation_evidence,
 )
 from api.views.business_case import (
-    get_business_case, save_business_case, list_business_cases, delete_business_case,
+    get_business_case, save_business_case, list_business_cases, delete_business_case, search_business_case_people,
     cost_rates, delete_cost_rate,
 )
 
@@ -107,6 +107,7 @@ urlpatterns = [
     path("cost-rates/", cost_rates, name="business-case-cost-rates"),
     path("cost-rates/<int:rate_id>/", delete_cost_rate, name="business-case-cost-rate-delete"),
     path("projects/<int:project_id>/business-case/", get_business_case, name="online-business-case"),
+    path("projects/<int:project_id>/business-case/people/", search_business_case_people, name="business-case-people-search"),
     path("projects/<int:project_id>/business-case/save/", save_business_case, name="online-business-case-save"),
     path("projects/<int:project_id>/business-case/delete/", delete_business_case, name="online-business-case-delete"),
     path("project-charters/", list_project_charters, name="project-charter-database"),

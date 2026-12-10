@@ -402,6 +402,11 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   **Save project details** or **Cancel editing**. Saving also includes pending
   Business Case changes; cancelling discards only Intake edits. Reload, financial
   refresh and Print / Save PDF are grouped under **More actions**.
+  Business owner can be selected by name or email from the same directory used
+  by Stakeholder Registration; searches start after two characters. The selected
+  display name remains the existing Intake text field and is saved only with the
+  project details. Existing names remain unchanged until explicitly replaced or
+  cleared; selecting an owner does not add them to the Project Team.
   The workspace uses MDS buttons, tags and notifications, with brand typography
   and design tokens for surfaces, borders, form controls and responsive layouts.
   The compact page header places actions beside the title and metadata below.
