@@ -124,7 +124,7 @@
               <div v-if="canEdit && progress.blockers.length" class="pa-feedback">Before submission: {{ progress.blockers.join(' · ') }}</div>
               <div class="bia-footer">
                 <span class="pa-note">All 10 answers are required for submission.</span>
-                <mc-button v-if="canEdit" appearance="primary" label="Submit for Review" :disabled="!!busy || !!progress.blockers.length" @click="act('submit')" />
+                <mc-button v-if="record.permissions.edit || ['submitted', 'signed_off'].includes(questionnaire.status)" appearance="primary" :label="['submitted', 'signed_off'].includes(questionnaire.status) ? 'Reviewed' : 'Submit for Review'" :disabled="!canEdit || !!progress.blockers.length" @click="act('submit')" />
               </div>
             </section>
             <section id="bia-review" class="pa-panel bia-review">
@@ -159,8 +159,8 @@
               </div>
               <div class="bia-footer">
                 <span class="pa-note">Four joint reviews, including Area and Execution, are required for sign-off.</span>
-                <mc-button v-if="!questionnaire.reviews.resilience" appearance="primary" label="Reviewed" :disabled="!!busy || dirty || !canReviewResilience || questionnaire.status !== 'submitted' || !record.source.reviewers.resilience.length" :title="!canReviewResilience ? 'Only a locked Business Resilience member can mark this Reviewed.' : questionnaire.status !== 'submitted' ? 'Submit the questionnaire for review before marking it Reviewed.' : undefined" @click="act('review', { reviewRole: 'resilience', comment: reviewComment })" />
-                <span v-else class="pa-note">Reviewed by {{ questionnaire.reviews.resilience.by }} · {{ dateTime(questionnaire.reviews.resilience.at) }}</span>
+                <mc-button appearance="primary" :label="questionnaire.reviews.resilience ? 'Reviewed' : 'Review'" :disabled="!!questionnaire.reviews.resilience || !!busy || dirty || !canReviewResilience || questionnaire.status !== 'submitted' || !record.source.reviewers.resilience.length" :title="!canReviewResilience ? 'Only a locked Business Resilience member can mark this Reviewed.' : questionnaire.status !== 'submitted' ? 'Submit the questionnaire for review before marking it Reviewed.' : undefined" @click="act('review', { reviewRole: 'resilience', comment: reviewComment })" />
+                <span v-if="questionnaire.reviews.resilience" class="pa-note">Reviewed by {{ questionnaire.reviews.resilience.by }} · {{ dateTime(questionnaire.reviews.resilience.at) }}</span>
                 <mc-button v-if="questionnaire.status === 'submitted' && (record.permissions.admin || record.permissions.reviewRoles.some(role => ['area', 'execution'].includes(role)))" appearance="primary" label="Sign off" :disabled="!!busy || dirty || Object.keys(questionnaire.reviews).length !== 4" @click="act('sign_off')" />
               </div>
               <div v-if="questionnaire.status === 'signed_off'" class="pa-feedback pa-feedback--success">Signed off by {{ questionnaire.signedOffBy }} · {{ dateTime(questionnaire.signedOffAt) }}. This process is secured for the current source version.</div>

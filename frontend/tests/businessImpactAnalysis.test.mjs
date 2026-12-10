@@ -1,8 +1,54 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import * as XLSX from 'xlsx'
+import { createSSRApp } from 'vue'
+import { renderToString } from '@vue/server-renderer'
 import { biaExportSections, questionnaireProgress } from '../src/utils/businessImpactAnalysis.js'
 import { buildArtefactWorkbook } from '../src/utils/projectArtefactExport.js'
+
+async function renderButton(action, state) {
+  const page = await readFile(new URL('../src/views/BusinessImpactAnalysis.vue', import.meta.url), 'utf8')
+  const template = page.split('\n').find(line => line.includes(`<mc-button`) && line.includes(`@click="${action}`)).trim()
+  const app = createSSRApp({ data: () => state, template })
+  app.config.compilerOptions.isCustomElement = tag => tag === 'mc-button'
+  return renderToString(app)
+}
+
+test('submission button stays visible and disabled after submission or sign-off', async () => {
+  const state = {
+    record: { permissions: { edit: true } }, questionnaire: { status: 'draft' },
+    canEdit: true, progress: { blockers: [] }, act() {},
+  }
+  assert.match(await renderButton("act('submit')", state), /label="Submit for Review"/)
+  for (const status of ['submitted', 'signed_off']) {
+    state.questionnaire.status = status
+    state.canEdit = false
+    const html = await renderButton("act('submit')", state)
+    assert.match(html, /label="Reviewed"/)
+    assert.match(html, /disabled/)
+  }
+  state.questionnaire.status = 'needs_review'
+  state.canEdit = true
+  assert.match(await renderButton("act('submit')", state), /label="Submit for Review"/)
+})
+
+test('resilience review button remains visible after review and cannot repeat it', async () => {
+  const state = {
+    questionnaire: { status: 'submitted', reviews: {} },
+    record: { source: { reviewers: { resilience: [{}] } } },
+    busy: '', dirty: false, canReviewResilience: true, reviewComment: '', act() {},
+  }
+  let html = await renderButton("act('review', { reviewRole: 'resilience'", state)
+  assert.match(html, /label="Review"/)
+  assert.doesNotMatch(html, /disabled/)
+  state.questionnaire.reviews.resilience = { by: 'resilience@example.com' }
+  html = await renderButton("act('review', { reviewRole: 'resilience'", state)
+  assert.match(html, /label="Reviewed"/)
+  assert.match(html, /disabled/)
+  state.questionnaire.status = 'signed_off'
+  assert.match(await renderButton("act('review', { reviewRole: 'resilience'", state), /label="Reviewed"/)
+})
 
 function fixture() {
   const questionnaire = {

@@ -65,10 +65,12 @@
               <mc-option v-for="option in field.key === 'location_strategy_custom' ? [{ value: 'Y', label: 'Yes' }, { value: 'N', label: 'No' }] : displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
             </mc-select>
             <div v-else-if="field.key === 'business_owner'" class="bc-owner-picker">
-              <label for="bc-owner-search">Business owner</label>
-              <div class="bc-owner-selected">
-                <span>Selected: <strong>{{ intakeDraft.business_owner || 'None' }}</strong></span>
-                <button v-if="intakeDraft.business_owner" type="button" :disabled="blocked" @click="intakeDraft.business_owner = ''">Clear</button>
+              <div class="bc-owner-heading">
+                <label for="bc-owner-search">Business owner</label>
+                <div class="bc-owner-selected">
+                  <span>Selected: <strong>{{ intakeDraft.business_owner || 'None' }}</strong></span>
+                  <button v-if="intakeDraft.business_owner" type="button" :disabled="blocked" @click="intakeDraft.business_owner = ''">Clear</button>
+                </div>
               </div>
               <input id="bc-owner-search" v-model="ownerQuery" type="search" autocomplete="off" placeholder="Search directory by name or email" :disabled="blocked" />
               <p v-if="ownerQuery.trim().length === 1" class="bc-owner-message">Enter at least 2 characters to search the directory.</p>
