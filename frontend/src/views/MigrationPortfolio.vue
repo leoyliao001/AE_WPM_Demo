@@ -1,17 +1,18 @@
 <template>
   <PageShell
     class="portfolio-page"
-    title="Portfolio overview"
+    title="Portfolio Overview"
     back-link-to-topbar
     full-width
   >
-    <div class="portfolio-content">
-      <div class="portfolio-title-row">
-        <button class="portfolio-button" type="button" :disabled="!filteredProjects.length" @click="exportCsv">
-          ↓ Export
-        </button>
-      </div>
+    <template #header-extra>
+      <button class="portfolio-button portfolio-export" type="button" :disabled="!filteredProjects.length" @click="exportCsv">
+        <mc-icon icon="mi-arrow-to-bottom" size="20" aria-hidden="true" />
+        Export
+      </button>
+    </template>
 
+    <div class="portfolio-content">
       <div v-if="loadError" class="portfolio-error" role="alert">
         <span>{{ loadError }}</span>
         <button class="portfolio-button" type="button" @click="loadProjects">Retry</button>
@@ -19,29 +20,29 @@
 
       <section class="metrics" aria-label="Portfolio metrics">
         <article class="metric">
-          <div class="metric-label">Assigned Projects</div>
-          <div class="metric-value">{{ metrics.projectCount }}<span>projects</span></div>
+          <div class="metric-label"><mc-icon icon="mi-folder" color="#56a9c8" size="24" aria-hidden="true" />Assigned Projects</div>
+          <div class="metric-value">{{ metrics.projectCount }}</div>
           <div class="metric-foot">{{ metrics.activeCount }} currently active</div>
         </article>
         <article class="metric">
-          <div class="metric-label">Total Scope</div>
+          <div class="metric-label"><mc-icon icon="mi-users" color="#56a9c8" size="24" aria-hidden="true" />Total Scope</div>
           <div class="metric-value">{{ formatNumber(metrics.totalFte) }}<span>FTE</span></div>
           <div class="metric-foot">{{ formatNumber(metrics.averageFte) }} average per project</div>
         </article>
         <article class="metric metric--green">
-          <div class="metric-label">On Track</div>
-          <div class="metric-value">{{ metrics.onTrack }}<span>projects</span></div>
+          <div class="metric-label"><mc-icon icon="mi-check-circle" color="#008d62" size="24" aria-hidden="true" />On Track</div>
+          <div class="metric-value">{{ metrics.onTrack }}</div>
           <div class="metric-foot">{{ metrics.onTrackPercent }}% of portfolio</div>
         </article>
         <article class="metric metric--amber">
-          <div class="metric-label">At Risk</div>
-          <div class="metric-value">{{ metrics.atRisk }}<span>projects</span></div>
+          <div class="metric-label"><mc-icon icon="mi-exclamation-triangle" color="#df8c00" size="24" aria-hidden="true" />At Risk</div>
+          <div class="metric-value">{{ metrics.atRisk }}</div>
           <div class="metric-foot">Needs mitigation / attention</div>
         </article>
-        <article class="metric metric--red">
-          <div class="metric-label">Upcoming Go-Lives</div>
-          <div class="metric-value">{{ metrics.upcomingGoLives }}<span>next 90 days</span></div>
-          <div class="metric-foot">Based on target end date</div>
+        <article class="metric">
+          <div class="metric-label"><mc-icon icon="mi-calendar" color="#56a9c8" size="24" aria-hidden="true" />Upcoming Go-Lives</div>
+          <div class="metric-value">{{ metrics.upcomingGoLives }}</div>
+          <div class="metric-foot">Next 90 days · based on target end date</div>
         </article>
       </section>
 
@@ -131,6 +132,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
+import '@maersk-global/mds-components-core/mc-icon'
 import PageShell from '../components/PageShell.vue'
 import { overallProgress } from '../utils/migrationDashboardProgress.js'
 
@@ -265,22 +267,21 @@ onMounted(loadProjects)
 
 <style scoped>
 .portfolio-page { background: #f3f7f9; }
+.portfolio-page :deep(.page-header) { flex-direction: row; align-items: center; gap: 16px; }
+.portfolio-page :deep(.header-main) { flex: 1; min-width: 0; }
 .portfolio-content { width: 100%; max-width: none; margin: 0; color: #15232d; font: 13px var(--mds_brand_typography_text_font-family, 'Maersk Text'), Arial, sans-serif; }
 .portfolio-content :is(button, input, select, table) { font-family: inherit; }
-.portfolio-title-row { display: flex; justify-content: space-between; align-items: flex-end; margin: 0 0 14px; }
 .portfolio-button { height: 34px; padding: 0 14px; border: 1px solid #bfd0d8; border-radius: 6px; background: #fff; color: #20333f; font-weight: 700; cursor: pointer; }
+.portfolio-export { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; margin-bottom: 28px; }
 .portfolio-button:disabled { opacity: .5; cursor: not-allowed; }
-.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
-.metric { position: relative; min-height: 92px; padding: 15px 16px; border: 1px solid #e0e8ed; border-radius: 10px; background: #fff; box-shadow: 0 2px 5px rgba(16, 49, 79, .05), 0 8px 18px rgba(16, 49, 79, .08); transition: box-shadow .2s ease, transform .2s ease; }
-.metric:hover { box-shadow: 0 4px 8px rgba(16, 49, 79, .07), 0 12px 24px rgba(16, 49, 79, .11); transform: translateY(-2px); }
-.metric::before { position: absolute; top: 15px; bottom: 15px; left: 0; width: 3px; border-radius: 3px; background: #42b0d5; content: ''; }
-.metric--green::before { background: #318b4f; }
-.metric--amber::before { background: #db8c00; }
-.metric--red::before { background: #cf3e43; }
-.metric-label { color: #667985; font-size: 10px; font-weight: 800; letter-spacing: .45px; text-transform: uppercase; }
-.metric-value { margin-top: 8px; font-size: 27px; font-weight: 800; line-height: 1; }
-.metric-value span { margin-left: 4px; color: #667985; font-size: 11px; font-weight: 400; }
-.metric-foot { margin-top: 8px; color: #667985; font-size: 11px; }
+.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
+.metric { min-width: 0; min-height: 132px; padding: 18px 20px; border: 1px solid #dfe8ef; border-radius: 6px; background: #fff; box-shadow: 0 1px 3px rgba(16, 49, 79, .04); }
+.metric-label { display: flex; align-items: center; gap: 14px; color: #30455d; font-size: 12px; font-weight: 600; }
+.metric-label mc-icon { flex-shrink: 0; }
+.metric--green .metric-value { color: #008d62; }
+.metric-value { margin-top: 14px; color: #152b42; font-size: 28px; font-weight: 700; line-height: 1; }
+.metric-value span { margin-left: 6px; font-size: 20px; font-weight: 600; }
+.metric-foot { margin-top: 9px; color: #71859a; font-size: 11px; }
 .toolbar { display: flex; align-items: center; gap: 9px; margin-top: 4px; padding: 11px; border: 1px solid #e0e8ed; border-radius: 10px 10px 0 0; background: #fff; }
 .search-field { flex: 1; min-width: 220px; }
 .toolbar input, .toolbar select { height: 34px; padding: 0 10px; border: 1px solid #cfd9de; border-radius: 6px; background: #fff; color: #263842; }

@@ -68,13 +68,9 @@
             </PermissionsRulesHelp>
             <span v-if="error" class="feedback feedback--error" role="alert">{{ error }}</span>
             <span v-if="success" class="feedback feedback--success" role="status">{{ success }}</span>
-            <button class="button button--outline" type="button" :disabled="Boolean(busy)" @click="exportRegistry">{{ busy === 'export' ? 'Exporting…' : 'Export' }}</button>
-            <button class="button button--outline" type="button" :disabled="Boolean(busy)" @click="teamPanelOpen = true">
-              Project Team <span class="count-badge">{{ teamMembers.length }}</span>
-            </button>
-            <button class="button button--primary" type="button" :disabled="Boolean(busy)" @click="saveDraft">
-              {{ busy === 'save' ? 'Saving…' : 'Save draft' }}
-            </button>
+            <mc-button appearance="neutral" variant="outlined" fit="small" :label="busy === 'export' ? 'Exporting…' : 'Export'" :disabled="Boolean(busy)" @click="exportRegistry" />
+            <mc-button appearance="neutral" variant="outlined" fit="small" :label="`Project Team (${teamMembers.length})`" :disabled="Boolean(busy)" @click="teamPanelOpen = true" />
+            <mc-button appearance="primary" fit="small" :label="busy === 'save' ? 'Saving…' : 'Save draft'" :disabled="Boolean(busy)" @click="saveDraft" />
           </div>
         </header>
 
@@ -89,10 +85,8 @@
               <strong>{{ filledCount }} of {{ requiredCount }} roles filled</strong>
               <span v-if="unassignedCount" class="summary-badge summary-badge--red">{{ unassignedCount }} to assign</span>
               <span v-if="unlockedCount" class="summary-badge summary-badge--amber">{{ unlockedCount }} to lock</span>
-              <button class="button button--outline" type="button" :disabled="Boolean(busy) || !canLockAll" @click="lockAll">
-                {{ busy === 'lock_all' ? 'Locking…' : 'Lock all' }}
-              </button>
-              <button class="button button--primary" type="button" :disabled="Boolean(busy)" @click="teamPanelOpen = true">+ Add person</button>
+              <mc-button appearance="neutral" variant="outlined" fit="small" :label="busy === 'lock_all' ? 'Locking…' : 'Lock all'" :disabled="Boolean(busy) || !canLockAll" @click="lockAll" />
+              <mc-button appearance="primary" fit="small" label="+ Add person" :disabled="Boolean(busy)" @click="teamPanelOpen = true" />
             </div>
           </div>
 
@@ -327,6 +321,7 @@ import PageShell from '../components/PageShell.vue'
 import PermissionsRulesHelp from '../components/PermissionsRulesHelp.vue'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { useDirectorySearch } from '../composables/useDirectorySearch.js'
+import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-icon'
 
 const route = useRoute()
@@ -813,7 +808,7 @@ watch(projectId, () => {
 .project-heading { min-width: 0; }
 .title-line { align-items: center; display: flex; flex-wrap: wrap; gap: 12px; }
 .title-line h1 { font-family: 'Maersk Headline','Maersk Text',sans-serif; font-size: 25px; line-height: 1.15; margin: 0; }
-.status-chip,.manual-badge,.role-state,.neutral-badge,.summary-badge,.count-badge { align-items: center; border-radius: 999px; display: inline-flex; font-size: 9px; font-weight: 800; justify-content: center; letter-spacing: .04em; padding: 5px 9px; white-space: nowrap; }
+.status-chip,.manual-badge,.role-state,.neutral-badge,.summary-badge { align-items: center; border-radius: 999px; display: inline-flex; font-size: 9px; font-weight: 800; justify-content: center; letter-spacing: .04em; padding: 5px 9px; white-space: nowrap; }
 .status-chip--progress,.status-chip--not-started { background: #eaf2ff; color: #1265c4; }
 .status-chip--locked { background: #e6f5ec; color: #187a4b; }
 .project-meta { color: var(--muted); flex-wrap: wrap; font-size: 11px; gap: 8px; margin-top: 8px; }
@@ -825,7 +820,6 @@ watch(projectId, () => {
 .button--primary:hover:not(:disabled) { background: #0758a8; }
 .button--outline { background: #fff; }
 .button--small { min-height: 29px; padding: 5px 9px; }
-.count-badge { background: #e8f1fa; color: #1a5e9f; letter-spacing: 0; padding: 3px 6px; }
 .feedback { font-size: 10px; max-width: 230px; }
 .feedback--error { color: #ad352d; }
 .feedback--success { color: #187a4b; }
@@ -1051,7 +1045,7 @@ watch(projectId, () => {
 .completion-track {
   background: #e3eaf1;
   border-radius: 999px;
-  height: 7px;
+  height: 5px;
   overflow: hidden;
 }
 
