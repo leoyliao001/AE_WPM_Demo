@@ -34,21 +34,8 @@
         <a href="#bc-financials"><span><mc-icon icon="mi-calculator" size="20" /></span> Financials</a>
         <a href="#bc-decision"><span><mc-icon icon="mi-clipboard-check" size="20" /></span> Justification &amp; approval</a>
       </nav>
-      <mc-notification v-if="record.sourceChanged || record.reviewRequired" appearance="warning" fit="medium" heading="Source review required" role="status">
-        Source data has changed or needs review.
-        <template v-if="!editable">Enter a Revision reason, then select Open revision. Review Intake, Scope and cost rates, save / refresh sources, then Complete / submit again.</template>
-        <template v-else>Review Intake, Scope and cost rates, then save / refresh sources before submitting.</template>
-        Narrative is retained.
-      </mc-notification>
       <p v-if="!editable" class="bc-note">This record is read-only. Submitted records stay locked until an authorised revision is opened.</p>
       <p v-if="dirty" class="bc-note bc-no-print">Save / refresh your changes before Complete / submit. The displayed financial result is the last server calculation.</p>
-      <mc-notification v-if="submissionBlockers.length" appearance="warning" fit="medium" :heading="readOnlySubmitted ? 'Business Case already submitted' : 'Cannot submit yet'" role="alert">
-        <p v-if="readOnlySubmitted">This Business Case has already been submitted and is read-only.</p>
-        <p v-else>Complete the following items before using Complete / submit:</p>
-        <ul class="bc-submit-blockers">
-          <li v-for="blocker in submissionBlockers" :key="blocker">{{ blocker }}</li>
-        </ul>
-      </mc-notification>
 
       <section class="bc-section" :class="{ 'bc-section--editing': editIntake }" aria-labelledby="bc-overview">
         <div class="bc-section-heading">
@@ -176,6 +163,7 @@ import BusinessCaseMissingRates from '../components/BusinessCaseMissingRates.vue
 import BusinessCaseSavedSnapshot from '../components/BusinessCaseSavedSnapshot.vue'
 import { businessCaseDetailFields as detailFields, useBusinessCase } from '../composables/useBusinessCase.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { canAccessAttributesTable, fetchMyAttributesAccess } from '../utils/attributesAccess.js'
 import '../styles/businessCase.css'
 import '@maersk-global/mds-components-core/mc-button'
@@ -250,6 +238,22 @@ const submissionBlockers = computed(() => {
 
   return [...new Set(blockers)]
 })
+useTopbarNotice(computed(() => {
+  if (!record.value || loading.value) return null
+  const blockers = submissionBlockers.value.map(message => ({ key: message, message }))
+  const warnings = []
+  if (record.value.sourceChanged || record.value.reviewRequired) {
+    warnings.push({
+      key: 'source-changed',
+      message: editable.value
+        ? 'Source data has changed or needs review. Review Intake, Scope and cost rates, then save / refresh sources before submitting. Narrative is retained.'
+        : 'Source data has changed or needs review. Enter a revision reason and open a revision, then review Intake, Scope and cost rates, save / refresh sources and submit again. Narrative is retained.',
+    })
+  }
+  return blockers.length || warnings.length
+    ? { heading: 'Business Case needs attention', blockersHeading: readOnlySubmitted.value ? 'Business Case already submitted' : 'Before submitting', blockers, warnings }
+    : null
+}))
 const intakeFields = [
   { key: 'project_name', label: 'Project name' }, { key: 'migration_type', label: 'Migration type' },
   { key: 'function_name', label: 'Function' }, { key: 'products', label: 'Products', list: true },

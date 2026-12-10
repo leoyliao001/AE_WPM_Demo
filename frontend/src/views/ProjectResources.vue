@@ -535,6 +535,7 @@ const submitBlockers = computed(() => {
       key: 'scope',
       message: 'Submit and lock the Scope Statement before confirming Resources.',
       to: `/migration-dashboard/${projectId.value}/scope-statement`,
+      linkLabel: 'Open Scope',
     })
   } else if (current.source.population > MAX_RESOURCE_ROWS) {
     blockers.push({
@@ -596,7 +597,7 @@ const resourceNotice = computed(() => {
     })
   }
   if (!blockers.length && !warnings.length) return null
-  return { heading: 'Resources need attention', blockers, warnings }
+  return { heading: 'Resources need attention', blockersHeading: 'Why resources cannot be confirmed', blockers, warnings }
 })
 useTopbarNotice(resourceNotice)
 const reminderLink = computed(() => `mailto:${encodeURIComponent(record.value?.requestor || '')}?subject=${encodeURIComponent(`Resource update: ${record.value?.migrationRequestId}`)}&body=${encodeURIComponent(`Please review these ${selected.value.length} resource positions:\n${record.value?.rows.filter(row => selected.value.includes(row.id)).map(row => `${row.gscPid || row.id} - ${row.site} - ${row.hiringType}`).join('\n')}\n${location.href}`)}`)

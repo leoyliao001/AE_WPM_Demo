@@ -18,8 +18,6 @@
         <p>Click <strong>Save draft</strong> to store vision wording, phase notes and additional success criteria in the <code>project_charter</code> table. Changes are not saved automatically. Read-only sections are loaded live from their source artefacts, not copied into this table.</p>
         <RouterLink to="/project-attributes" class="charter-storage-link">Find saved drafts in Admin &gt; Project Charters (requires Project Charter access)</RouterLink>
       </aside>
-      <p v-if="charter.sourceUpdated" class="charter-warning" role="status">Source updated since the last draft save. Read-only sections show live data; your vision wording has been preserved. Review the changes before saving.</p>
-
       <section class="charter-panel" aria-labelledby="charter-leadership">
         <div class="charter-section-head">
           <h2 id="charter-leadership"><span class="charter-number">1</span>Leadership</h2>
@@ -129,6 +127,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 
 const route = useRoute()
 const charter = ref(null)
@@ -149,6 +148,13 @@ const statusLabels = { complete: 'Complete', in_progress: 'In progress', not_sta
 const roleLabels = { project_sponsor: 'Project Sponsor', elt: 'ELT Sponsor', area_functional_leader: 'Area Functional Leader', gsc_head_1: 'GSC Head-1' }
 const snapshot = () => JSON.stringify([vision.value, notes.value, criteria.value])
 const dirty = computed(() => charter.value && (snapshot() !== savedSnapshot.value || newCriterion.value.trim()))
+useTopbarNotice(computed(() => {
+  if (!charter.value || loading.value || !charter.value.sourceUpdated) return null
+  return {
+    heading: 'Project Charter needs attention',
+    warnings: [{ key: 'source-updated', message: 'Source updated since the last draft save. Read-only sections show live data; your vision wording has been preserved. Review the changes before saving.' }],
+  }
+}))
 const sourceLink = (page) => `/migration-dashboard/${route.params.id}/${page}?from=toll-gates&project=${route.params.id}`
 const formatDate = (value) => new Date(value).toLocaleString()
 

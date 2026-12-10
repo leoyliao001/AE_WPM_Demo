@@ -49,7 +49,7 @@
                 v-if="topbarNotice"
                 class="topbar-notice-trigger"
                 type="button"
-                aria-label="Open resource guidance"
+                :aria-label="`Open ${topbarNotice.heading || 'page reminders'}`"
                 data-tooltip="Click to see reminder"
                 aria-haspopup="dialog"
                 :aria-expanded="noticeDialogOpen"
@@ -139,19 +139,19 @@
     </mc-top-bar>
     <mc-dialog
       :open="noticeDialogOpen"
-      :heading="topbarNotice?.heading || 'Resource guidance'"
+      :heading="topbarNotice?.heading || 'Page reminders'"
       dimension="medium"
       showclosebutton
       @closing="closeNoticeDialog"
     >
       <div v-if="topbarNotice" class="topbar-notice-content">
         <section v-if="topbarNotice.blockers?.length" class="topbar-notice-section">
-          <h3>Why resources cannot be confirmed</h3>
+          <h3>{{ topbarNotice.blockersHeading || 'Action required' }}</h3>
           <ul>
             <li v-for="blocker in topbarNotice.blockers" :key="blocker.key">
               {{ blocker.message }}
               <router-link v-if="blocker.to" class="topbar-notice-link" :to="blocker.to" @click="closeNoticeDialog">
-                Open Scope
+                {{ blocker.linkLabel || 'Open related page' }}
               </router-link>
             </li>
           </ul>
@@ -159,7 +159,12 @@
         <section v-if="topbarNotice.warnings?.length" class="topbar-notice-section">
           <h3>Needs attention</h3>
           <ul>
-            <li v-for="warning in topbarNotice.warnings" :key="warning.key">{{ warning.message }}</li>
+            <li v-for="warning in topbarNotice.warnings" :key="warning.key">
+              {{ warning.message }}
+              <router-link v-if="warning.to" class="topbar-notice-link" :to="warning.to" @click="closeNoticeDialog">
+                {{ warning.linkLabel || 'Open related page' }}
+              </router-link>
+            </li>
           </ul>
         </section>
       </div>
@@ -565,7 +570,7 @@ watch(topbarNotice, (notice) => {
 
 @media (prefers-reduced-motion: reduce) {
   .topbar-notice-trigger mc-icon {
-    animation-duration: 3.4s;
+    animation: none;
   }
 }
 

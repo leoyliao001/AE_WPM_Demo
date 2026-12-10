@@ -325,6 +325,7 @@ import { writeFile } from 'xlsx'
 import { buildStakeholderWorkbook } from '../utils/stakeholderRegistrationExport.js'
 import PageShell from '../components/PageShell.vue'
 import PermissionsRulesHelp from '../components/PermissionsRulesHelp.vue'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import '@maersk-global/mds-components-core/mc-icon'
 
 const route = useRoute()
@@ -404,6 +405,15 @@ const statusKey = computed(() => {
   return registration.value?.saved ? 'progress' : 'not-started'
 })
 const statusLabel = computed(() => statusKey.value === 'locked' ? 'LOCKED' : statusKey.value === 'progress' ? 'IN PROGRESS' : 'NOT STARTED')
+useTopbarNotice(computed(() => {
+  if (!registration.value || loading.value) return null
+  const missing = requiredRoles.value.filter(role => !isRoleFilled(role))
+  const unlocked = requiredRoles.value.filter(role => isRoleFilled(role) && !isLocked(role.code))
+  const blockers = []
+  if (missing.length) blockers.push({ key: 'missing', message: `Assign required roles: ${missing.map(role => role.label).join(', ')}.` })
+  if (unlocked.length) blockers.push({ key: 'unlocked', message: `Lock required roles: ${unlocked.map(role => role.label).join(', ')}.` })
+  return blockers.length ? { heading: 'Stakeholder Registration needs attention', blockersHeading: 'Requirements for completion', blockers } : null
+}))
 
 function emptyMember() {
   return { fullName: '', email: '', title: '', organization: '', location: '' }

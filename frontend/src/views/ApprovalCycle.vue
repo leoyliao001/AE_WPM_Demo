@@ -575,6 +575,7 @@ import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { regionAreaMapping } from '../data/regionAreaMapping.js'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -1063,6 +1064,17 @@ function groupFpoBatches(mappedRows) {
 const rows = ref([])
 const detail = ref(null)
 const myEmail = ref('')
+useTopbarNotice(computed(() => {
+  const current = detail.value
+  if (route.query.from !== 'toll-gates' || view.value !== 'details' || !current || loading.value) return null
+  const blockers = current.businessCaseBlocked
+    ? [{ key: 'business-case', message: `${businessCaseWarning(current)} Business Case must be reviewed and resubmitted before approval decisions can continue.` }]
+    : []
+  const warnings = current.beyondBudget
+    ? [{ key: 'budget', message: `Beyond budget: annualised cost is ${money(current.transitionCost)} above the approved area budget. FBP approval is mandatory and cannot be waived.` }]
+    : []
+  return blockers.length || warnings.length ? { heading: 'Approvals need attention', blockers, warnings } : null
+}))
 
 async function loadQueue() {
   loading.value = true

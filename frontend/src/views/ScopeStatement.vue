@@ -142,10 +142,6 @@
         <div v-if="success" class="notice notice--success" role="status">
           <mc-icon icon="mi-check" size="18" /><span>{{ success }}</span>
         </div>
-        <div v-if="statement.reviewRequired" class="notice notice--info" role="alert">
-          <mc-icon icon="mi-flag" size="18" />
-          <span>Scope review required: Intake source data has changed. Reopen for revision, review the updated sources and resubmit Scope before Business Case financials or submission can proceed.</span>
-        </div>
         <div v-if="isSubmitted" class="notice notice--info">
           <mc-icon icon="mi-shield" size="18" />
           <span>Submitted {{ formatDate(statement.submittedAt) }} by {{ statement.submittedBy }}. This statement is now read-only.</span>
@@ -156,21 +152,11 @@
         <div v-else-if="canEditMigratableFte && !canEdit" class="notice notice--info">
           <mc-icon icon="mi-shield" size="18" /><span>You can enter and confirm Migratable FTE. Other Scope details are editable only by the locked GSC Leaders and Area POC assignments.</span>
         </div>
-        <section
-          v-if="submissionReminder"
-          class="notice notice--info scope-submission-reminder"
-          :class="{ 'scope-submission-reminder--complete': submissionReminder.complete }"
-          aria-live="polite"
-        >
-          <mc-icon :icon="submissionReminder.complete ? 'mi-check' : 'mi-information'" size="18" />
-          <div>
-            <strong>{{ submissionReminder.title }}</strong>
-            <ul>
-              <li v-for="(message, index) in submissionReminder.messages" :key="index">{{ message }}</li>
-            </ul>
-          </div>
+        <section v-if="submissionReminder?.complete" class="notice notice--info scope-submission-reminder scope-submission-reminder--complete" aria-live="polite">
+          <mc-icon icon="mi-check" size="18" />
+          <div><strong>{{ submissionReminder.title }}</strong><ul><li v-for="message in submissionReminder.messages" :key="message">{{ message }}</li></ul></div>
         </section>
-        <div v-else-if="!canManage" class="notice notice--info">
+        <div v-if="!isSubmitted && !pageLocked && !(canEditMigratableFte && !canEdit) && !canManage" class="notice notice--info">
           <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; Migratable FTE is editable only by the system-wide Super Admin (Migration Manager).</span>
         </div>
         <div class="agreement-exceptions-row">
@@ -357,6 +343,7 @@ import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
 import PermissionsRulesHelp from '../components/PermissionsRulesHelp.vue'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-icon'
 import '@maersk-global/mds-components-core/mc-dialog'
@@ -544,6 +531,19 @@ function varianceText(line) {
 const canLockPage = computed(() => completeField('agreedFte') && agreedFteWithinAmbition.value &&
   allFinalEntered.value &&
   validNumber(migratableFte.value, true) && migratableFteConfirmed.value)
+useTopbarNotice(computed(() => {
+  if (!statement.value || loading.value) return null
+  const reminder = submissionReminder.value
+  const blockers = reminder && !reminder.complete
+    ? reminder.messages.map((message, index) => ({ key: `scope-${index}`, message }))
+    : []
+  const warnings = statement.value.reviewRequired
+    ? [{ key: 'review', message: 'Intake source data has changed. Reopen for revision, review the updated sources and resubmit Scope before Business Case financials or submission can proceed.' }]
+    : []
+  return blockers.length || warnings.length
+    ? { heading: 'Scope Statement needs attention', blockersHeading: reminder?.title || 'Action required', blockers, warnings }
+    : null
+}))
 
 function formatDate(value) {
   return value ? new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''

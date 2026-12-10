@@ -23,7 +23,7 @@
       :body="refreshError"
     />
     <mc-notification
-      v-if="!resourcesReady && !loading && !loadError"
+      v-if="!resourcesReady && !loading && !loadError && route.query.from !== 'toll-gates'"
       appearance="warning"
       fit="medium"
       heading="Resources are not complete and locked"
@@ -31,7 +31,7 @@
     />
 
     <template v-if="!loadError">
-      <div v-if="!resourcesReady" class="gantt-resource-link">
+      <div v-if="!resourcesReady && route.query.from !== 'toll-gates'" class="gantt-resource-link">
         <router-link :to="`/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`">
           Open Resources
         </router-link>
@@ -332,6 +332,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import ProjectGanttChart from '../components/ProjectGanttChart.vue'
 import {
   projectGanttFixture,
@@ -469,6 +470,19 @@ const todayWeek = projectGanttFixture.todayWeek
 const tasks = ref(cloneTasks(projectGanttFixture.tasks))
 const templateTasks = ref(cloneTasks(projectGanttFixture.tasks))
 const resourcesReady = ref(false)
+useTopbarNotice(computed(() => {
+  if (route.query.from !== 'toll-gates' || loading.value || loadError.value || resourcesReady.value) return null
+  return {
+    heading: 'Gantt needs attention',
+    blockersHeading: 'Resources are not complete and locked',
+    blockers: [{
+      key: 'resources',
+      message: 'Complete and confirm Resources to initialize cohort rows. Until then, only fixed phase rows are shown and Gantt editing is disabled.',
+      to: `/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`,
+      linkLabel: 'Open Resources',
+    }],
+  }
+}))
 const cohortNames = ref([])
 const selectedCohorts = ref(null)
 const selectedCohortValues = computed(() => selectedCohorts.value ?? cohortNames.value)

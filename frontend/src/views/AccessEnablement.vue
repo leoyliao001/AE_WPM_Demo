@@ -23,9 +23,6 @@
             <article class="pa-metric"><span>IT readiness</span><strong>{{ itComplete }} / 5</strong><small>{{ itConfirmed ? 'Confirmed by GSC Delivery Ops' : 'IT confirmation pending' }}</small></article>
           </div>
         </header>
-        <div v-if="!record.source.ready" class="pa-feedback">A submitted, fully locked Scope Statement is needed to establish population and confirm readiness. You can prepare a draft now. <router-link class="pa-link" :to="`/migration-dashboard/${projectId}/scope-statement`">Open Scope</router-link></div>
-        <div v-if="record.sourceChanged" class="pa-feedback">Scope has changed since this record was saved. Review users and IT quantities against the new population. Previous IT confirmation is no longer valid.</div>
-        <div v-if="record.frozen" class="pa-feedback">This confirmed record is frozen. <span v-if="record.permissions.edit">Enter a reason below to reopen it.</span></div>
         <section class="pa-panel">
           <div class="pa-section-heading"><div><p class="pa-eyebrow">A / Systems</p><h2>System access status</h2></div><mc-button v-if="canEdit" appearance="neutral" variant="outlined" label="Add system" @click="addSystem" /></div>
           <p>Pick systems from the catalogue for record purposes only. This does not provision access or purchase licences. Every unsecured system requires a complete barrier record.</p>
@@ -84,6 +81,7 @@
 import { computed, ref } from 'vue'
 import PageShell from '../components/PageShell.vue'
 import { useProjectArtefact } from '../composables/useProjectArtefact.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { exportArtefact } from '../utils/projectArtefactExport.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '../styles/projectArtefacts.css'
@@ -100,6 +98,22 @@ const overdueCount = computed(() => openBarriers.value.filter(overdue).length)
 const itComplete = computed(() => population.value === null ? 0 : record.value.itItems.filter(item => item.qtyConfirmed === population.value).length)
 const itConfirmed = computed(() => Boolean(record.value?.itConfirmation.at) && record.value.itConfirmation.sourceVersion === record.value.source.version && itComplete.value === 5)
 const ready = computed(() => record.value?.source.ready && allSecured.value && itConfirmed.value && record.value.systems.every(line => line.accessType.trim() && Number.isInteger(line.usersNeeded) && line.usersNeeded > 0))
+useTopbarNotice(computed(() => {
+  const current = record.value
+  if (!current || loading.value) return null
+  const blockers = []
+  const warnings = []
+  if (current.frozen) {
+    warnings.push({ key: 'frozen', message: current.permissions.edit ? 'This confirmed record is frozen. Enter a reason in Reopen for revision to edit it.' : 'This confirmed record is frozen. Ask an authorised editor to reopen it.' })
+  } else {
+    if (!current.source.ready) blockers.push({ key: 'scope', message: 'A submitted, fully locked Scope Statement is needed to establish population and confirm readiness. You can prepare a draft now.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope' })
+    if (!allSecured.value) blockers.push({ key: 'systems', message: 'Add the required systems and secure access for each system before submitting.' })
+    if (!itConfirmed.value) blockers.push({ key: 'it', message: 'IT readiness must be confirmed for all five items before submitting.' })
+    if (current.systems.some(line => !line.accessType.trim() || !Number.isInteger(line.usersNeeded) || line.usersNeeded <= 0)) blockers.push({ key: 'system-details', message: 'Enter an access or licence type and a positive whole number of users for each system.' })
+  }
+  if (current.sourceChanged) warnings.push({ key: 'source-changed', message: 'Scope has changed since this record was saved. Review users and IT quantities against the new population. Previous IT confirmation is no longer valid.' })
+  return blockers.length || warnings.length ? { heading: 'Access & Enablement needs attention', blockersHeading: 'Before submitting', blockers, warnings } : null
+}))
 const itUpdateLink = computed(() => `mailto:${(record.value?.itContacts || []).map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(`IT readiness update: ${record.value?.migrationRequestId}`)}&body=${encodeURIComponent(`Please review the IT readiness checklist for ${record.value?.projectName}.\n${location.href}`)}`)
 const dateTime = value => value ? new Date(value).toLocaleString('en-GB') : ''
 const itemName = id => record.value.standardItems.find(item => item.id === id)?.label || id

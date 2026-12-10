@@ -701,6 +701,19 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
 
 ### Initiate: Resources and Access & Enablement
 
+- Project pages use the reminder icon beside the top-bar back link for
+  page-wide blockers, source changes and lock guidance. Open it to see the
+  current requirements and, where available, a link to the related artefact.
+  The icon disappears when there is no reminder; messages update as the page
+  state changes and are cleared when leaving the page. Errors, operation
+  results, field validation and contextual guidance remain beside the relevant
+  operation. Reminders do not alter permissions, saves or submission rules.
+- On Resources, the reminder explains missing confirmation requirements,
+  permissions, Scope changes and the locked state. It may link to Scope;
+  after confirmation it identifies who can help with an unlock. Other Initiate
+  artefacts use the same presentation for their own applicable requirements.
+  Approval and Gantt reminders reached from Project Phases are scoped to that
+  navigation context; their existing contextual messages remain available.
 - Toll Gates links **Resources** to `/migration-dashboard/:id/resources` and
   **Access & Enablement Requirements** to `/migration-dashboard/:id/access-enablement`.
   The Resources portfolio at `/resources` shows accessible projects, product /

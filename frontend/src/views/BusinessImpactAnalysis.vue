@@ -21,8 +21,6 @@
             <div><span>Project population</span><strong>{{ record.source.population ?? '—' }} <small>locked Final FTE</small></strong></div>
           </div>
         </header>
-        <div v-if="!record.source.ready" class="pa-feedback">Draft preparation is available. Submission requires a submitted, fully locked Scope Statement. <router-link class="pa-link" :to="`/migration-dashboard/${projectId}/scope-statement`">Open Scope Statement</router-link></div>
-        <div v-if="record.sourceChanged" class="pa-feedback">Source information has changed. Pre-filled values below are current; previous reviews no longer count. Review and save / resubmit each affected questionnaire. Source changes are captured in the audit log on the next save.</div>
         <div class="bia-layout">
           <aside class="bia-sidebar">
             <section class="pa-panel bia-processes">
@@ -183,6 +181,7 @@
 import { computed, ref, watch } from 'vue'
 import PageShell from '../components/PageShell.vue'
 import { useProjectArtefact } from '../composables/useProjectArtefact.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { exportArtefact } from '../utils/projectArtefactExport.js'
 import { biaExportSections, questionnaireProgress } from '../utils/businessImpactAnalysis.js'
 import '../styles/projectArtefacts.css'
@@ -203,6 +202,18 @@ const canReviewResilience = computed(() => record.value?.permissions.reviewRoles
 const filteredProcesses = computed(() => record.value.questionnaires.filter(item => item.process.path.toLowerCase().includes(processSearch.value.toLowerCase())))
 const progressFor = item => questionnaireProgress(item, record.value.source)
 const progress = computed(() => questionnaire.value ? progressFor(questionnaire.value) : { answered: 0, blockers: [] })
+useTopbarNotice(computed(() => {
+  const current = record.value
+  if (!current || loading.value) return null
+  const blockers = []
+  const warnings = []
+  if (!current.source.ready) blockers.push({ key: 'scope', message: 'Draft preparation is available. Submission requires a submitted, fully locked Scope Statement.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope Statement' })
+  if (canEdit.value && progress.value.blockers.length) {
+    blockers.push(...progress.value.blockers.map((message, index) => ({ key: `questionnaire-${index}`, message: `${questionnaire.value.process.name}: ${message}` })))
+  }
+  if (current.sourceChanged) warnings.push({ key: 'source-changed', message: 'Source information has changed. Pre-filled values are current; previous reviews no longer count. Review and save / resubmit each affected questionnaire. Source changes are captured in the audit log on the next save.' })
+  return blockers.length || warnings.length ? { heading: 'Safety & Resilience needs attention', blockersHeading: 'Before submitting', blockers, warnings } : null
+}))
 const signedCount = computed(() => record.value.questionnaires.filter(item => item.status === 'signed_off').length)
 const flagCount = computed(() => record.value.questionnaires.reduce((total, item) => total + item.flags.length, 0))
 const dependencies = computed(() => record.value.source.languageDependencies.map(item => typeof item === 'string' ? item : JSON.stringify(item)).join(', ') || 'None specified')

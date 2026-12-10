@@ -68,13 +68,6 @@
           </div>
         </header>
 
-        <div v-if="openCount" class="warning-banner" role="status">
-          <span class="warning-icon" aria-hidden="true">!</span>
-          <span><strong>{{ openCount }} {{ openCount === 1 ? 'item is' : 'items are' }} still open ahead of the TG2 review.</strong>
-            Open items do not block the tollgate; they show as a warning at tollgate review and on the Tollgate Closure dashboard.</span>
-          <strong class="warning-count">{{ openCount }}</strong>
-        </div>
-
         <section class="summary-grid" aria-label="Checklist summary">
           <article class="summary-card summary-card--green">
             <span class="summary-label">Items confirmed</span>
@@ -409,6 +402,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-input'
 import '@maersk-global/mds-components-core/mc-loading-indicator'
@@ -453,6 +447,16 @@ const overallStatusAppearance = computed(() => {
   if (overallStatus.value === 'In progress') return 'warning'
   return 'neutral'
 })
+useTopbarNotice(computed(() => {
+  if (!record.value || loading.value || !openCount.value) return null
+  return {
+    heading: 'People Consultation & Compliance needs attention',
+    warnings: [{
+      key: 'open-items',
+      message: `${openCount.value} ${openCount.value === 1 ? 'item is' : 'items are'} still open ahead of the TG2 review. Open items do not block the tollgate; they appear as a warning at tollgate review and on the Tollgate Closure dashboard.`,
+    }],
+  }
+}))
 
 async function load() {
   const id = projectId.value

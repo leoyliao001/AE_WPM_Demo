@@ -139,6 +139,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
+import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import scopeTemplate from '../../../refer doc/WPM_Pulse_OA_Task_Scoping.html?raw'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-dialog'
@@ -179,6 +180,20 @@ const backTo = computed(() => route.query.from === 'toll-gates'
   : `/migration-dashboard/${route.params.id}`)
 const backLabel = computed(() => route.query.from === 'toll-gates' ? 'Back to Toll Gates' : 'Back to project')
 useTopbarBackLink(backTo, backLabel)
+useTopbarNotice(computed(() => {
+  if (!documentSource.value || loading.value) return null
+  const warnings = []
+  if (assessmentLocked.value) {
+    const owner = assessmentLockedBy.value ? ` by ${assessmentLockedBy.value}` : ''
+    const action = assessmentLockPermissions.value.unlock
+      ? 'Unlock it with a reason before making changes.'
+      : 'Ask an authorised user to unlock it before making changes.'
+    warnings.push({ key: 'locked', message: `The assessment is locked${owner}. ${action}` })
+  } else if (!assessmentLockPermissions.value.edit) {
+    warnings.push({ key: 'permission', message: 'You do not have permission to edit this assessment.' })
+  }
+  return warnings.length ? { heading: 'Opportunity Assessment needs attention', warnings } : null
+}))
 
 function buildDocument(data) {
   const config = JSON.stringify({
