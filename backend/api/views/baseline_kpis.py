@@ -274,6 +274,40 @@ def _strip_weekly_comments(state):
     return state
 
 
+def _groups(state, cohort_names):
+    groups = state.get("groups", [])
+    if not isinstance(groups, list):
+        return []
+    available = set(cohort_names)
+    history = state.get("groupHistory", [])
+    if not isinstance(history, list):
+        history = []
+    result = []
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("members"), list):
+            continue
+        members = [name for name in group["members"] if name in available]
+        source = group.get("source")
+        if "source" not in group:
+            source = next((
+                entry.get("source") for entry in reversed(history)
+                if isinstance(entry, dict) and entry.get("groupId") == group.get("id")
+            ), "")
+        result.append({**group, "members": members, "source": source if source in members else ""})
+    return result
+
+
+def _sync_group_cohort(source, target):
+    return {
+        **target,
+        "startDate": source["startDate"],
+        "weeks": source["weeks"],
+        "setupSubmitted": source["setupSubmitted"],
+        "setupLocked": source["setupLocked"],
+        "kpis": copy.deepcopy(source["kpis"]),
+    }
+
+
 def _response(project, record, permissions):
     state = record.state if record and isinstance(record.state, dict) else {}
     stored_cohorts = state.get("cohorts", {})
@@ -291,6 +325,8 @@ def _response(project, record, permissions):
         "updatedAt": record.updated_at.isoformat() if record else "",
         "updatedBy": record.updated_by if record else "",
         "permissions": permissions,
+        "mode": state.get("mode") if state.get("mode") == "group" else "individual",
+        "groups": _groups(state, _current_cohorts(project)),
         "cohorts": [
             _cohort_data(name, stored_cohorts.get(name), project.target_start_date)
             for name in _current_cohorts(project)
@@ -482,12 +518,14 @@ def baseline_kpis(request, project_id):
         return Response(_response(project, record, permissions))
 
     action = str(request.data.get("action") or "")
-    if action not in {"setup", "details", "unlock", "weekly", "extend"}:
+    if action not in {"setup", "details", "unlock", "weekly", "extend", "mode", "group", "delete_group", "country"}:
         return Response({"error": "Choose a valid Baseline & KPI save action."}, status=400)
-    if action in {"setup", "details"} and not permissions["setup"]:
+    if action in {"setup", "details", "country"} and not permissions["setup"]:
         return Response({"error": "Only the assigned Area POC, Area SME, Migration Manager, or Super Admin can save KPI setup."}, status=403)
     if action == "unlock" and not permissions["unlock"]:
         return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock KPI setup."}, status=403)
+    if action in {"mode", "group", "delete_group"} and not permissions["unlock"]:
+        return Response({"error": "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."}, status=403)
     if action in {"weekly", "extend"} and not permissions["weekly"]:
         return Response({"error": "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."}, status=403)
 
@@ -501,10 +539,12 @@ def baseline_kpis(request, project_id):
         if not project:
             return Response({"error": "Project not found."}, status=404)
         permissions = _permissions(project, email)
-        if action in {"setup", "details"} and not permissions["setup"]:
+        if action in {"setup", "details", "country"} and not permissions["setup"]:
             return Response({"error": "Only the assigned Area POC, Area SME, Migration Manager, or Super Admin can save KPI setup."}, status=403)
         if action == "unlock" and not permissions["unlock"]:
             return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock KPI setup."}, status=403)
+        if action in {"mode", "group", "delete_group"} and not permissions["unlock"]:
+            return Response({"error": "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."}, status=403)
         if action in {"weekly", "extend"} and not permissions["weekly"]:
             return Response({"error": "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."}, status=403)
         record = BaselineKpiRecord.objects.select_for_update().filter(project=project).first()
@@ -519,9 +559,89 @@ def baseline_kpis(request, project_id):
         if not isinstance(stored_cohorts, dict):
             stored_cohorts = {}
         cohort_names = _current_cohorts(project)
+        mode = "group" if old_state.get("mode") == "group" else "individual"
+        groups = _groups(old_state, cohort_names)
+
+        if mode == "group" and action in {"setup", "details", "unlock", "weekly", "extend"}:
+            item = request.data.get("cohort")
+            name = (
+                str(item.get("name") or "").strip()
+                if isinstance(item, dict) and action in {"setup", "details"}
+                else str(request.data.get("cohortName") or "").strip()
+            )
+            group = next((group for group in groups if name in group["members"]), None)
+            if group and group["source"] != name:
+                if not group["source"]:
+                    return Response({"error": "This group has no available source Cohort. Ask a Migration Manager or Super Admin to select one."}, status=409)
+                return Response({"error": f"Only source Cohort {group['source']} can be edited. Countries remain independent."}, status=403)
 
         try:
-            if action == "setup":
+            if action == "mode":
+                new_mode = request.data.get("mode")
+                if not isinstance(new_mode, str) or new_mode not in {"individual", "group"}:
+                    raise ValueError("Choose a valid Baseline & KPI mode.")
+                if new_mode != mode:
+                    mode = new_mode
+                    groups = []
+
+            elif action == "group":
+                if mode != "group":
+                    raise ValueError("Switch to Group mode before managing groups.")
+                group_id = str(request.data.get("groupId") or "").strip()
+                group_name = str(request.data.get("name") or "").strip()
+                members = request.data.get("members")
+                source_name = str(request.data.get("source") or "").strip()
+                reason = str(request.data.get("reason") or "").strip()
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", group_id):
+                    raise ValueError("A valid group ID is required.")
+                if not group_name or len(group_name) > 100:
+                    raise ValueError("Enter a group name of at most 100 characters.")
+                if not isinstance(members, list) or not members or any(not isinstance(name, str) or name not in cohort_names for name in members):
+                    raise ValueError("Select one or more current Resource Cohorts.")
+                if len(set(members)) != len(members) or source_name not in members:
+                    raise ValueError("Choose a source Cohort within the group.")
+                if any(group.get("id") != group_id and set(group["members"]) & set(members) for group in groups):
+                    raise ValueError("A Cohort can only belong to one group.")
+                if any(group.get("id") != group_id and str(group.get("name", "")).casefold() == group_name.casefold() for group in groups):
+                    raise ValueError("Group names must be unique.")
+                if not reason or len(reason) > MAX_SETUP_UNLOCK_REASON_LENGTH:
+                    raise ValueError("Enter a reason for synchronizing this group (maximum 2,000 characters).")
+                source = _cohort_data(source_name, stored_cohorts.get(source_name), project.target_start_date)
+                for member in members:
+                    target = _cohort_data(member, stored_cohorts.get(member), project.target_start_date)
+                    if source["setupSubmitted"] and not target["countries"]:
+                        raise ValueError(f"{member}: select and save its country before grouping with a submitted Cohort.")
+                    if member != source_name:
+                        stored_cohorts[member] = _sync_group_cohort(source, target)
+                groups = [group for group in groups if group.get("id") != group_id]
+                groups.append({"id": group_id, "name": group_name, "members": members, "source": source_name})
+                history = old_state.get("groupHistory", [])
+                if not isinstance(history, list):
+                    history = []
+                history.append({
+                    "groupId": group_id, "groupName": group_name, "members": members,
+                    "source": source_name, "reason": reason, "by": email,
+                    "at": timezone.now().isoformat(),
+                })
+                old_state["groupHistory"] = history
+
+            elif action == "delete_group":
+                if mode != "group":
+                    raise ValueError("Switch to Group mode before managing groups.")
+                group_id = str(request.data.get("groupId") or "")
+                if not any(group.get("id") == group_id for group in groups):
+                    raise ValueError("Group not found. Reload before continuing.")
+                groups = [group for group in groups if group.get("id") != group_id]
+
+            elif action == "country":
+                name = str(request.data.get("cohortName") or "").strip()
+                if mode != "group" or name not in cohort_names:
+                    raise ValueError("Select a current Cohort in Group mode.")
+                existing = _cohort_data(name, stored_cohorts.get(name), project.target_start_date)
+                existing["countries"] = _validate_countries(project, cohort_names, stored_cohorts, name, request.data.get("countries"))
+                stored_cohorts[name] = existing
+
+            elif action == "setup":
                 item = request.data.get("cohort")
                 if not isinstance(item, dict):
                     raise ValueError("Cohort setup data is required.")
@@ -666,10 +786,32 @@ def baseline_kpis(request, project_id):
                     "by": email,
                 })
                 stored_cohorts[name] = existing
+
+            if mode == "group" and action in {"setup", "details", "unlock", "weekly", "extend"}:
+                group = next((group for group in groups if name in group["members"]), None)
+                if group:
+                    source = stored_cohorts[name]
+                    for member in group["members"]:
+                        if member == name:
+                            continue
+                        target = _cohort_data(member, stored_cohorts.get(member), project.target_start_date)
+                        if source["setupSubmitted"] and not target["countries"]:
+                            raise ValueError(f"{member}: select and save its country before saving the group.")
+                        synced = _sync_group_cohort(source, target)
+                        if action == "unlock":
+                            synced["setupUnlockHistory"].append({
+                                "reason": reason, "unlockedAt": timezone.now().isoformat(), "by": email,
+                            })
+                        elif action == "extend":
+                            synced["extensionReasons"].append({
+                                "reason": reason, "additionalWeeks": additional_weeks,
+                                "extendedAt": date.today().isoformat(), "by": email,
+                            })
+                        stored_cohorts[member] = synced
         except ValueError as exc:
             return Response({"error": str(exc)}, status=400)
 
-        state = {**old_state, "cohorts": stored_cohorts}
+        state = {**old_state, "cohorts": stored_cohorts, "mode": mode, "groups": groups}
         record = _save_record(project, record, state, email)
 
     return Response(_response(project, record, _permissions(project, email)))

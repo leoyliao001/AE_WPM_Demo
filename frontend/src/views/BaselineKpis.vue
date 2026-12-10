@@ -30,9 +30,44 @@
           </div>
         </div>
 
+        <section class="bk-mode bk-panel" aria-label="Baseline and KPI working mode">
+          <div class="bk-mode__heading">
+            <div>
+              <h2>Choose how to maintain Cohorts</h2>
+              <p>Choose one method for this project. Changes are saved for everyone.</p>
+            </div>
+            <span v-if="!record.permissions.unlock" class="bk-hint">Only the Migration Manager or a Super Admin can change modes or manage groups.</span>
+          </div>
+          <div class="bk-mode__options">
+            <button type="button" class="bk-mode__option" :class="{ 'is-active': record.mode === 'individual' }" :disabled="busy || !record.permissions.unlock" :aria-pressed="record.mode === 'individual'" @click="requestMode('individual')">
+              <strong>Individual mode</strong>
+              <span>Maintain each Cohort separately, using the existing workflow.</span>
+            </button>
+            <button type="button" class="bk-mode__option" :class="{ 'is-active': record.mode === 'group' }" :disabled="busy || !record.permissions.unlock" :aria-pressed="record.mode === 'group'" @click="requestMode('group')">
+              <strong>Group mode</strong>
+              <span>Edit the selected source Cohort to synchronize its group; save to keep the changes.</span>
+            </button>
+          </div>
+        </section>
+
+        <section v-if="record.mode === 'group'" class="bk-panel bk-groups" aria-label="Cohort groups">
+          <div class="bk-mode__heading">
+            <div>
+              <h2>Cohort groups</h2>
+              <p>Each Cohort can belong to one group. Ungrouped Cohorts remain independent.</p>
+            </div>
+            <mc-button v-if="record.permissions.unlock" appearance="primary" label="+ Create group" :disabled="busy || !record.cohorts.length" @click="openGroup()" />
+          </div>
+          <p v-if="!record.groups.length" class="bk-hint">No groups yet. Select Cohorts and a source when creating a group.</p>
+        </section>
+
         <details class="bk-guide">
           <summary>How to use Baseline &amp; KPIs</summary>
           <ol>
+            <li>Individual mode keeps each Cohort independent. In Group mode, only the selected source Cohort can be edited; other group members are read-only except for their countries. KPI definitions, results, start date, and comments update immediately across the group as a local draft; save the relevant changes to keep them. Hypercare extensions synchronize when saved.</li>
+            <li>In Group mode, a Migration Manager or Super Admin selects the source Cohort and provides a reason before synchronizing a group. Existing values in other members are overwritten. Unsaved changes are not included. Switching to Individual mode keeps the current data and removes group assignments.</li>
+            <li>Expand or collapse a group to view its Cohorts. Cohorts not assigned to a group appear under Ungroup.</li>
+            <li>In Group mode, save each Cohort's country before saving a group KPI setup. Saving a country preserves other draft inputs; other save actions reload the page and discard drafts not included in that action. Existing role permissions, locks, and unlock reasons still apply to normal edits.</li>
             <li>Select countries and a Hypercare start date for each Cohort. Countries can belong to only one Cohort.</li>
             <li>Add KPI rows, complete the KPI definition fields, then save to lock them. Only the assigned Migration Manager or a Super Admin can unlock them with a recorded reason; saving changes locks them again.</li>
             <li>Country, Hypercare start date, and Additional Comments stay editable after setup is locked. Use <strong>Save Cohort details &amp; comments</strong> to persist those changes.</li>
@@ -47,10 +82,26 @@
           <mc-button appearance="primary" label="Open Resources" @click="openResources" />
         </div>
 
+        <div v-for="displayGroup in displayGroups" :key="displayGroup.key" class="bk-cohort-group">
+          <div v-if="record.mode === 'group'" class="bk-group-heading">
+            <button type="button" class="bk-group-toggle" :aria-expanded="!collapsedGroups.has(displayGroup.key)" :aria-controls="`bk-cohorts-${displayGroup.key}`" @click="toggleGroup(displayGroup.key)">
+              <span class="bk-group-toggle__arrow" aria-hidden="true">{{ collapsedGroups.has(displayGroup.key) ? '▸' : '▾' }}</span>
+              <strong>{{ displayGroup.name }}</strong>
+              <span class="bk-group-toggle__count">{{ displayGroup.cohorts.length }} Cohort{{ displayGroup.cohorts.length === 1 ? '' : 's' }}</span>
+              <span v-if="displayGroup.group" class="bk-group-toggle__count">Source: {{ displayGroup.group.source || 'Select a source in Edit group' }}</span>
+            </button>
+            <div v-if="displayGroup.group && record.permissions.unlock" class="bk-actions__right">
+              <mc-button appearance="neutral" variant="outlined" label="Edit group" :disabled="busy" @click="openGroup(displayGroup.group)" />
+              <mc-button appearance="neutral" variant="outlined" label="Delete group" :disabled="busy" @click="groupToDelete = displayGroup.group" />
+            </div>
+          </div>
+          <div :id="`bk-cohorts-${displayGroup.key}`" v-show="record.mode !== 'group' || !collapsedGroups.has(displayGroup.key)">
+            <p v-if="record.mode === 'group' && !displayGroup.cohorts.length" class="bk-hint bk-group-empty">No Cohorts in this group.</p>
         <section
-          v-for="cohort in record.cohorts"
+          v-for="cohort in displayGroup.cohorts"
           :key="cohort.name"
           class="bk-cohort bk-panel"
+          :class="{ 'bk-cohort--grouped': record.mode === 'group' }"
         >
           <header class="bk-cohort__head">
             <div>
@@ -65,6 +116,14 @@
               {{ cohort.setupSubmitted ? (cohort.setupLocked ? 'Setup locked' : 'Setup unlocked') : 'Setup required' }}
             </span>
           </header>
+          <p v-if="groupFor(cohort.name)" class="bk-group-note">
+            Group: <strong>{{ groupFor(cohort.name).name }}</strong> ·
+            <template v-if="groupFor(cohort.name).source">
+              {{ canEditGroupCohort(cohort) ? 'Source Cohort: edit here to update the group.' : `Read-only except country. Edit ${groupFor(cohort.name).source} to update this Cohort.` }}
+              Draft changes are shown immediately; save to keep them.
+            </template>
+            <template v-else>No source Cohort is available. A Migration Manager or Super Admin must select one in Edit group.</template>
+          </p>
 
           <div class="bk-owner-grid">
             <p><strong>Setup owners (Area POC / Area SME / Migration Manager):</strong> {{ peopleText(['areaPoc', 'areaSmes', 'migrationManagers']) }}</p>
@@ -77,9 +136,11 @@
                 <h3>Cohort setup</h3>
                 <p>Choose countries and define each KPI before weekly results can be entered.</p>
                 <p v-if="cohort.setupSubmitted" class="bk-lock-note">
-                  {{ cohort.setupLocked
+                  {{ !canEditGroupCohort(cohort)
+                    ? 'KPI information is read-only for this Cohort. Its country remains editable.'
+                    : cohort.setupLocked
                     ? 'KPI definition fields are locked. Country, start date, comments, and assigned weekly results remain editable.'
-                    : 'KPI definition fields are unlocked; saving the setup will lock them again. Cohort details, comments, and weekly results remain independently editable.' }}
+                    : 'KPI definition fields are unlocked; saving the setup will lock them again. Cohort details, comments, and weekly results remain editable.' }}
                 </p>
                 <p v-if="!processOptions.length" class="bk-hint">Complete and save Opportunity Assessment to provide selected L3 Process options.</p>
               </div>
@@ -99,7 +160,7 @@
                     optionsheight="260px"
                     placeholder="Select countries"
                     :value.prop="cohort.countries"
-                    :disabled="!canEditDetails(cohort) || busy"
+                    :disabled="!canEditCountry() || busy"
                     @optionselected="selectCountries(cohort, $event)"
                   >
                     <mc-option
@@ -112,6 +173,7 @@
                 <p class="bk-hint">Countries already assigned to another Cohort are unavailable.</p>
                 <p v-if="!availableCountries(cohort).length" class="bk-hint">No eligible countries for this project's Region and Area.</p>
                 <p class="bk-selected"><strong>Selected:</strong> {{ cohort.countries.join(', ') || 'None' }}</p>
+                <mc-button v-if="record.mode === 'group' && canEditCountry()" appearance="neutral" variant="outlined" fit="small" label="Save Cohort country" :disabled="busy || !cohort.countries.length" @click="saveCountry(cohort)" />
               </div>
               <label class="bk-field">
                 <span>Hypercare start date</span>
@@ -123,7 +185,7 @@
                   type="date"
                   :value.prop="cohort.startDate"
                   :disabled="!canEditDetails(cohort) || busy"
-                  @input="cohort.startDate = $event.target.value"
+                  @input="cohort.startDate = $event.target.value; syncGroupDraft(record, cohort, 'startDate')"
                 />
               </label>
               <div class="bk-hypercare-readonly">
@@ -166,7 +228,7 @@
                         placeholder="Select one or more L3 Processes"
                         :value.prop="kpi.process"
                         :disabled="!canEditDefinitions(cohort) || busy"
-                        @optionselected="selectProcess(kpi, $event)"
+                        @optionselected="selectProcess(cohort, kpi, $event)"
                       >
                         <mc-option v-for="option in processOptions" :key="option" :value="option">{{ option }}</mc-option>
                       </mc-multi-select>
@@ -179,7 +241,7 @@
                         width="full-width"
                         :value.prop="kpi.dimension"
                         :disabled="!canEditDefinitions(cohort) || busy"
-                        @optionselected="setSelect(kpi, 'dimension', $event)"
+                        @optionselected="setSelect(cohort, kpi, 'dimension', $event)"
                       >
                         <mc-option value="">Select</mc-option>
                         <mc-option v-for="option in dimensionOptions" :key="option" :value="option">{{ option }}</mc-option>
@@ -194,7 +256,7 @@
                         maxlength="50"
                         :value.prop="kpi.kpi"
                         :disabled="!canEditDefinitions(cohort) || busy"
-                        @input="kpi.kpi = $event.target.value"
+                        @input="kpi.kpi = $event.target.value; syncGroupDraft(record, cohort, 'kpis')"
                       />
                       <small class="bk-count">{{ kpi.kpi.length }}/50</small>
                       <mc-button
@@ -215,7 +277,7 @@
                         maxlength="100"
                         :value.prop="kpi.definition"
                         :disabled="!canEditDefinitions(cohort) || busy"
-                        @input="kpi.definition = $event.target.value"
+                        @input="kpi.definition = $event.target.value; syncGroupDraft(record, cohort, 'kpis')"
                       />
                       <small class="bk-count">{{ kpi.definition.length }}/100</small>
                     </td>
@@ -227,7 +289,7 @@
                         width="full-width"
                         :value.prop="kpi.frequency"
                         :disabled="!canEditDefinitions(cohort) || busy"
-                        @optionselected="setSelect(kpi, 'frequency', $event)"
+                        @optionselected="setSelect(cohort, kpi, 'frequency', $event)"
                       >
                         <mc-option value="Weekly">Weekly</mc-option>
                       </mc-select>
@@ -243,7 +305,7 @@
                           step="1"
                           :value.prop="kpi.globalTarget"
                           :disabled="!canEditDefinitions(cohort) || busy"
-                          @input="setInteger(kpi, 'globalTarget', $event)"
+                          @input="setInteger(cohort, kpi, 'globalTarget', $event)"
                         />
                         <span>%</span>
                       </div>
@@ -259,7 +321,7 @@
                           step="1"
                           :value.prop="kpi.areaBaseline"
                           :disabled="!canEditDefinitions(cohort) || busy"
-                          @input="setInteger(kpi, 'areaBaseline', $event)"
+                          @input="setInteger(cohort, kpi, 'areaBaseline', $event)"
                         />
                         <span>%</span>
                       </div>
@@ -272,7 +334,7 @@
                         width="full-width"
                         :value.prop="kpi.measure"
                         :disabled="!canEditDefinitions(cohort) || busy"
-                        @optionselected="setSelect(kpi, 'measure', $event)"
+                        @optionselected="setSelect(cohort, kpi, 'measure', $event)"
                       >
                         <mc-option v-for="option in measureOptions" :key="option" :value="option">{{ option }}</mc-option>
                       </mc-select>
@@ -285,7 +347,7 @@
                         width="full-width"
                         :value.prop="kpi.targetBaseline"
                         :disabled="!canEditDefinitions(cohort) || busy"
-                        @optionselected="setSelect(kpi, 'targetBaseline', $event)"
+                        @optionselected="setSelect(cohort, kpi, 'targetBaseline', $event)"
                       >
                         <mc-option value="Global">Global</mc-option>
                         <mc-option value="Area">Area</mc-option>
@@ -294,7 +356,7 @@
                     <td
                       v-for="(value, index) in kpi.weeklyValues"
                       :key="`${kpi.id}-week-${index}`"
-                      :class="{ 'bk-week-cell--locked': !cohort.setupSubmitted || !record.permissions.weekly }"
+                      :class="{ 'bk-week-cell--locked': !canEditWeekly(cohort) }"
                     >
                       <div class="bk-week-field">
                         <mc-input
@@ -306,8 +368,8 @@
                           step="any"
                           placeholder="Result"
                           :value.prop="value"
-                          :disabled="!cohort.setupSubmitted || !record.permissions.weekly || busy"
-                          @input="setWeekValue(kpi, index, $event)"
+                          :disabled="!canEditWeekly(cohort) || busy"
+                          @input="setWeekValue(cohort, kpi, index, $event)"
                         />
                         <small
                           v-if="weekStatus(kpi, index)"
@@ -323,7 +385,7 @@
                         maxlength="500"
                         :value.prop="kpi.additionalComments"
                         :disabled="!canEditDetails(cohort) || busy"
-                        @input="kpi.additionalComments = $event.target.value"
+                        @input="kpi.additionalComments = $event.target.value; syncGroupDraft(record, cohort, 'kpis')"
                       />
                       <small class="bk-count">{{ kpi.additionalComments.length }}/500</small>
                     </td>
@@ -343,7 +405,7 @@
                   @click="addKpi(cohort)"
                 />
                 <mc-button
-                  v-if="cohort.setupSubmitted && cohort.setupLocked && record.permissions.unlock && !cohort.unlockOpen"
+                  v-if="cohort.setupSubmitted && cohort.setupLocked && record.permissions.unlock && canEditGroupCohort(cohort) && !cohort.unlockOpen"
                   appearance="neutral"
                   variant="outlined"
                   label="Unlock KPI setup"
@@ -351,7 +413,7 @@
                   @click="cohort.unlockOpen = true"
                 />
                 <mc-button
-                  v-if="cohort.setupSubmitted && record.permissions.extend && !cohort.extensionOpen && cohort.weeks < maxWeeks"
+                  v-if="cohort.setupSubmitted && record.permissions.extend && canEditGroupCohort(cohort) && !cohort.extensionOpen && cohort.weeks < maxWeeks"
                   appearance="neutral"
                   variant="outlined"
                   label="+ Extend Hypercare weeks"
@@ -361,7 +423,7 @@
               </div>
               <div class="bk-actions__right">
                 <mc-button
-                  v-if="cohort.setupSubmitted && cohort.setupLocked && record.permissions.setup"
+                  v-if="cohort.setupSubmitted && cohort.setupLocked && canEditDetails(cohort)"
                   appearance="neutral"
                   variant="outlined"
                   label="Save Cohort details & comments"
@@ -384,7 +446,7 @@
                 />
               </div>
             </div>
-            <div v-if="cohort.unlockOpen" class="bk-unlock-form">
+            <div v-if="cohort.unlockOpen && canEditGroupCohort(cohort)" class="bk-unlock-form">
               <label class="bk-field bk-unlock-reason">
                 <span>Reason for unlocking KPI setup <b>*</b></span>
                 <mc-textarea
@@ -424,7 +486,7 @@
             </li>
           </ul>
 
-          <section v-if="cohort.setupSubmitted && record.permissions.extend" class="bk-extension">
+          <section v-if="cohort.setupSubmitted && record.permissions.extend && canEditGroupCohort(cohort)" class="bk-extension">
             <div class="bk-section-head">
               <div><h3>Hypercare extension</h3><p>Add dated weekly columns. Existing and additional weeks cannot exceed 10.</p></div>
             </div>
@@ -473,11 +535,50 @@
               </li>
             </ul>
           </section>
-          <p v-else-if="cohort.setupSubmitted" class="bk-hint">
+          <p v-else-if="cohort.setupSubmitted && canEditGroupCohort(cohort)" class="bk-hint">
             Hypercare extension access: {{ peopleText(['gscSmes', 'gscLeaders', 'migrationManagers']) }}.
           </p>
         </section>
+          </div>
+        </div>
       </template>
+      <mc-dialog :open="Boolean(pendingMode)" heading="Switch working mode?" dimension="small" showclosebutton hasfooterslot @closing="pendingMode = ''">
+        <p v-if="pendingMode === 'group'">Group mode synchronizes KPI information between group members. Only the selected source Cohort can be edited; countries remain independent.</p>
+        <p v-else>Individual mode keeps the current Cohort data but removes all group assignments. Create new groups if you switch back later.</p>
+        <p>Unsaved changes on this page will be discarded. Continue?</p>
+        <p v-if="error" class="bk-alert bk-alert--error" role="alert">{{ error }}</p>
+        <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" @click="pendingMode = ''" />
+        <mc-button slot="primaryAction" appearance="primary" label="Switch mode" :disabled="busy" @click="confirmMode" />
+      </mc-dialog>
+      <mc-dialog :open="groupDialogOpen" :heading="groupDraft.id ? 'Edit group' : 'Create group'" dimension="medium" showclosebutton hasfooterslot @closing="groupDialogOpen = false">
+        <div class="bk-group-form">
+          <label>Group name <input v-model.trim="groupDraft.name" maxlength="100" type="text" /></label>
+          <fieldset>
+            <legend>Cohorts</legend>
+            <label v-for="cohort in availableGroupCohorts" :key="cohort.name" class="bk-group-choice">
+              <input v-model="groupDraft.members" type="checkbox" :value="cohort.name" /> {{ cohort.name }}
+            </label>
+          </fieldset>
+          <label>Source Cohort
+            <select v-model="groupDraft.source">
+              <option value="">Select a source</option>
+              <option v-for="name in groupDraft.members" :key="name" :value="name">{{ name }}</option>
+            </select>
+          </label>
+          <p class="bk-warning">Only the selected source Cohort can be edited. Confirming overwrites the other selected Cohorts' saved KPI definitions, weekly results, dates, weeks, comments, and setup lock state with the source. Countries and audit history remain separate. Unsaved changes are discarded.</p>
+          <label>Reason for synchronization <textarea v-model.trim="groupDraft.reason" rows="3" maxlength="2000" /></label>
+          <p v-if="groupFormError" class="bk-alert bk-alert--error" role="alert">{{ groupFormError }}</p>
+        </div>
+        <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" @click="groupDialogOpen = false" />
+        <mc-button slot="primaryAction" appearance="primary" label="Confirm and synchronize" :disabled="busy" @click="saveGroup" />
+      </mc-dialog>
+      <mc-dialog :open="Boolean(groupToDelete)" heading="Delete group?" dimension="small" showclosebutton hasfooterslot @closing="groupToDelete = null">
+        <p>This removes the group assignment. Cohorts keep their current data and can be edited independently.</p>
+        <p>Unsaved changes on this page will be discarded.</p>
+        <p v-if="error" class="bk-alert bk-alert--error" role="alert">{{ error }}</p>
+        <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" @click="groupToDelete = null" />
+        <mc-button slot="primaryAction" appearance="error" label="Delete group" :disabled="busy" @click="deleteGroup" />
+      </mc-dialog>
     </div>
   </PageShell>
 </template>
@@ -492,7 +593,9 @@ import '@maersk-global/mds-components-core/mc-multi-select'
 import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
 import '@maersk-global/mds-components-core/mc-textarea'
+import '@maersk-global/mds-components-core/mc-dialog'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
+import { canEditGroupCohort as isGroupSourceOrUngrouped, syncGroupDraft } from '../utils/baselineKpiGroups.js'
 import PageShell from '../components/PageShell.vue'
 
 const route = useRoute()
@@ -506,6 +609,12 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const success = ref('')
+const pendingMode = ref('')
+const groupDialogOpen = ref(false)
+const groupToDelete = ref(null)
+const groupFormError = ref('')
+const groupDraft = ref({ id: '', name: '', members: [], source: '', reason: '' })
+const collapsedGroups = ref(new Set())
 const maxWeeks = 10
 const dimensionOptions = ['Service', 'Quality', 'Governance', 'Customer', 'Operating Model', 'Capacity']
 const measureOptions = ['>=', '<=', '=', '>', '<']
@@ -519,6 +628,92 @@ const weeklyResultCount = computed(() => record.value?.cohorts.reduce(
   ),
   0,
 ) || 0)
+const availableGroupCohorts = computed(() => {
+  const taken = new Set((record.value?.groups || [])
+    .filter(group => group.id !== groupDraft.value.id)
+    .flatMap(group => group.members))
+  return (record.value?.cohorts || []).filter(cohort => !taken.has(cohort.name))
+})
+const displayGroups = computed(() => {
+  if (!record.value) return []
+  const cohorts = record.value.cohorts
+  if (record.value.mode !== 'group') return [{ key: 'individual', cohorts }]
+  const groups = record.value.groups.map(group => ({
+    key: `group-${group.id}`,
+    name: group.name,
+    group,
+    cohorts: cohorts.filter(cohort => group.members.includes(cohort.name)),
+  }))
+  const groupedNames = new Set(record.value.groups.flatMap(group => group.members))
+  groups.push({
+    key: 'ungrouped',
+    name: 'Ungroup',
+    group: null,
+    cohorts: cohorts.filter(cohort => !groupedNames.has(cohort.name)),
+  })
+  return groups
+})
+
+function toggleGroup(key) {
+  const collapsed = new Set(collapsedGroups.value)
+  if (collapsed.has(key)) collapsed.delete(key)
+  else collapsed.add(key)
+  collapsedGroups.value = collapsed
+}
+
+function groupFor(name) {
+  if (record.value?.mode !== 'group') return null
+  return record.value.groups.find(group => group.members.includes(name)) || null
+}
+
+function requestMode(mode) {
+  if (mode !== record.value?.mode) {
+    error.value = ''
+    pendingMode.value = mode
+  }
+}
+
+async function confirmMode() {
+  if (await saveAction('mode', { mode: pendingMode.value }, 'Working mode updated.')) {
+    pendingMode.value = ''
+  }
+}
+
+function openGroup(group) {
+  error.value = ''
+  groupDraft.value = {
+    id: group?.id || '',
+    name: group?.name || '',
+    members: [...(group?.members || [])],
+    source: group?.source || '',
+    reason: '',
+  }
+  groupFormError.value = ''
+  groupDialogOpen.value = true
+}
+
+async function saveGroup() {
+  const { id, name, members, source, reason } = groupDraft.value
+  if (!name || !members.length || !members.includes(source) || !reason) {
+    groupFormError.value = 'Enter a group name, select Cohorts and a source, and provide a reason.'
+    return
+  }
+  const saved = await saveAction('group', {
+    groupId: id || crypto.randomUUID(), name, members, source, reason,
+  }, 'Group saved and synchronized.')
+  if (saved) groupDialogOpen.value = false
+  else groupFormError.value = error.value
+}
+
+async function deleteGroup() {
+  if (await saveAction('delete_group', { groupId: groupToDelete.value.id }, 'Group removed. Cohort data was retained.')) {
+    groupToDelete.value = null
+  }
+}
+
+async function saveCountry(cohort) {
+  await saveAction('country', { cohortName: cohort.name, countries: [...cohort.countries] }, `${cohort.name} country saved.`)
+}
 
 async function load() {
   loading.value = true
@@ -586,8 +781,9 @@ function selectedValues(event) {
     .filter(value => typeof value === 'string' && value)
 }
 
-function selectProcess(kpi, event) {
+function selectProcess(cohort, kpi, event) {
   kpi.process = [...new Set(selectedValues(event))]
+  syncGroupDraft(record.value, cohort, 'kpis')
 }
 
 function processValues(value) {
@@ -598,18 +794,21 @@ function processValues(value) {
     .filter(Boolean))]
 }
 
-function setSelect(target, field, event) {
+function setSelect(cohort, target, field, event) {
   target[field] = event?.detail?.value ?? event?.target?.value ?? ''
+  syncGroupDraft(record.value, cohort, 'kpis')
 }
 
-function setInteger(target, field, event) {
+function setInteger(cohort, target, field, event) {
   const value = event.target.value
   target[field] = value === '' ? '' : value
+  syncGroupDraft(record.value, cohort, 'kpis')
 }
 
-function setWeekValue(kpi, index, event) {
+function setWeekValue(cohort, kpi, index, event) {
   const value = event.target.value
   kpi.weeklyValues[index] = value === '' ? null : value
+  syncGroupDraft(record.value, cohort, 'kpis')
 }
 
 function targetValue(kpi) {
@@ -636,18 +835,27 @@ function weekStatus(kpi, index) {
 }
 
 function canEditWeekly(cohort) {
-  return Boolean(record.value?.permissions?.weekly && cohort?.setupSubmitted)
+  return Boolean(record.value?.permissions?.weekly && cohort?.setupSubmitted && canEditGroupCohort(cohort))
 }
 
 function canEditDefinitions(cohort) {
   return Boolean(
     record.value?.permissions?.setup
+    && canEditGroupCohort(cohort)
     && (!cohort?.setupSubmitted || !cohort?.setupLocked),
   )
 }
 
-function canEditDetails() {
+function canEditGroupCohort(cohort) {
+  return isGroupSourceOrUngrouped(record.value, cohort.name)
+}
+
+function canEditCountry() {
   return Boolean(record.value?.permissions?.setup)
+}
+
+function canEditDetails(cohort) {
+  return canEditCountry() && canEditGroupCohort(cohort)
 }
 
 function peopleText(keys) {
@@ -670,10 +878,12 @@ function addKpi(cohort) {
     targetBaseline: 'Area',
     weeklyValues: Array(cohort.weeks).fill(null),
   })
+  syncGroupDraft(record.value, cohort, 'kpis')
 }
 
 function removeKpi(cohort, id) {
   cohort.kpis = cohort.kpis.filter(kpi => kpi.id !== id)
+  syncGroupDraft(record.value, cohort, 'kpis')
 }
 
 async function saveAction(action, payload, message) {
@@ -690,6 +900,15 @@ async function saveAction(action, payload, message) {
     const preservedState = new Map(record.value.cohorts.map(cohort => [cohort.name, {
       extensionOpen: cohort.extensionOpen,
       unlockOpen: cohort.unlockOpen,
+      ...(action === 'country' ? {
+        countries: [...cohort.countries],
+        startDate: cohort.startDate,
+        kpis: cohort.kpis.map(kpi => ({
+          ...kpi,
+          process: [...kpi.process],
+          weeklyValues: [...kpi.weeklyValues],
+        })),
+      } : {}),
     }]))
     record.value = {
       ...data,
@@ -709,6 +928,11 @@ async function saveAction(action, payload, message) {
         additionalWeeks: '1',
         extensionReason: '',
         unlockReason: '',
+        ...(action === 'country' ? {
+          countries: preservedState.get(cohort.name)?.countries ?? cohort.countries,
+          startDate: preservedState.get(cohort.name)?.startDate ?? cohort.startDate,
+          kpis: preservedState.get(cohort.name)?.kpis ?? cohort.kpis,
+        } : {}),
       })),
     }
     success.value = message
@@ -837,12 +1061,35 @@ onMounted(load)
 .bk-metrics article span { color: #657b8b; display: block; font-size: 10px; font-weight: 800; letter-spacing: .06em; }
 .bk-metrics article strong { color: #002b45; display: block; font-size: 22px; margin-top: 7px; overflow-wrap: anywhere; }
 .bk-metrics article:last-child strong { font-size: 15px; }
+.bk-mode h2, .bk-groups h2 { color: #17324d; font-size: 17px; margin: 0 0 4px; }
+.bk-mode__heading { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.bk-mode__heading p { color: #62798a; font-size: 13px; margin: 0; }
+.bk-mode__options { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
+.bk-mode__option { background: #f7f9fb; border: 1px solid #dbe5ea; border-radius: 6px; color: #17324d; cursor: pointer; display: grid; font: inherit; gap: 5px; padding: 14px; text-align: left; }
+.bk-mode__option.is-active { background: #eef6ff; border-color: #1673df; box-shadow: inset 0 0 0 1px #1673df; }
+.bk-mode__option:disabled { cursor: default; }
+.bk-mode__option span { color: #62798a; font-size: 12px; }
+.bk-group-heading { align-items: center; background: #f4f8fc; border: 1px solid #dbe5ea; border-radius: 8px; display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding: 4px 12px; }
+.bk-group-toggle { align-items: center; background: none; border: 0; color: #17324d; cursor: pointer; display: flex; flex: 1; font: inherit; gap: 10px; min-height: 42px; min-width: 180px; text-align: left; }
+.bk-group-toggle:focus-visible { outline: 2px solid #1673df; outline-offset: 2px; }
+.bk-group-toggle__arrow { color: #0077b8; font-size: 18px; }
+.bk-group-toggle__count { color: #62798a; font-size: 12px; font-weight: 400; }
+.bk-group-empty { margin-left: 24px; }
+.bk-group-note { background: #eef6ff; border: 1px solid #c8dff8; border-radius: 6px; color: #17324d; font-size: 12px; margin: 12px 0 0; padding: 10px 12px; }
+.bk-group-form { display: grid; gap: 14px; }
+.bk-group-form > label { color: #17324d; display: grid; font-size: 13px; font-weight: 700; gap: 6px; }
+.bk-group-form input[type="text"], .bk-group-form select, .bk-group-form textarea { border: 1px solid #cedce4; border-radius: 6px; color: #17324d; font: inherit; padding: 9px; width: 100%; }
+.bk-group-form fieldset { border: 1px solid #dbe5ea; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 12px; padding: 10px; }
+.bk-group-form legend { font-size: 13px; font-weight: 700; }
+.bk-group-choice { font-size: 13px; }
+.bk-warning { background: #fff8ee; border: 1px solid #f5c58c; border-radius: 6px; color: #704700; font-size: 13px; line-height: 1.5; margin: 0; padding: 10px; }
 .bk-hypercare-readonly > span { color: #17324d; display: block; font-size: 12px; font-weight: 700; letter-spacing: .02em; }
 .bk-guide { background: #fff; border: 1px solid #dbe5ea; border-radius: 8px; box-shadow: 0 3px 12px #163c500d; margin: 0 0 16px; padding: 13px 18px; }
 .bk-guide summary { color: #005b83; cursor: pointer; font-size: 14px; font-weight: 700; }
 .bk-guide ol { color: #526b7c; font-size: 13px; line-height: 1.6; margin: 12px 0 0; padding-left: 22px; }
 .bk-guide li + li { margin-top: 5px; }
 .bk-cohort { margin-top: 18px; }
+.bk-cohort--grouped { margin-left: 24px; }
 .bk-cohort__head { border-bottom: 1px solid #e4ebef; padding-bottom: 12px; }
 .bk-cohort__head h2 { color: #002b45; font-size: 22px; margin: 3px 0 5px; }
 .bk-status { background: #fff0d9; border-radius: 20px; color: #8d5000; font-size: 12px; font-weight: 700; padding: 6px 12px; white-space: nowrap; }
@@ -913,6 +1160,8 @@ onMounted(load)
   .bk-title-row, .bk-cohort__head, .bk-section-head { align-items: flex-start; flex-direction: column; }
   .bk-project { align-items: flex-start; }
   .bk-metrics { grid-template-columns: 1fr 1fr; }
+  .bk-mode__options { grid-template-columns: 1fr; }
+  .bk-cohort--grouped { margin-left: 12px; }
   .bk-extension-form { grid-template-columns: 1fr; }
   .bk-extension-actions { align-items: flex-start; flex-direction: column; grid-column: auto; }
   .bk-extension-actions > div { justify-content: flex-end; width: 100%; }

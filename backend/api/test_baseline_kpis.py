@@ -452,3 +452,209 @@ class BaselineKpiTests(TestCase):
         )
         self.assertEqual(too_many.status_code, 400)
         self.assertIn("must not exceed 10", too_many.data["error"])
+
+    def test_group_overwrite_requires_manager_reason_and_keeps_countries(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        other_country = next(country for country in self.client.get(self.url).data["countries"] if country != "Croatia")
+        BaselineKpiRecord.objects.create(project=self.project, state={"cohorts": {
+            "Cohort A": {"countries": ["Croatia"], "setupSubmitted": True, "kpis": [self.kpi(weeklyValues=["90", None, None, None])]},
+            "Cohort B": {"countries": [other_country], "setupSubmitted": True, "kpis": [self.kpi(kpi="Different KPI")]},
+        }})
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        mode = self.client.put(self.url, {"action": "mode", "revision": 0, "mode": "group"}, format="json")
+        self.assertEqual(mode.status_code, 200, mode.data)
+        payload = {
+            "action": "group", "revision": 1, "groupId": "group-1", "name": "Shared",
+            "members": ["Cohort A", "Cohort B"], "source": "Cohort A", "reason": "",
+        }
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        self.assertEqual(self.client.put(self.url, payload, format="json").status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.client.put(self.url, payload, format="json").status_code, 400)
+        payload["reason"] = "Align the two Cohorts."
+        grouped = self.client.put(self.url, payload, format="json")
+        self.assertEqual(grouped.status_code, 200, grouped.data)
+        first, second = grouped.data["cohorts"]
+        self.assertEqual(first["kpis"], second["kpis"])
+        self.assertEqual(first["countries"], ["Croatia"])
+        self.assertEqual(second["countries"], [other_country])
+        history = BaselineKpiRecord.objects.get(project=self.project).state["groupHistory"]
+        self.assertEqual(history[-1]["reason"], "Align the two Cohorts.")
+        self.assertEqual(history[-1]["by"], "manager@example.com")
+
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-sme@example.com")
+        weekly = self.client.put(self.url, {
+            "action": "weekly", "revision": 2, "cohortName": "Cohort A",
+            "kpis": [{"id": "kpi-1", "weeklyValues": ["80", None, None, None]}],
+        }, format="json")
+        self.assertEqual(weekly.status_code, 200, weekly.data)
+        self.assertEqual([item["kpis"][0]["weeklyValues"][0] for item in weekly.data["cohorts"]], ["80", "80"])
+
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        details = self.client.put(self.url, {
+            "action": "details", "revision": 3,
+            "cohort": {"name": "Cohort A", "countries": ["Croatia"], "startDate": "2026-03-01",
+                       "kpis": [{"id": "kpi-1", "additionalComments": "Shared note"}]},
+        }, format="json")
+        self.assertEqual(details.status_code, 200, details.data)
+        self.assertTrue(all(cohort["startDate"] == "2026-03-01" for cohort in details.data["cohorts"]))
+        self.assertTrue(all(cohort["kpis"][0]["additionalComments"] == "Shared note" for cohort in details.data["cohorts"]))
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        individual = self.client.put(self.url, {"action": "mode", "revision": 4, "mode": "individual"}, format="json")
+        self.assertEqual(individual.status_code, 200, individual.data)
+        self.assertEqual(individual.data["groups"], [])
+        self.assertEqual(individual.data["cohorts"][1]["kpis"][0]["weeklyValues"][0], "80")
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-sme@example.com")
+        independent = self.client.put(self.url, {
+            "action": "weekly", "revision": 5, "cohortName": "Cohort B",
+            "kpis": [{"id": "kpi-1", "weeklyValues": ["75", None, None, None]}],
+        }, format="json")
+        self.assertEqual(independent.status_code, 200, independent.data)
+        self.assertEqual([item["kpis"][0]["weeklyValues"][0] for item in independent.data["cohorts"]], ["80", "75"])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        back = self.client.put(self.url, {"action": "mode", "revision": 6, "mode": "group"}, format="json")
+        self.assertEqual(back.status_code, 200, back.data)
+        self.assertEqual(back.data["groups"], [])
+
+    def test_group_setup_requires_individual_countries_and_synchronizes_atomically(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.client.put(self.url, {"action": "mode", "revision": 0, "mode": "group"}, format="json").status_code, 200)
+        grouped = self.client.put(self.url, {
+            "action": "group", "revision": 1, "groupId": "group-1", "name": "Shared",
+            "members": ["Cohort A", "Cohort B"], "source": "Cohort A", "reason": "Shared plan",
+        }, format="json")
+        self.assertEqual(grouped.status_code, 200, grouped.data)
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        country = self.client.put(self.url, {
+            "action": "country", "revision": 2, "cohortName": "Cohort A", "countries": ["Croatia"],
+        }, format="json")
+        self.assertEqual(country.status_code, 200, country.data)
+        payload = {
+            "action": "setup", "revision": 3, "cohort": {
+                "name": "Cohort A", "countries": ["Croatia"], "startDate": "2026-03-01", "kpis": [self.kpi()],
+            },
+        }
+        missing = self.client.put(self.url, payload, format="json")
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("Cohort B", missing.data["error"])
+        self.assertEqual(BaselineKpiRecord.objects.get(project=self.project).revision, 3)
+        countries = self.client.get(self.url).data["countries"]
+        other = next(country for country in countries if country != "Croatia")
+        country = self.client.put(self.url, {
+            "action": "country", "revision": 3, "cohortName": "Cohort B", "countries": [other],
+        }, format="json")
+        self.assertEqual(country.status_code, 200, country.data)
+        payload["revision"] = 4
+        setup = self.client.put(self.url, payload, format="json")
+        self.assertEqual(setup.status_code, 200, setup.data)
+        first, second = setup.data["cohorts"]
+        self.assertTrue(first["setupLocked"] and second["setupLocked"])
+        self.assertEqual(first["kpis"], second["kpis"])
+        self.assertEqual(second["countries"], [other])
+        self.assertEqual(second["startDate"], "2026-03-01")
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        unlocked = self.client.put(self.url, {
+            "action": "unlock", "revision": 5, "cohortName": "Cohort A", "reason": "Update definitions",
+        }, format="json")
+        self.assertEqual(unlocked.status_code, 200, unlocked.data)
+        self.assertTrue(all(not cohort["setupLocked"] for cohort in unlocked.data["cohorts"]))
+        self.assertTrue(all(cohort["setupUnlockHistory"][-1]["reason"] == "Update definitions" for cohort in unlocked.data["cohorts"]))
+
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        payload["revision"] = 6
+        payload["cohort"]["kpis"] = [self.kpi(kpi="Revised KPI")]
+        updated = self.client.put(self.url, payload, format="json")
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertTrue(all(cohort["kpis"][0]["kpi"] == "Revised KPI" for cohort in updated.data["cohorts"]))
+        self.assertTrue(all(cohort["setupLocked"] for cohort in updated.data["cohorts"]))
+
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-sme@example.com")
+        extended = self.client.put(self.url, {
+            "action": "extend", "revision": 7, "cohortName": "Cohort A",
+            "additionalWeeks": 2, "reason": "Longer monitoring",
+        }, format="json")
+        self.assertEqual(extended.status_code, 200, extended.data)
+        self.assertTrue(all(cohort["weeks"] == 6 for cohort in extended.data["cohorts"]))
+        self.assertTrue(all(cohort["extensionReasons"][-1]["reason"] == "Longer monitoring" for cohort in extended.data["cohorts"]))
+
+    def test_group_only_source_can_edit_but_other_countries_remain_editable(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        countries = self.client.get(self.url).data["countries"]
+        other = next(country for country in countries if country != "Croatia")
+        third = next(country for country in countries if country not in {"Croatia", other})
+        record = BaselineKpiRecord.objects.create(project=self.project, state={
+            "mode": "group",
+            "groups": [{"id": "group-1", "name": "Shared", "members": ["Cohort A", "Cohort B"]}],
+            "groupHistory": [{"groupId": "group-1", "source": "Cohort B"}],
+            "cohorts": {
+                "Cohort A": {"countries": ["Croatia"], "setupSubmitted": True, "kpis": [self.kpi()]},
+                "Cohort B": {"countries": [other], "setupSubmitted": True, "kpis": [self.kpi()]},
+            },
+        })
+        self.assertEqual(self.client.get(self.url).data["groups"][0]["source"], "Cohort B")
+        for action in ("setup", "details", "unlock", "weekly", "extend"):
+            payload = {
+                "action": action, "revision": 0, "cohortName": "Cohort A",
+                "cohort": {"name": "Cohort A"}, "reason": "Test",
+            }
+            response = self.client.put(self.url, payload, format="json")
+            self.assertEqual(response.status_code, 403, (action, response.data))
+        record.refresh_from_db()
+        self.assertEqual(record.revision, 0)
+
+        country = self.client.put(self.url, {
+            "action": "country", "revision": 0, "cohortName": "Cohort A", "countries": [third],
+        }, format="json")
+        self.assertEqual(country.status_code, 200, country.data)
+        self.assertEqual(country.data["cohorts"][0]["countries"], [third])
+        self.assertEqual(country.data["groups"][0]["source"], "Cohort B")
+        weekly = self.client.put(self.url, {
+            "action": "weekly", "revision": 1, "cohortName": "Cohort B",
+            "kpis": [{"id": "kpi-1", "weeklyValues": ["80", None, None, None]}],
+        }, format="json")
+        self.assertEqual(weekly.status_code, 200, weekly.data)
+        self.assertEqual([cohort["kpis"][0]["weeklyValues"][0] for cohort in weekly.data["cohorts"]], ["80", "80"])
+        self.assertEqual(weekly.data["cohorts"][0]["countries"], [third])
+
+        changed = self.client.put(self.url, {
+            "action": "group", "revision": 2, "groupId": "group-1", "name": "Shared",
+            "members": ["Cohort A", "Cohort B"], "source": "Cohort A", "reason": "Change editor",
+        }, format="json")
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(changed.data["groups"][0]["source"], "Cohort A")
+        self.assertEqual(BaselineKpiRecord.objects.get(project=self.project).state["groups"][0]["source"], "Cohort A")
+        denied = self.client.put(self.url, {
+            "action": "weekly", "revision": 3, "cohortName": "Cohort B",
+            "kpis": [{"id": "kpi-1", "weeklyValues": ["90", None, None, None]}],
+        }, format="json")
+        self.assertEqual(denied.status_code, 403)
+
+    def test_group_without_available_source_requires_manager_to_choose_one(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        BaselineKpiRecord.objects.create(project=self.project, state={
+            "mode": "group",
+            "groups": [{"id": "group-1", "name": "Shared", "members": ["Cohort A", "Cohort B"], "source": "Removed"}],
+        })
+        self.assertEqual(self.client.get(self.url).data["groups"][0]["source"], "")
+        response = self.client.put(self.url, {
+            "action": "setup", "revision": 0, "cohort": {"name": "Cohort A"},
+        }, format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("no available source", response.data["error"])
+
+    def test_group_rejects_duplicate_members_and_stale_revisions(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.client.put(self.url, {"action": "mode", "revision": 0, "mode": "group"}, format="json").status_code, 200)
+        group = {
+            "action": "group", "revision": 1, "groupId": "group-1", "name": "First",
+            "members": ["Cohort A"], "source": "Cohort A", "reason": "Create group",
+        }
+        self.assertEqual(self.client.put(self.url, group, format="json").status_code, 200)
+        self.assertEqual(self.client.put(self.url, group, format="json").status_code, 409)
+        group.update({"revision": 2, "groupId": "group-2", "name": "Second"})
+        conflict = self.client.put(self.url, group, format="json")
+        self.assertEqual(conflict.status_code, 400)
+        self.assertIn("only belong to one group", conflict.data["error"])
+        self.assertEqual(BaselineKpiRecord.objects.get(project=self.project).revision, 2)
