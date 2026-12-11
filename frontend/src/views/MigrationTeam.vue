@@ -73,7 +73,7 @@ import {
   resolveColumnWidth
 } from '../utils/handsontableColumnWidths.js'
 
-const ROLE_OPTIONS = ['Manager', 'Member']
+const ROLE_OPTIONS = ['Manager', 'Member', 'Wpm_Focal']
 const ALL_COLUMNS = [
   { key: 'role', label: 'Role', width: 220 },
   { key: 'email', label: 'Email', width: 320 }

@@ -57,7 +57,7 @@ STAKEHOLDER_GROUPS = [
         "label": "Project Team",
         "roles": [
             {"code": "migration_manager", "label": "Migration Manager", "required": False, "multiple": True, "source": "migration_team", "description": "Defaulted from Migration Team records with Role=Manager; you can adjust the assignment for this project."},
-            {"code": "wpm_focals", "label": "WPM Focals", "required": True, "multiple": True, "description": "WPM focal points assigned to this migration."},
+            {"code": "wpm_focals", "label": "WPM Focals", "required": True, "multiple": True, "source": "migration_team", "description": "Defaulted from Migration Team records with Role=Wpm_Focal; WPM focal points assigned to this migration."},
             {"code": "business_resilience", "label": "Business Resilience", "required": False, "multiple": True, "description": "Business Resilience reviewers for the BCP questionnaire. Lock this assignment before joint review."},
             {"code": "msp_focals", "label": "MSP Focals", "required": True, "multiple": True, "description": "At least one MSP must be listed, with one manually selected project-team focal for each MSP."},
         ],
@@ -169,10 +169,15 @@ def _authorize(request, project):
 
 
 def _can_edit_registration(registration, email):
-    return is_super_admin(email) or email in _assigned_role_emails(registration, "migration_manager")
-
+    return (
+        is_super_admin(email)
+        or email in _assigned_role_emails(registration, "migration_manager")
+        or email in _assigned_role_emails(registration, "wpm_focals")
+    )
 
 def _can_assign_role(registration, email, role_code):
+    if role_code == "migration_manager":
+        return is_super_admin(email) or email in _assigned_role_emails(registration, "wpm_focals")
     rule = ASSIGNMENT_RULES.get(role_code)
     if rule is None:
         return True
@@ -201,9 +206,11 @@ def _serialize(project, registration, email):
     can_edit = _can_edit_registration(registration, email)
     assignments = copy.deepcopy(registration.assignments or {}) if registration else {}
     manager_options = _migration_team_people("Manager")
+    wpm_focal_options = _migration_team_people("Wpm_Focal")
     member_defaults = _migration_team_people()
     if registration:
         team_members = copy.deepcopy(registration.team_members or [])
+        team_members = _merge_default_team_members(team_members, wpm_focal_options)
         if not registration.migration_team_defaults_applied:
             team_members = _merge_default_team_members(team_members, member_defaults)
     else:
@@ -214,6 +221,10 @@ def _serialize(project, registration, email):
             assignment = _empty_assignment(role_code)
             assignment["personIds"] = [person["id"] for person in manager_options]
             assignments[role_code] = assignment
+        elif role_code == "wpm_focals":
+            assignment = assignments.setdefault(role_code, _empty_assignment(role_code))
+            if not assignment.get("personIds") and not assignment.get("lockedAt") and not assignment.get("notApplicable"):
+                assignment["personIds"] = [person["id"] for person in wpm_focal_options]
         else:
             assignments.setdefault(role_code, _empty_assignment(role_code))
     return {
@@ -236,6 +247,7 @@ def _serialize(project, registration, email):
         },
         "teamMembers": team_members,
         "migrationManagerOptions": manager_options,
+        "wpmFocalOptions": wpm_focal_options,
         "migrationTeamMemberCount": len(member_defaults),
         "migrationTeamDefaultsPending": not registration or not registration.migration_team_defaults_applied,
         "isSuperAdmin": super_admin,
@@ -311,7 +323,7 @@ def _normalize_person_ids(raw_ids, valid_ids, role):
     return person_ids
 
 
-def _normalize_assignments(raw_assignments, team_members, manager_ids, super_admin, existing_manager_ids=()):
+def _normalize_assignments(raw_assignments, team_members, manager_ids, wpm_focal_ids, super_admin, actor_email="", existing_manager_ids=(), existing_wpm_focal_ids=()):
     if not isinstance(raw_assignments, dict):
         raise ValueError("Role assignments must be an object.")
     valid_ids = {person["id"] for person in team_members}
@@ -346,7 +358,11 @@ def _normalize_assignments(raw_assignments, team_members, manager_ids, super_adm
                 assignment["mspRows"].append({"mspName": msp_name[:120], "personIds": person_ids})
         else:
             if role_code == "migration_manager":
-                assignment_ids = manager_ids | valid_ids if super_admin else manager_ids | (set(existing_manager_ids) & valid_ids)
+                assignment_ids = (
+                    manager_ids | (set(existing_manager_ids) & valid_ids)
+                )
+            elif role_code == "wpm_focals":
+                assignment_ids = wpm_focal_ids | valid_ids if super_admin else wpm_focal_ids | (set(existing_wpm_focal_ids) & valid_ids)
             else:
                 assignment_ids = valid_ids
             assignment["personIds"] = _normalize_person_ids(raw.get("personIds", []), assignment_ids, role)
@@ -488,18 +504,28 @@ def save_stakeholder_registration(request, project_id):
                         team_members_payload,
                         _migration_team_people(),
                     )
+                team_members_payload = _merge_default_team_members(
+                    team_members_payload,
+                    _migration_team_people("Wpm_Focal"),
+                )
                 team_members = _normalize_team_members(
                     team_members_payload
                 )
                 manager_ids = {
                     person["id"] for person in _migration_team_people("Manager")
                 }
+                wpm_focal_ids = {
+                    person["id"] for person in _migration_team_people("Wpm_Focal")
+                }
                 new_assignments = _normalize_assignments(
                     payload.get("assignments", registration.assignments if registration else {}),
                     team_members,
                     manager_ids,
+                    wpm_focal_ids,
                     super_admin,
+                    email,
                     (registration.assignments or {}).get("migration_manager", {}).get("personIds", []) if registration else [],
+                    (registration.assignments or {}).get("wpm_focals", {}).get("personIds", []) if registration else [],
                 )
             except ValueError as exc:
                 return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

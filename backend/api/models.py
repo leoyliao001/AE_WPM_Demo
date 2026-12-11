@@ -1048,6 +1048,7 @@ class MigrationTeam(models.Model):
     ROLE_CHOICES = [
         ("Manager", "Manager"),
         ("Member", "Member"),
+        ("Wpm_Focal", "Wpm_Focal"),
     ]
 
     role = models.CharField(max_length=16, choices=ROLE_CHOICES)

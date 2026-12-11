@@ -61,6 +61,23 @@ class MigrationTeamTests(TestCase):
         self.assertEqual(response.data["error_count"], 4)
         self.assertEqual(MigrationTeam.objects.count(), 0)
 
+    def test_save_accepts_wpm_focal_role(self):
+        response = self.client.post(
+            self.save_url,
+            {"uniqueData": [{"role": "Wpm_Focal", "email": "wpm-focal@example.com"}]},
+            format="json",
+            **self.headers,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["created_count"], 1)
+        self.assertTrue(
+            MigrationTeam.objects.filter(
+                role="Wpm_Focal",
+                email="wpm-focal@example.com",
+            ).exists()
+        )
+
     def test_delete_saved_rows(self):
         first = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
         second = MigrationTeam.objects.create(role="Member", email="member@example.com")

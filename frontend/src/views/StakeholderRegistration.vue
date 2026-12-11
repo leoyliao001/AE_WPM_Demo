@@ -36,6 +36,7 @@
                 <ol>
                   <li>Migration Team Managers and Members are Project Team defaults. Select a Project Team member or search the directory directly in a role; selected directory people are added to the team when saved.</li>
                   <li><strong>Migration Manager</strong> is initially selected from Migration Team records with Role=Manager. Super Admins can reassign Migration Manager from the full Project Team.</li>
+                  <li><strong>WPM Focals</strong> are initially selected from all Migration Team records with Role=Wpm_Focal.</li>
                   <li>Select <strong>Save draft</strong> to persist changes. Adding people or changing selections locally is not a database save.</li>
                 </ol>
                 <p>A project supports up to 100 Project Team members. Unlock a person's assigned roles before removing them from the roster.</p>
@@ -128,10 +129,11 @@
                       </span>
                       <span v-if="peopleForRole(role).length > 3" class="more-count">+{{ peopleForRole(role).length - 3 }}</span>
                     </span>
-                    <span v-else-if="role.source === 'migration_team'" class="role-person-empty">No Migration Manager selected</span>
+                    <span v-else-if="role.code === 'migration_manager'" class="role-person-empty">No Migration Manager selected</span>
+                    <span v-else-if="role.code === 'wpm_focals'" class="role-person-empty">No WPM Focal selected</span>
                     <span v-else class="role-person-empty">+ Assign Project Team person</span>
                     <span v-if="role.assignmentRule" class="nomination-hint">Assigned by {{ role.assignmentRule }}</span>
-                    <span class="role-card__foot"><span>{{ role.source === 'migration_team' ? 'Migration Team · Manager' : role.multiple ? 'Multiple people' : 'One focal' }}</span><span>{{ role.required ? 'Required' : 'If applicable' }}</span></span>
+                    <span class="role-card__foot"><span>{{ role.code === 'migration_manager' ? 'Migration Team · Manager' : role.code === 'wpm_focals' ? 'Migration Team · Wpm_Focal' : role.multiple ? 'Multiple people' : 'One focal' }}</span><span>{{ role.required ? 'Required' : 'If applicable' }}</span></span>
                   </span>
                   <span class="role-chevron" aria-hidden="true">›</span>
                 </button>
@@ -175,16 +177,17 @@
       <div v-if="activeRole" class="drawer-backdrop" @click.self="closeRole">
         <aside class="drawer" aria-labelledby="role-editor-title">
           <header class="drawer-header">
-            <div><p class="eyebrow">{{ activeRole.required ? 'Required role' : 'If applicable' }}</p><h2 id="role-editor-title">Edit stakeholder: {{ activeRole.label }}</h2><span class="drawer-source">{{ activeRole.source === 'migration_team' ? 'SOURCE: MIGRATION TEAM · MANAGER' : 'SOURCE: PROJECT TEAM OR DIRECTORY' }}</span></div>
+            <div><p class="eyebrow">{{ activeRole.required ? 'Required role' : 'If applicable' }}</p><h2 id="role-editor-title">Edit stakeholder: {{ activeRole.label }}</h2><span class="drawer-source">{{ activeRole.code === 'migration_manager' ? 'SOURCE: MIGRATION TEAM · MANAGER' : activeRole.code === 'wpm_focals' ? 'SOURCE: MIGRATION TEAM · WPM_FOCAL' : 'SOURCE: PROJECT TEAM OR DIRECTORY' }}</span></div>
             <button class="close-button" type="button" aria-label="Close editor" @click="closeRole">×</button>
           </header>
           <div class="drawer-content">
             <p class="role-description">{{ activeRole.description }}</p>
             <div class="assignment-rule-note">
               <span class="assignment-rule-note__label">Assignment rule</span>
-              <strong>{{ activeRole.source === 'migration_team' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.assignmentRule ? `Assigned by ${activeRole.assignmentRule}` : 'Select from the Project Team or directory' }}</strong>
+              <strong>{{ activeRole.code === 'migration_manager' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.code === 'wpm_focals' ? 'Defaulted from Migration Team (Role=Wpm_Focal)' : activeRole.assignmentRule ? `Assigned by ${activeRole.assignmentRule}` : 'Select from the Project Team or directory' }}</strong>
               <small v-if="activeRole.assignmentRule">The assigning person must already be assigned and locked in the specified role.</small>
-              <small v-else-if="activeRole.source === 'migration_team'">Choose the Migration Team Managers to use for this project. Super Admins can switch to Project Team candidates; changes here do not modify Migration Team.</small>
+              <small v-else-if="activeRole.code === 'migration_manager'">Choose the Migration Team Managers to use for this project. Super Admins can switch to Project Team candidates; changes here do not modify Migration Team.</small>
+              <small v-else-if="activeRole.code === 'wpm_focals'">Choose from all Migration Team records with Role=Wpm_Focal. Changes here do not modify Migration Team.</small>
               <small v-else>Any authorized project editor can select a Project Team member or search the directory.</small>
             </div>
             <div v-if="!registration.permissions?.edit" class="assignment-readonly-note">Only an assigned Migration Manager or Super Admin can edit this registration.</div>
@@ -224,13 +227,6 @@
               <label v-if="!activeRole.required" class="na-option"><input v-model="activeAssignment.notApplicable" type="checkbox" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /> Not applicable</label>
               <template v-if="!activeAssignment.notApplicable">
                 <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Select one or more Manager records.' : 'Select a Project Team member or search the directory by name or email.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
-                <button
-                  v-if="activeRole.code === 'migration_manager' && registration.isSuperAdmin"
-                  class="text-button"
-                  type="button"
-                  :disabled="isLocked(activeRole.code) || !canEditActiveRole"
-                  @click="switchManagerCandidateScope"
-                >{{ managerCandidateScope === 'project_team' ? 'Choose from Migration Team Managers' : 'Reassign from Project Team' }}</button>
                 <label class="search-box"><span class="sr-only">Search assignment candidates</span><input v-model="memberQuery" type="search" autocomplete="off" :disabled="!canEditActiveRole" :placeholder="activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team or directory by name or email…'" /></label>
                 <div v-if="filteredTeamMembers.length || availableDirectoryPeople.length" class="member-picker">
                   <label v-for="person in filteredTeamMembers" :key="person.id" class="member-option" :class="{ 'member-option--selected': activeAssignment.personIds.includes(person.id) }">
@@ -371,12 +367,13 @@ const canLockPage = computed(() => requiredCount.value > 0 && lockedRequiredCoun
 const mspRows = computed(() => registration.value?.assignments?.msp_focals?.mspRows || [])
 const assignmentCandidates = computed(() =>
   activeRole.value?.source === 'migration_team'
-    ? managerCandidateScope.value === 'project_team' && registration.value?.isSuperAdmin
-      ? roleTeamMembers.value
+    ? activeRole.value.code === 'wpm_focals'
+      ? registration.value?.wpmFocalOptions || []
       : registration.value?.migrationManagerOptions || []
     : roleTeamMembers.value
 )
-const canSearchRoleDirectory = computed(() => activeRole.value?.source !== 'migration_team' || (registration.value?.isSuperAdmin && managerCandidateScope.value === 'project_team'))
+const canSearchRoleDirectory = computed(() => activeRole.value?.source !== 'migration_team'
+  || (registration.value?.isSuperAdmin && managerCandidateScope.value === 'project_team'))
 const filteredTeamMembers = computed(() => {
   const query = memberQuery.value.trim().toLowerCase()
   if (!query) return assignmentCandidates.value
@@ -458,6 +455,7 @@ function peopleForRole(role) {
   return ids.map((id) =>
     teamMembers.value.find((person) => person.id === id)
       || registration.value?.migrationManagerOptions?.find((person) => person.id === id)
+      || registration.value?.wpmFocalOptions?.find((person) => person.id === id)
   ).filter(Boolean)
 }
 
@@ -650,6 +648,7 @@ function applyRegistration(data) {
     ...data,
     teamMembers: data.teamMembers || [],
     migrationManagerOptions: data.migrationManagerOptions || [],
+    wpmFocalOptions: data.wpmFocalOptions || [],
     assignments: data.assignments || {},
     auditLog: data.auditLog || []
   }
