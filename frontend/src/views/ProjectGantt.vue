@@ -401,6 +401,7 @@ const cloneTasks = (rows) =>
     actualStatus: task.actualStatus ?? null,
     phaseTracked: task.phaseTracked === true,
     phaseStatus: task.phaseStatus ?? null,
+    phaseNeedsReview: task.phaseNeedsReview === true,
     cohortTracked: task.cohortTracked === true,
     cohortName: task.cohortName ?? null,
     comments: cloneComments(task.comments)

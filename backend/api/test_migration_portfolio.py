@@ -6,11 +6,31 @@ from api.models import (
     OpportunityAssessmentScope,
     ProductOwnership,
     ProjectGanttPlan,
+    ProjectResources,
 )
 from api.services.migration_dashboard import build_dashboard_summary, serialize_project_overview
 
 
 class MigrationPortfolioOverviewTests(TestCase):
+    def test_dashboard_summary_handles_project_with_resource_record(self):
+        project = MigrationIntakeSubmission.objects.create(
+            migration_request_id="PORTFOLIO-RESOURCE-TEST",
+            requestor="requestor@example.com",
+            project_name="Resource tracking project",
+            migration_type="1:1 Transfer",
+            migration_type_value="1:1-transfer",
+            region="APA",
+            function_name="Operations",
+            proposed_scope="Resource API test",
+            fte_number="12",
+        )
+        ProjectResources.objects.create(project=project, rows=[], status="draft")
+
+        summary = build_dashboard_summary([project])
+
+        self.assertEqual(summary["totalProjects"], 1)
+        self.assertIn("tg_summary", summary)
+
     def test_overview_exposes_intake_dates_and_resolves_manager_from_area_ownership(self):
         project = MigrationIntakeSubmission.objects.create(
             migration_request_id="PORTFOLIO-TEST",

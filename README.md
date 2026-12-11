@@ -490,10 +490,13 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   business owner, dates and required narrative, then starts the existing approval
   chain (Area Head, PMO, BPM, conditional FBP, WPM, parallel ELT/GSC Head).
   It does not create an alternative one-click approval path.
-- Submitted records are locked. Reopening requires a reason, preserves the prior
-  approval evidence, clears the active approval chain, and requires resubmission.
-  Relevant upstream changes flag submitted/approved online cases for review and
-  block further approvals until reviewed and resubmitted. Optimistic source and
+- Saving a draft persists it without locking or starting approval. Submitting
+  automatically locks the page and starts approval. Only the assigned Migration
+  Manager or a Super Admin may unlock with a reason; this retains prior approval
+  evidence, resets the active approval chain and requires the requestor to
+  resubmit. Submitted history cannot be deleted from the admin editor.
+  Relevant upstream changes leave the page locked and flag it Needs review,
+  blocking further approval until unlocked, reviewed and resubmitted. Optimistic source and
   record versions reject stale saves. Scope can be unlocked with a reason before
   FTE changes.
   Changes to Intake scope inputs (function/process, locations or target dates)
@@ -505,11 +508,15 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
 - Project Phases and Gantt use the same Scope completion status: no entered
   data is Not started, entered but unlocked is In progress, and a fully locked
   page is Secured. Intake review warnings remain separate from this status.
+- Business Case completion is Not started without entered case data, In progress
+  with entered unlocked data, and Secured when submitted and locked. A locked
+  case needing review stays Secured with a separate Needs review warning;
+  approval remains blocked and Charter still requires current full approval.
 - Access Control Super Admins have all attribute-table permissions and can
   manage other requestors' Opportunity Assessments and stakeholder assignments.
   Locked stakeholder roles must still be unlocked before editing. Submitted
-  Scope Statements require an unlock reason; Business Cases require reopening
-  with a revision reason. Business Case resubmission remains requestor-only and approval
+  Scope Statements require an unlock reason; Business Cases require an authorised
+  unlock with a reason. Business Case resubmission remains requestor-only and approval
   decisions remain restricted to configured approvers.
 - Scope Statement and Stakeholder Registration each provide a **Permissions &
   editing rules** dialog in their header. The guides explain page access,

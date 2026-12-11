@@ -107,7 +107,7 @@ def serialize_project_overview(submission: MigrationIntakeSubmission) -> dict:
 
 
 def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
-    from api.services.business_case import approval_progress, build_business_case, case_status
+    from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
     online = BusinessCase.objects.filter(project=submission).first()
     online_status = case_status(online, build_business_case(submission, online)[3], approval_progress(submission)) if online else None
     overview = serialize_project_overview(submission)
@@ -132,6 +132,9 @@ def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
             ),
             "businessCaseFile": serialize_business_case_file(submission),
             "businessCaseOnlineStatus": online_status,
+            "businessCaseCompletionStatus": business_case_completion(online) if online else (
+                "secured" if submission.business_case_submission_date else "not_started"
+            ),
             "businessCaseNeedsReview": online_status == "needs_review",
             "attachments": serialize_intake_attachments(submission),
             "updatedAt": submission.updated_at.isoformat() if submission.updated_at else "",

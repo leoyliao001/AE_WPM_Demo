@@ -60,11 +60,25 @@ def list_projects(request):
     submissions = list(qs)
     rows = [serialize_project_overview(item) for item in submissions]
 
+    try:
+        summary = build_dashboard_summary(submissions)
+    except Exception:
+        logger.exception("Failed to build dashboard summary for migration project list.")
+        summary = {
+            "totalProjects": len(submissions),
+            "totalFte": 0,
+            "byStatus": {},
+            "byRegion": {},
+            "byProduct": {},
+            "uniqueAreas": [],
+            "uniqueCountries": [],
+        }
+
     return Response(
         {
             "count": len(rows),
             "scope": "mine" if mine_only else "all",
-            "summary": build_dashboard_summary(submissions),
+            "summary": summary,
             "rows": rows,
         }
     )

@@ -36,13 +36,13 @@ from api.models import (
     ScopeStatement,
     StakeholderRegistration,
 )
-from api.services.business_case import approval_progress, build_business_case, case_status
+from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
 from api.services.learning_capability import learning_progress_summary
 from api.services.business_impact_analysis import (
     context as business_impact_context,
     effective_questionnaire,
 )
-from api.services.project_artefacts import access_summary, resource_ready
+from api.services.project_artefacts import access_summary, resource_ready, scope_source
 from api.views.stakeholder_registration import stakeholder_status
 from api.views.opportunity_task_scope import opportunity_status
 from api.views.opportunity_assessment import _build_setup_context
@@ -189,8 +189,9 @@ def _phase_tracker_states(project, plan=None):
         business_case_state = case_status(
             business_case, fingerprint, approval_progress(project)
         )
-        business_case_complete = business_case_state in {"submitted", "approved"}
-        business_case_started = True
+        completion = business_case_completion(business_case)
+        business_case_complete = completion == "secured"
+        business_case_started = completion == "in_progress"
         business_case_date = business_case.submitted_at or business_case.updated_at
     else:
         business_case_complete = bool(project.business_case_submission_date)
@@ -201,6 +202,9 @@ def _phase_tracker_states(project, plan=None):
         complete=business_case_complete,
         started=business_case_started,
         completed_at=business_case_date,
+    )
+    states["phase-business-case"]["needsReview"] = bool(
+        business_case and business_case_state == "needs_review"
     )
 
     charter = ProjectCharter.objects.filter(project=project).first()
@@ -215,6 +219,7 @@ def _phase_tracker_states(project, plan=None):
     )
 
     resources = ProjectResources.objects.filter(project=project).first()
+    scope_data = scope_source(project)
     set_state(
         "phase-resources",
         complete=bool(
@@ -515,6 +520,7 @@ def build_template_tasks(
                 "comments": [],
                 "phaseTracked": True,
                 "phaseStatus": phase_status,
+                "phaseNeedsReview": bool(phase_state.get("needsReview")),
             })
         if stage in COHORT_LIFECYCLE_STAGES:
             for cohort_name in cohort_names:

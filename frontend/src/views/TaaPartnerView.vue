@@ -80,7 +80,7 @@ useTopbarBackLink('/migration-success-partners', 'Back to TAA')
 const projects = ref([])
 const loading = ref(false)
 const error = ref('')
-const statuses = ['Approved', 'Pipeline', 'Not locked']
+const statuses = ['Approved', 'Pipeline', 'Needs review', 'Not locked']
 const filters = reactive({ search: '', product: '', region: '', area: '', site: '', status: '' })
 const selectedIds = ref(new Set())
 const notice = ref('')

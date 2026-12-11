@@ -54,11 +54,12 @@ def _serialize(project, record, kind, email):
     if business_case:
         _, business_case_scope, _, fingerprint = build_business_case(project, business_case)
         business_case_status = case_status(business_case, fingerprint, approval_progress(project))
-        locked = business_case_status in {"submitted", "approved"}
+        locked = business_case.status == "submitted"
+        current = business_case_status in {"submitted", "approved"}
         business_case_source = {
             "locked": locked,
             "status": business_case_status,
-            "population": sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if locked else None,
+            "population": sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if current else None,
         }
     permissions = project_permissions(project, email, kind)
     changed = bool(record and record.source_version != source["version"])
@@ -461,9 +462,10 @@ def resource_projects(request):
         if case:
             _, business_case_scope, _, fingerprint = build_business_case(project, case)
             business_case_status = case_status(case, fingerprint, approval_progress(project))
-            business_case["locked"] = business_case_status in {"submitted", "approved"}
+            business_case["locked"] = case.status == "submitted"
             business_case["status"] = business_case_status
-            business_case["population"] = sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if business_case["locked"] else None
+            current = business_case_status in {"submitted", "approved"}
+            business_case["population"] = sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if current else None
             approved = business_case["status"] == "approved"
         else:
             progress = legacy_progress.get(project.migration_request_id)
@@ -505,8 +507,8 @@ def resource_projects(request):
             "targetStartDate": project.target_start_date,
             "targetEndDate": project.target_end_date,
             "approvedFte": population if approved else None,
-            "pipelineFte": population if business_case["locked"] and not approved else None,
-            "approvalStatus": "Approved" if approved else "Pipeline" if business_case["locked"] else "Not locked",
+            "pipelineFte": population if business_case["status"] == "submitted" else None,
+            "approvalStatus": "Approved" if approved else "Needs review" if business_case["status"] == "needs_review" else "Pipeline" if business_case["status"] == "submitted" else "Not locked",
             "businessCase": business_case,
             "resourceSummary": {
                 "total": len(resource_rows),

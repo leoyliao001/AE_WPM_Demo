@@ -56,8 +56,8 @@ export function useBusinessCase() {
   async function save(action = 'save', extra = {}) {
     if (pending.value || loading.value || !record.value) return false
     const inputs = financialInputs.value
-    if ((inputs.oneTimeCost !== '' && !/^\d+(?:\.\d+)?$/.test(String(inputs.oneTimeCost))) ||
-        (inputs.adjustment !== '' && !/^-?\d+(?:\.\d+)?$/.test(String(inputs.adjustment)))) {
+    if (action !== 'unlock' && ((inputs.oneTimeCost !== '' && !/^\d+(?:\.\d+)?$/.test(String(inputs.oneTimeCost))) ||
+        (inputs.adjustment !== '' && !/^-?\d+(?:\.\d+)?$/.test(String(inputs.adjustment))))) {
       error.value = 'Use plain decimal USD amounts: non-negative one-time cost (or leave empty), and a signed adjustment. Do not include currency symbols, commas or exponents.'
       return false
     }
@@ -76,7 +76,7 @@ export function useBusinessCase() {
       })
       apply(data)
       success.value = action === 'submit' ? 'Business Case submitted to the existing approval chain.' :
-        action === 'revise' ? 'Revision opened. Review the sources and save before resubmitting.' :
+        action === 'unlock' ? 'Business Case unlocked and approval reset. Review the sources before resubmitting.' :
           action === 'refresh' ? 'Source data and financial calculation refreshed.' : 'Business Case saved.'
       return true
     } catch (failure) {

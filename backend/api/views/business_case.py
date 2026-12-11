@@ -7,9 +7,9 @@ from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import ApprovalWorkflow, BusinessCase, BusinessCaseCostRate, MigrationIntakeSubmission
+from api.models import ApprovalWorkflow, BusinessCase, BusinessCaseCostRate, MigrationIntakeSubmission, StakeholderRegistration
 from api.permissions.approval_access import roles_for
-from api.permissions.attributes_access import can_access_table, get_request_email, normalize_email, require_attributes_access
+from api.permissions.attributes_access import can_access_table, get_request_email, is_super_admin, normalize_email, require_attributes_access
 from api.services.business_case import (
     DETAIL_FIELDS, INTAKE_FIELDS, LEVELS, approval_progress, build_business_case,
     case_status, decimal_value, scope_ready,
@@ -17,6 +17,7 @@ from api.services.business_case import (
 from api.services.migration_dashboard import serialize_business_case_file
 from api.services.intake_options import INTAKE_OPTIONS, validate_intake_selections
 from api.services.people_directory import search_people
+from api.services.project_artefacts import migration_manager_emails
 
 
 def _text(value, label, limit=10000):
@@ -28,19 +29,29 @@ def _text(value, label, limit=10000):
 def _permissions(project, email):
     owner = email == normalize_email(project.requestor)
     editor = owner or can_access_table(email, "business_case")
-    return editor, editor or bool(roles_for(email, project.function_name, project.products)), owner
+    registration = StakeholderRegistration.objects.filter(project=project).first()
+    assignment = (registration.assignments or {}).get("migration_manager") if registration else None
+    assigned_manager = bool(
+        isinstance(assignment, dict)
+        and assignment.get("personIds")
+        and email in migration_manager_emails(project, registration)
+    )
+    unlocker = is_super_admin(email) or assigned_manager
+    return editor, editor or unlocker or bool(roles_for(email, project.function_name, project.products)), owner, unlocker
 
 
 def _serialize(project, record, email):
     intake, scope, financials, fingerprint = build_business_case(project, record)
     progress = approval_progress(project)
     state = case_status(record, fingerprint, progress) if record else "draft"
-    editor, _, owner = _permissions(project, email)
+    editor, _, owner, unlocker = _permissions(project, email)
+    locked = bool(record and record.status == "submitted")
     return {
         "projectId": project.pk, "projectName": project.project_name, "migrationRequestId": project.migration_request_id,
         "saved": record is not None, "revision": record.revision if record else 0, "status": state,
         "canEdit": editor and state in {"draft", "returned"},
         "canSubmit": owner and state in {"draft", "returned"},
+        "locked": locked, "canUnlock": locked and unlocker,
         "intake": intake, "intakeVersion": project.updated_at.isoformat(),
         "scope": scope, "details": {key: (record.details.get(key, "") if record else "") for key in DETAIL_FIELDS},
         "financialInputs": record.financial_inputs if record else {"oneTimeCost": "", "adjustment": "0", "adjustmentReason": ""},
@@ -66,7 +77,7 @@ def get_business_case(request, project_id):
     if not project:
         return Response({"error": "Project not found."}, status=404)
     if not _permissions(project, email)[1]:
-        return Response({"error": "Only the requestor, Business Case maintainers and configured approvers may view this case."}, status=403)
+        return Response({"error": "Only the requestor, Business Case maintainers, assigned Migration Managers and configured approvers may view this case."}, status=403)
     return Response(_serialize(project, BusinessCase.objects.filter(project=project).first(), email))
 
 
@@ -171,17 +182,20 @@ def save_business_case(request, project_id):
             project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
             if not project:
                 return Response({"error": "Project not found."}, status=404)
-            editor, _, owner = _permissions(project, email)
-            if not editor:
+            editor, _, owner, unlocker = _permissions(project, email)
+            action = payload.get("action", "save")
+            if not isinstance(action, str) or action not in {"save", "refresh", "submit", "unlock", "revise"}:
+                raise ValueError("Unsupported Business Case action.")
+            if action in {"unlock", "revise"}:
+                if not unlocker:
+                    return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock this Business Case."}, status=403)
+            elif not editor:
                 return Response({"error": "Only the requestor or a Business Case maintainer can edit this record."}, status=403)
             record = BusinessCase.objects.select_for_update().filter(project=project).first()
             if type(payload.get("revision")) is not int or payload["revision"] != (record.revision if record else 0):
                 return Response({"error": "This Business Case has changed. Reload before saving."}, status=409)
             if payload.get("intakeVersion") != project.updated_at.isoformat():
                 return Response({"error": "The project source has changed. Reload before saving."}, status=409)
-            action = payload.get("action", "save")
-            if not isinstance(action, str) or action not in {"save", "refresh", "submit", "revise"}:
-                raise ValueError("Unsupported Business Case action.")
             if action == "submit" and not owner:
                 return Response({"error": "Only the project requestor can submit the Business Case."}, status=403)
             if not record:
@@ -191,14 +205,16 @@ def save_business_case(request, project_id):
             if payload.get("sourceVersion") != old_fingerprint:
                 return Response({"error": "Scope or cost rates have changed. Reload and review current sources before saving."}, status=409)
             state = case_status(record, old_fingerprint, approval_progress(project))
-            if action == "revise":
-                reason = _text(payload.get("reason", ""), "Revision reason", 2000)
+            if action in {"unlock", "revise"}:
+                reason = _text(payload.get("reason", ""), "Unlock reason", 2000)
                 if not reason:
-                    raise ValueError("A reason is required to reopen a Business Case.")
-                if state in {"draft", "returned"}:
+                    raise ValueError("An unlock reason is required.")
+                if record.status != "submitted":
                     raise ValueError("This record is already editable.")
+                before["submittedAt"] = record.submitted_at.isoformat() if record.submitted_at else None
                 record.status = "returned"
                 record.review_required = False
+                record.submitted_at = None
                 workflow = ApprovalWorkflow.objects.filter(migration_request_id=project.migration_request_id).first()
                 before["approval"] = {
                     field.name: str(getattr(workflow, field.name))
@@ -210,7 +226,7 @@ def save_business_case(request, project_id):
                 changes = {}
             else:
                 if state not in {"draft", "returned"}:
-                    return Response({"error": "Submitted or changed-source cases are locked. Reopen for revision first."}, status=409)
+                    return Response({"error": "This Business Case is locked. An authorised user must unlock it first."}, status=409)
                 reason = ""
                 changes = _update_intake(project, payload["intake"], email) if "intake" in payload else {}
                 details = payload.get("details", record.details)
@@ -298,6 +314,7 @@ def list_business_cases(_request):
         "id": item.pk, "projectId": item.project_id, "projectName": item.project.project_name,
         "migrationRequestId": item.project.migration_request_id, "revision": item.revision,
         "status": case_status(item, build_business_case(item.project, item)[3], approval_progress(item.project)),
+        "canDelete": item.status == "draft" and not any(entry.get("action") == "submit" for entry in (item.audit_log or [])),
         "details": item.details, "financialInputs": item.financial_inputs,
         "updatedAt": item.updated_at.isoformat(), "updatedBy": item.updated_by,
     } for item in BusinessCase.objects.select_related("project").order_by("-updated_at")]})
@@ -315,8 +332,8 @@ def delete_business_case(request, project_id):
             return Response({"error": "Business Case not found."}, status=404)
         if type(request.data.get("revision")) is not int or request.data["revision"] != item.revision:
             return Response({"error": "Record changed. Reload before deleting."}, status=409)
-        if item.status not in {"draft", "returned"}:
-            return Response({"error": "Reopen the submitted case for revision before deleting."}, status=409)
+        if item.status != "draft" or any(entry.get("action") == "submit" for entry in (item.audit_log or [])):
+            return Response({"error": "A submitted Business Case and its approval history cannot be deleted."}, status=409)
         item.delete()
     return Response({"deleted": True})
 

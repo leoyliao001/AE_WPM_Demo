@@ -282,6 +282,7 @@
                         : 'Not started'
                   }}
                 </span>
+                <span v-if="task.phaseTracked && task.phaseNeedsReview" class="gantt-phase-review">Needs review</span>
                 <div
                   v-if="editable || taskCommentCount(task) > 0"
                   class="gantt-label__actions"
@@ -1535,6 +1536,13 @@ onUnmounted(() => {
 .gantt-phase-status--not_started {
   background: #eef2f6;
   color: #526170;
+}
+
+.gantt-phase-review {
+  color: #805b00;
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
 }
 
 .gantt-label__name {

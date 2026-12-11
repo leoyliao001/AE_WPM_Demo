@@ -19,7 +19,7 @@
       <p class="bc-note">This is an inline database editor, not the presentation page. Only Business Case-owned narrative and financial inputs are edited here. Maintain Intake, Scope and Cost Rates in their source databases.</p>
       <p v-if="record.sourceChanged || record.reviewRequired" class="bc-warning">
         Source data has changed or needs review.
-        <template v-if="!record.canEdit">Enter a revision reason, then select Open revision. Review Intake, Scope and cost rates, save / refresh sources, then have the requestor resubmit from the Business Case page.</template>
+        <template v-if="record.locked">An assigned Migration Manager or Super Admin must unlock this record. Review Intake, Scope and cost rates, then have the requestor resubmit from the Business Case page.</template>
         <template v-else>Review sources, then save / refresh.</template>
         Existing narrative is retained.
       </p>
@@ -35,9 +35,9 @@
         <button type="button" :disabled="blocked || !record.canEdit" @click="saveRecord('refresh')">Save / refresh sources</button>
         <button type="button" :disabled="blocked" @click="closeEditor">Close editor</button>
       </div>
-      <div v-if="!record.canEdit && ['submitted', 'approved', 'needs_review'].includes(record.status)">
-        <label>Reason to open a revision<textarea v-model="revisionReason" :disabled="blocked" rows="2" /></label>
-        <button type="button" :disabled="blocked || !revisionReason.trim()" @click="revise">Open revision</button>
+      <div v-if="record.canUnlock">
+        <label>Unlock reason<textarea v-model="revisionReason" :disabled="blocked" rows="2" /></label>
+        <button type="button" :disabled="blocked || !revisionReason.trim()" @click="unlock">Unlock</button>
       </div>
       <p v-if="record.legacyFile"><a :href="record.legacyFile.url" :download="record.legacyFile.name">Download historical file: {{ record.legacyFile.name }}</a></p>
     </form>
@@ -50,7 +50,7 @@
           <td class="bc-source-text">{{ row.details?.rationale || '—' }}</td><td>{{ row.financialInputs?.oneTimeCost || '—' }}</td><td>{{ row.financialInputs?.adjustment ?? '—' }}</td>
           <td>{{ row.updatedBy || '—' }}</td><td>{{ row.updatedAt ? new Date(row.updatedAt).toLocaleString() : '—' }}</td>
           <td><div class="bc-actions"><button type="button" :disabled="blocked" @click="openRecord(row.projectId)">Edit record</button>
-            <button type="button" :disabled="blocked || !['draft', 'returned'].includes(row.status)" @click="deleteRecord(row)">Delete</button></div></td>
+            <button type="button" :disabled="blocked || !row.canDelete" @click="deleteRecord(row)">Delete</button></div></td>
         </tr></tbody>
       </table>
     </div>
@@ -123,15 +123,15 @@ async function saveRecord(action) {
   if (blocked.value || !record.value?.canEdit) return
   if (await save(action)) await loadData()
 }
-async function revise() {
-  if (blocked.value || !revisionReason.value.trim()) return
-  if (await save('revise', { reason: revisionReason.value.trim() })) {
+async function unlock() {
+  if (blocked.value || !record.value?.canUnlock || !revisionReason.value.trim()) return
+  if (await save('unlock', { reason: revisionReason.value.trim() })) {
     revisionReason.value = ''
     await loadData()
   }
 }
 async function deleteRecord(row) {
-  if (!['draft', 'returned'].includes(row.status) || !canLeave()) return
+  if (!row.canDelete || !canLeave()) return
   if (!window.confirm(`Delete the Business Case draft for ${row.migrationRequestId}? Original Intake and Scope data are not deleted.`)) return
   deleting.value = true
   listError.value = ''

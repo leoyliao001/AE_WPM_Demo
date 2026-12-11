@@ -20,13 +20,22 @@
             </details>
             <mc-button appearance="neutral" variant="outlined" fit="medium" label="Save draft" :loading="pending" :disabled="!editable || blocked" @click="persist('save')" />
             <mc-button appearance="primary" fit="medium" label="Complete / submit" :disabled="!record.canSubmit || !editable || blocked || dirty || record.reviewRequired || record.sourceChanged" @click="persist('submit')" />
+            <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="medium" label="Unlock" :disabled="blocked" @click="showUnlock = !showUnlock" />
           </div>
         </div>
         <div class="bc-hero-meta">
+          <mc-tag v-if="record.locked" appearance="info" fit="small" label="Locked" />
           <mc-tag class="bc-record-status" :appearance="record.status === 'approved' ? 'success' : ['needs_review', 'returned'].includes(record.status) ? 'warning' : 'neutral-weak'" fit="small" :label="record.status.replaceAll('_', ' ')" />
+          <span v-if="record.locked">Approval: {{ approvalLabel }}</span>
           <span aria-live="polite">Revision {{ record.revision }} · {{ dirty ? 'Unsaved changes' : record.saved ? 'Saved' : 'Not yet saved' }}</span>
           <span v-if="record.updatedAt" class="bc-updated">Updated {{ date(record.updatedAt) }} · {{ record.updatedBy || '—' }}</span>
         </div>
+        <form v-if="record.canUnlock && showUnlock" class="bc-no-print" @submit.prevent="unlock">
+          <p class="bc-note">Unlocking resets the current approval. Previous decisions remain in the history.</p>
+          <label>Unlock reason<textarea v-model="unlockReason" :disabled="blocked" required rows="2" /></label>
+          <mc-button type="submit" appearance="neutral" variant="outlined" fit="medium" label="Confirm unlock" :disabled="blocked || !unlockReason.trim()" />
+          <mc-button type="button" appearance="neutral" variant="plain" fit="medium" label="Cancel" :disabled="blocked" @click="cancelUnlock" />
+        </form>
       </header>
       <nav class="bc-section-nav bc-no-print" aria-label="Business Case sections">
         <a href="#bc-overview"><span><mc-icon icon="mi-map" size="20" /></span> Project overview</a>
@@ -34,7 +43,8 @@
         <a href="#bc-financials"><span><mc-icon icon="mi-calculator" size="20" /></span> Financials</a>
         <a href="#bc-decision"><span><mc-icon icon="mi-clipboard-check" size="20" /></span> Justification &amp; approval</a>
       </nav>
-      <p v-if="!editable" class="bc-note">This record is read-only. Submitted records stay locked until an authorised revision is opened.</p>
+      <p v-if="record.locked" class="bc-note">This record is locked. An assigned Migration Manager or Super Admin can unlock it with a reason.</p>
+      <p v-else-if="!editable" class="bc-note">This record is read-only for your role.</p>
       <p v-if="dirty" class="bc-note bc-no-print">Save / refresh your changes before Complete / submit. The displayed financial result is the last server calculation.</p>
 
       <section class="bc-section" :class="{ 'bc-section--editing': editIntake }" aria-labelledby="bc-overview">
@@ -149,15 +159,10 @@
         <p class="bc-note">Only the original requestor can submit. Complete Scope and lock final FTE; provide ready financials, rationale, expected benefits, recommendation, business owner and target dates. Drafts can be saved without financial data.</p>
         <p v-if="!record.canSubmit" class="bc-warning">Submission is not currently available. Save / refresh to recheck source data and permissions; resolve the financial errors shown above.</p>
         <div class="bc-toolbar">
-          <p v-if="record.approval">Approval: {{ record.approval.completed ? 'Completed' : `Step ${record.approval.step ?? '—'} of ${record.approval.seqLen ?? '—'}` }}</p>
+          <p v-if="record.locked">Approval: {{ approvalLabel }}</p>
           <p v-else class="bc-note">Complete / submit starts the existing approval chain. No separate Business Case approval process is created.</p>
           <router-link class="bc-no-print" :to="{ name: 'ApprovalCycle', query: { from: 'business-case', project: record.projectId, request: record.migrationRequestId } }">Open existing Approval Cycle ↗</router-link>
         </div>
-        <form v-if="!editable && ['submitted', 'approved', 'needs_review'].includes(record.status)" class="bc-no-print" @submit.prevent="revise">
-          <p class="bc-note">Opening a revision requires authorisation and a reason. The server controls whether this action is available to you.</p>
-          <label>Revision reason<textarea v-model="revisionReason" :disabled="blocked" required rows="2" /></label>
-          <mc-button type="submit" appearance="neutral" variant="outlined" fit="medium" label="Open revision" :disabled="blocked || !revisionReason.trim()" />
-        </form>
         <div v-if="record.legacyFile">
           <h3>Historical file</h3><a :href="record.legacyFile.url" :download="record.legacyFile.name">{{ record.legacyFile.name }}</a>
           <span class="bc-note"> · {{ fileSize(record.legacyFile.size) }} · Retained historical attachment</span>
@@ -211,15 +216,28 @@ const {
   results: ownerResults, searched: ownerSearched, loading: ownerSearchLoading,
   error: ownerSearchError, reset: resetOwnerSearch, schedule: scheduleOwnerSearch,
 } = useDirectorySearch(computed(() => `/api/migration-dashboard/projects/${route.params.id}/business-case/people/`))
-const revisionReason = ref('')
+const unlockReason = ref('')
+const showUnlock = ref(false)
 const canManageCostRates = ref(false)
 const costRatesAccessChecked = ref(false)
 const blocked = computed(() => loading.value || pending.value)
 const editable = computed(() => !!record.value?.canEdit)
-const dirty = computed(() => ownedDirty.value || (editIntake.value && JSON.stringify(intakeDraft.value) !== intakeBaseline.value) || !!revisionReason.value.trim())
+const dirty = computed(() => ownedDirty.value || (editIntake.value && JSON.stringify(intakeDraft.value) !== intakeBaseline.value) || !!unlockReason.value.trim())
 const { canLeave } = useUnsavedChanges(dirty, blocked)
 const backTo = computed(() => `/toll-gates?project=${route.query.project || route.params.id}`)
-const readOnlySubmitted = computed(() => !!record.value && !editable.value && ['submitted', 'approved', 'needs_review'].includes(record.value.status))
+const readOnlySubmitted = computed(() => !!record.value?.locked)
+const approvalLabel = computed(() => {
+  const current = record.value
+  if (current?.reviewRequired) return 'On hold · Needs review'
+  const approval = current?.approval
+  if (!approval) return 'Pending'
+  if (current.status === 'approved') return 'Approved'
+  if (approval.step <= approval.seqLen) {
+    const role = approval.seqRoles?.[approval.step - 1]
+    return `${String(role || 'Pending').replaceAll('_', ' ')} · ${approval.statuses?.[role] || 'pending'}`
+  }
+  return `ELT: ${approval.parallel?.elt || 'pending'} · GSC Head: ${approval.parallel?.gsc_head || 'pending'}`
+})
 const submissionBlockers = computed(() => {
   const current = record.value
   if (!current) return []
@@ -235,7 +253,6 @@ const submissionBlockers = computed(() => {
   const destinationSites = Array.isArray(destinations) ? destinations : []
 
   if (readOnlySubmitted.value) {
-    blockers.push('An authorised user must open a revision before this Business Case can be edited or submitted again.')
     return blockers
   }
   if (!editable.value) blockers.push('You do not have permission to submit this Business Case.')
@@ -273,11 +290,11 @@ useTopbarNotice(computed(() => {
       key: 'source-changed',
       message: editable.value
         ? 'Source data has changed or needs review. Review Intake, Scope and cost rates, then save / refresh sources before submitting. Narrative is retained.'
-        : 'Source data has changed or needs review. Enter a revision reason and open a revision, then review Intake, Scope and cost rates, save / refresh sources and submit again. Narrative is retained.',
+        : 'Source data has changed or needs review. An assigned Migration Manager or Super Admin must unlock this Business Case before it can be reviewed and resubmitted. Narrative is retained.',
     })
   }
   return blockers.length || warnings.length
-    ? { heading: 'Business Case needs attention', blockersHeading: readOnlySubmitted.value ? 'Business Case already submitted' : 'Before submitting', blockers, warnings }
+    ? { heading: 'Business Case needs attention', blockersHeading: 'Before submitting', blockers, warnings }
     : null
 }))
 const intakeFields = [
@@ -399,7 +416,7 @@ watch(ownerQuery, query => {
 async function loadProject() {
   if (await load(route.params.id)) {
     editIntake.value = false
-    revisionReason.value = ''
+    cancelUnlock()
     resetIntake()
   }
 }
@@ -417,9 +434,13 @@ async function persist(action) {
     resetIntake()
   }
 }
-async function revise() {
-  if (!revisionReason.value.trim() || blocked.value) return
-  if (await save('revise', { reason: revisionReason.value.trim() })) revisionReason.value = ''
+function cancelUnlock() {
+  showUnlock.value = false
+  unlockReason.value = ''
+}
+async function unlock() {
+  if (!record.value?.canUnlock || !unlockReason.value.trim() || blocked.value) return
+  if (await save('unlock', { reason: unlockReason.value.trim() })) cancelUnlock()
 }
 function sourceValue(value) {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'

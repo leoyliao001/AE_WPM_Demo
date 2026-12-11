@@ -70,7 +70,7 @@ def flag_changed_business_cases(sender, instance, raw=False, **kwargs):
             continue
         at = timezone.now()
         entry = {"action": "source_changed", "source": sender._meta.db_table,
-                 "at": at.isoformat(), "reason": "Upstream data changed; reopen and resubmit for approval.",
+                 "at": at.isoformat(), "reason": "Upstream data changed; unlock, review and resubmit for approval.",
                  "changes": {
                      key: {side: str(value) for side, value in values.items()}
                      for key, values in getattr(instance, "_business_case_source_changes", {}).items()

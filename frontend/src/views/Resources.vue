@@ -13,7 +13,7 @@
           <select v-model="product" aria-label="Filter product"><option value="">All products</option><option v-for="item in products" :key="item">{{ item }}</option></select>
           <select v-model="region" aria-label="Filter region"><option value="">All regions</option><option v-for="item in regions" :key="item">{{ item }}</option></select>
           <select v-model="area" aria-label="Filter area"><option value="">All areas</option><option v-for="item in areas" :key="item">{{ item }}</option></select>
-          <select v-model="status" aria-label="Filter approval status"><option value="">All project statuses</option><option>Approved</option><option>Pipeline</option><option>Not locked</option></select>
+          <select v-model="status" aria-label="Filter approval status"><option value="">All project statuses</option><option>Approved</option><option>Pipeline</option><option>Needs review</option><option>Not locked</option></select>
           <button class="pa-text-button" @click="reset">Reset</button>
         </div>
         <div v-if="loading" class="pa-empty" role="status">Loading resource projects...</div>

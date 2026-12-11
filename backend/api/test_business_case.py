@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from api.models import (
     ApprovalInput, ApprovalWorkflow, BusinessCase, BusinessCaseCostRate,
-    MigrationIntakeSubmission, ProjectAttributesAccess, ScopeStatement, ScopeStatementLine,
+    MigrationIntakeSubmission, MigrationTeam, ProjectAttributesAccess, ScopeStatement, ScopeStatementLine,
     StakeholderRegistration, UserNameList,
 )
 
@@ -394,8 +394,10 @@ class OnlineBusinessCaseTests(TestCase):
         workflow = ApprovalWorkflow.objects.get()
         workflow.area_head_status = "approved"
         workflow.save()
-        self.assertEqual(self.save(action="revise").status_code, 400)
-        response = self.save(action="revise", reason="Update costs")
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        self.assertEqual(self.save(action="unlock").status_code, 400)
+        response = self.save(action="unlock", reason="Update costs")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "returned")
         workflow.refresh_from_db()
@@ -403,6 +405,114 @@ class OnlineBusinessCaseTests(TestCase):
         self.assertIsNone(workflow.business_case_submitted_date)
         record = BusinessCase.objects.get()
         self.assertEqual(record.audit_log[-1]["old"]["approval"]["area_head_status"], "approved")
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_unlock_is_restricted_to_assigned_manager_or_super_admin(self, notify):
+        self.rates()
+        self.assertEqual(self.save(action="submit").status_code, 200)
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        MigrationTeam.objects.create(role="Manager", email="other@example.com")
+        registration = StakeholderRegistration.objects.get(project=self.project)
+        registration.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.pk}"]}
+        registration.save()
+        ProjectAttributesAccess.objects.create(email="maintainer@example.com", business_case=True)
+
+        for email in ("owner@example.com", "maintainer@example.com", "other@example.com"):
+            self.client.credentials(HTTP_X_USER_EMAIL=email)
+            for action in ("unlock", "revise"):
+                with self.subTest(email=email, action=action):
+                    self.assertEqual(self.save(action=action, reason="Change").status_code, 403)
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        data = self.client.get(self.url).data
+        self.assertTrue(data["locked"])
+        self.assertTrue(data["canUnlock"])
+        self.assertFalse(data["canEdit"])
+        self.assertEqual(self.save(action="unlock", reason=" ").status_code, 400)
+        self.assertEqual(self.save(action="save").status_code, 403)
+        response = self.save(action="unlock", reason="Update costs")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["locked"])
+        self.assertFalse(response.data["canUnlock"])
+        self.assertFalse(response.data["canEdit"])
+        self.assertIsNone(response.data["submittedAt"])
+        self.assertEqual(response.data["history"][-1]["reason"], "Update costs")
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertTrue(self.client.get(self.url).data["canEdit"])
+        self.assertEqual(self.save(action="submit").status_code, 200)
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_unassigned_manager_cannot_unlock_and_submitted_history_cannot_be_deleted(self, notify):
+        self.rates()
+        self.assertEqual(self.save(action="submit").status_code, 200)
+        MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.save(action="unlock", reason="Change").status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        self.assertEqual(self.save(action="unlock", reason="Change").status_code, 200)
+        record = BusinessCase.objects.get(project=self.project)
+        response = self.client.post(self.url + "delete/", {"revision": record.revision}, format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(BusinessCase.objects.filter(pk=record.pk).exists())
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_phase_completion_tracks_content_lock_and_review(self, notify):
+        from api.services.migration_dashboard import serialize_project_detail
+        from api.views.project_gantt import _phase_tracker_states, merge_gantt_tasks_with_template
+
+        def assert_completion(expected):
+            self.project.refresh_from_db()
+            self.assertEqual(serialize_project_detail(self.project)["businessCaseCompletionStatus"], expected)
+            self.assertEqual(_phase_tracker_states(self.project)["phase-business-case"]["status"], expected)
+
+        def resource_row():
+            response = self.client.get("/api/migration-dashboard/resources/")
+            self.assertEqual(response.status_code, 200, response.data)
+            return next(row for row in response.data["rows"] if row["projectId"] == self.project.pk)
+
+        assert_completion("not_started")
+        self.assertEqual(self.save(details={}, financialInputs={"oneTimeCost": ""}).status_code, 200)
+        self.assertFalse(ApprovalWorkflow.objects.filter(migration_request_id=self.project.migration_request_id).exists())
+        assert_completion("not_started")
+        self.assertEqual(self.save(details={}, financialInputs={"oneTimeCost": ""}, intake={"initial_rationale": "Test"}).status_code, 200)
+        assert_completion("in_progress")
+        self.assertEqual(self.save(details={}, financialInputs={"oneTimeCost": ""}, intake={"initial_rationale": ""}).status_code, 200)
+        assert_completion("not_started")
+        self.assertEqual(self.save(details={}, financialInputs={"oneTimeCost": "0"}).status_code, 200)
+        assert_completion("in_progress")
+        self.rates()
+        submitted = self.save(action="submit")
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+        self.assertTrue(submitted.data["locked"])
+        self.assertEqual(submitted.data["approval"]["statuses"]["area_head"], "pending")
+        assert_completion("secured")
+        row = resource_row()
+        self.assertEqual(row["approvalStatus"], "Pipeline")
+        self.assertEqual(row["pipelineFte"], 98)
+        rate = BusinessCaseCostRate.objects.filter(job_level="JL2").first()
+        rate.annual_cost += 1
+        rate.save()
+        current = self.client.get(self.url).data
+        self.assertEqual(current["status"], "needs_review")
+        self.assertTrue(current["locked"])
+        self.assertFalse(current["canUnlock"])
+        assert_completion("secured")
+        self.assertTrue(serialize_project_detail(self.project)["businessCaseNeedsReview"])
+        tasks, _ = merge_gantt_tasks_with_template(phase_states=_phase_tracker_states(self.project))
+        task = next(item for item in tasks if item["id"] == "phase-business-case")
+        self.assertEqual(task["phaseStatus"], "secured")
+        self.assertTrue(task["phaseNeedsReview"])
+        row = resource_row()
+        self.assertTrue(row["businessCase"]["locked"])
+        self.assertEqual(row["approvalStatus"], "Needs review")
+        self.assertIsNone(row["pipelineFte"])
+        self.assertIsNone(row["approvedFte"])
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        self.assertTrue(self.client.get(self.url).data["canUnlock"])
+        self.assertEqual(self.save(action="unlock", reason="Review sources").status_code, 200)
+        assert_completion("in_progress")
+        self.assertEqual(resource_row()["approvalStatus"], "Not locked")
 
     def test_negative_benefit_has_no_fake_payback(self):
         self.rates()
@@ -482,6 +592,15 @@ class OnlineBusinessCaseTests(TestCase):
         charter = self.client.get(f"/api/migration-dashboard/projects/{self.project.pk}/project-charter/").data
         self.assertFalse(charter["sources"]["completeness"][1]["complete"])
         self.assertEqual(self.client.get(self.url).data["status"], "needs_review")
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        unlocked = self.save(action="unlock", reason="Reassess approved case")
+        self.assertEqual(unlocked.status_code, 200, unlocked.data)
+        self.assertEqual(unlocked.data["history"][-1]["old"]["approval"]["gsc_head_status"], "approved")
+        workflow = ApprovalWorkflow.objects.get(migration_request_id=self.project.migration_request_id)
+        self.assertEqual(workflow.elt_status, "")
+        self.assertEqual(workflow.gsc_head_status, "")
+        charter = self.client.get(f"/api/migration-dashboard/projects/{self.project.pk}/project-charter/").data
+        self.assertFalse(charter["sources"]["completeness"][1]["complete"])
 
     def test_scope_boundaries_persist_only_in_scope_and_unlock_flags_review(self):
         self.rates()

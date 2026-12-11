@@ -174,10 +174,17 @@ def build_business_case(project, record=None):
 
 
 def approval_progress(project):
-    from api.views.approval_cycle import _progress
+    from api.views.approval_cycle import ROLE_FIELD_MAP, _progress
 
     workflow = ApprovalWorkflow.objects.filter(migration_request_id=project.migration_request_id).first()
-    return _progress(workflow) if workflow else None
+    if not workflow:
+        return None
+    progress = _progress(workflow)
+    progress["statuses"] = {
+        role: getattr(workflow, fields["status"]) or "pending"
+        for role, fields in ROLE_FIELD_MAP.items()
+    }
+    return progress
 
 
 def case_status(record, fingerprint, progress):
@@ -186,6 +193,31 @@ def case_status(record, fingerprint, progress):
     if record.status == "submitted" and progress and progress["step"] > progress["seqLen"] and progress["completed"]:
         return "approved"
     return record.status
+
+
+def business_case_completion(record):
+    if not record:
+        return "not_started"
+    if record.status == "submitted":
+        return "secured"
+    inputs = record.financial_inputs or {}
+    original_intake = {}
+    for entry in record.audit_log or []:
+        for field, change in entry.get("intakeChanges", {}).items():
+            if field in INTAKE_FIELDS and field not in original_intake:
+                original_intake[field] = change["old"]
+    has_data = (
+        any(str(value or "").strip() for value in (record.details or {}).values())
+        or inputs.get("oneTimeCost") not in (None, "")
+        or decimal_value(inputs.get("adjustment") or "0", "Adjustment", signed=True) != 0
+        or bool(str(inputs.get("adjustmentReason") or "").strip())
+        or any(
+            getattr(record.project, field) != original
+            and getattr(record.project, field) not in (None, "", [])
+            for field, original in original_intake.items()
+        )
+    )
+    return "in_progress" if has_data else "not_started"
 
 
 def online_case_is_approved(project):

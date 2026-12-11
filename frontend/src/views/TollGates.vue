@@ -181,6 +181,7 @@
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
                     <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
+                    <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
                   </span>
                   <span class="artefact-item__link-arrow" aria-hidden="true">›</span>
                 </button>
@@ -191,6 +192,7 @@
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
                     <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
+                    <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
                   </span>
                 </template>
               </li>
@@ -341,9 +343,8 @@ const milestoneStateById = computed(() => {
     lessons_learnt: lessonsLearntState.value,
     bau_controls: bauControlsState.value,
     people_consultation: peopleConsultationState.value,
-    business_case: p.businessCaseNeedsReview || ['needs_review', 'draft', 'returned'].includes(p.businessCaseOnlineStatus)
-      ? 'pending'
-      : ['submitted', 'approved'].includes(p.businessCaseOnlineStatus) || p.businessCaseSubmissionDate ? 'complete' : 'pending',
+    business_case: p.businessCaseCompletionStatus === 'secured' ? 'complete'
+      : p.businessCaseCompletionStatus === 'in_progress' ? 'active' : 'pending',
     opportunity: ganttStateById.value['phase-opportunity-assessment'] ?? 'pending',
     approvals: ganttStateById.value['phase-approvals'] === 'complete' ? 'complete' : 'pending',
     gantt: ganttSaved.value ? 'complete' : 'pending',
@@ -516,7 +517,11 @@ const gateLabelFromRag = (rag) =>
 
 const artefactStages = computed(() =>
   ARTEFACT_STAGES.map((stage) => {
-    const items = stage.items.map((item) => ({ ...item, status: artefactStatus(item.source) }))
+    const items = stage.items.map((item) => ({
+      ...item,
+      status: artefactStatus(item.source),
+      needsReview: item.source === 'business_case' && !!project.value?.businessCaseNeedsReview,
+    }))
     const secured = items.filter((item) => item.status === 'secured').length
     const pct = items.length ? Math.round((secured / items.length) * 100) : 0
     const rag = ragFromPct(pct)
@@ -1160,6 +1165,13 @@ onBeforeUnmount(() => {
   display: block;
   font-size: 11px;
   margin-top: 3px;
+}
+
+.artefact-item__review {
+  color: #805b00;
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .artefact-item--in_progress .artefact-item__status {
