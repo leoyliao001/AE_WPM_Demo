@@ -44,8 +44,9 @@ def flag_changed_business_cases(sender, instance, raw=False, **kwargs):
         }
         changes = getattr(instance, "_business_case_source_changes", {})
         if scope_fields.intersection(changes):
-            statement = ScopeStatement.objects.filter(project=instance, status="submitted", review_required=False).first()
-            if statement:
+            from api.services.scope_status import scope_is_locked
+            statement = ScopeStatement.objects.filter(project=instance, review_required=False).prefetch_related("lines").first()
+            if statement and scope_is_locked(list(statement.lines.all())):
                 ScopeStatement.objects.filter(pk=statement.pk).update(
                     review_required=True,
                     revision=statement.revision + 1,
@@ -53,7 +54,7 @@ def flag_changed_business_cases(sender, instance, raw=False, **kwargs):
                     audit_log=[*statement.audit_log, {
                         "action": "intake_changed", "at": timezone.now().isoformat(),
                         "fields": sorted(scope_fields.intersection(changes)),
-                        "reason": "Intake scope inputs changed. Review and resubmit Scope.",
+                        "reason": "Intake scope inputs changed. Unlock, review and lock Scope again.",
                     }],
                 )
     cases = BusinessCase.objects.filter(status="submitted", review_required=False).select_related("project")

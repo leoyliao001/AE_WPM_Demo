@@ -494,22 +494,22 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   approval evidence, clears the active approval chain, and requires resubmission.
   Relevant upstream changes flag submitted/approved online cases for review and
   block further approvals until reviewed and resubmitted. Optimistic source and
-  record versions reject stale saves. Scope can also be reopened with a reason;
-  existing job-level locks must still be explicitly unlocked before FTE changes.
+  record versions reject stale saves. Scope can be unlocked with a reason before
+  FTE changes.
   Changes to Intake scope inputs (function/process, locations or target dates)
-  also flag an already-submitted Scope for review and resubmission.
+  also flag a locked Scope for review and re-locking.
 - Current financials require one source country and one destination GSC. Multiple
   locations are blocked explicitly until a per-location FTE allocation model is
   defined; no equal split or first-location assumption is made. Opportunity
   Assessment does not currently have an independent formal approval record.
-- The Artefact Delivery Dashboard reads Scope Statement status from its project
-  API: submitted scope without a review flag is Secured; a saved draft or scope
-  requiring review is In progress; an unsaved scope is Not started.
+- Project Phases and Gantt use the same Scope completion status: no entered
+  data is Not started, entered but unlocked is In progress, and a fully locked
+  page is Secured. Intake review warnings remain separate from this status.
 - Access Control Super Admins have all attribute-table permissions and can
   manage other requestors' Opportunity Assessments and stakeholder assignments.
   Locked stakeholder roles must still be unlocked before editing. Submitted
-  Scope Statements and Business Cases still require reopening with a revision
-  reason; Business Case resubmission remains requestor-only and approval
+  Scope Statements require an unlock reason; Business Cases require reopening
+  with a revision reason. Business Case resubmission remains requestor-only and approval
   decisions remain restricted to configured approvers.
 - Scope Statement and Stakeholder Registration each provide a **Permissions &
   editing rules** dialog in their header. The guides explain page access,
@@ -658,29 +658,30 @@ displays its Migration Request ID, project name and original ambition FTE. Its
 visual layout follows Toll Gates: a project summary, five FTE indicators, a
 headcount agreement table, and paired exception / scope narrative panels.
 
-Agreed and exception FTE for JL2, JL3 and JL4 are **manually maintained**, not
-automatically sourced from Opportunity Assessment. Final FTE accepts whole
-numbers. The headcount agreement has one shared **Attachement** upload and
+JL1–JL4 Migratable FTE and Final agreement values are manually maintained as
+whole numbers. Exception FTE is calculated from Opportunity Assessment tasks
+marked No. The headcount agreement has one shared **Attachement** upload and
 download list (PDF, DOCX, MSG or XLSX, up to 20 MB per file). Existing job-level
-files are retained and linked to their statement by migration 0052. The page shows variances,
-reconciliation against intake ambition, and submission readiness.
+files are retained and linked to their statement by migration 0052.
 
-Authorised editors can save drafts and use a single **Lock / Unlock** control
-at the top of the page. Lock requires complete agreed, exception and final FTE
-for all levels, manually confirmed Migratable FTE, Scope text (maximum 2,000 characters) and a shared attachment.
-It freezes all editable page fields and
-uploads, including Admin edits, while downloads remain available. Existing
-partially locked statements are treated as page-locked and can be unlocked in
-one action. All three underlying level locks are still recorded for Business
-Case and Charter compatibility. Submission requires the whole page to be locked.
-Submitted statements must first be reopened with a revision reason, then unlocked
-before editing; reopening does not discard files.
+Authorised editors can save incomplete drafts and use a single **Lock / Unlock**
+control. Save does not lock the page, and the top bar lists outstanding lock
+requirements. Lock saves the current changes and requires complete JL1–JL4
+values and manually confirmed Migratable FTE. Assumptions and attachments are
+optional. Lock freezes all editable fields and uploads; downloads remain
+available. Unlock requires a reason and preserves values and files. Existing
+partially locked statements can be unlocked in one action. Existing submitted
+and locked statements remain locked with their history intact. Unlocking Scope
+can flag a submitted Business Case for review. A changed Intake can require
+Scope review without changing the page lock; unlock, review and lock again.
+The top bar warns if Opportunity Assessment is not locked; this does not block
+Scope, and its displayed OA totals continue to follow the current OA data.
 Save/upload errors remain inline without hiding the form.
 
 **Migratable FTE** is an independent manual Scope total, initially prefilled from
-the agreed JL2/JL3/JL4 sum, not an automatically authoritative aggregate.
+the JL final agreement total, not an automatically authoritative aggregate.
 The user must explicitly confirm it; editing its value clears confirmation.
-Drafts may be saved before confirmation, but Lock and Submit require confirmation.
+Drafts may be saved before confirmation, but Lock requires confirmation.
 The saved manual value is never replaced by subsequent JL changes. Reconciliation
 uses this manual total plus exceptions against Intake ambition. Business Case and
 Charter read the confirmed manual total from Scope; new Business Case snapshots
@@ -704,7 +705,7 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   uses the Intake function. Define L3 processes in Task details to split coverage.
   Removed process records are retained, never counted towards current readiness.
 - Blue source fields are read-only: Intake products, region / area and target
-  GSC sites; Task details process hierarchy; Scope text and submitted, fully
+  GSC sites; Task details process hierarchy; Scope text and fully
   locked **Final FTE**. Final FTE is explicitly a project total, not a fabricated
   per-process allocation and not the manual Migratable FTE. UTC operating windows
   support overnight shifts. Q1 automatically derives "None - new process" in Q7.

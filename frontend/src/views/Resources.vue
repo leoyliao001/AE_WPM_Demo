@@ -20,7 +20,7 @@
         <div v-else class="pa-scroll"><table class="pa-table"><thead><tr><th>Project name</th><th>Project ID</th><th>Product</th><th>Region</th><th>Area</th><th>GSC site</th><th>Approved FTE</th><th>Pipeline FTE</th><th>Project status</th><th>Resource status</th><th>Action</th></tr></thead>
           <tbody><tr v-for="row in filtered" :key="row.projectId"><td><strong>{{ row.projectName }}</strong></td><td>{{ row.migrationRequestId }}</td><td>{{ row.products.join(', ') }}</td><td>{{ row.region }}</td><td>{{ row.areas.join(', ') }}</td><td>{{ row.sites.join(', ') }}</td><td>{{ row.approvedFte ?? '—' }}</td><td>{{ row.pipelineFte ?? '—' }}</td><td><span class="pa-status" :class="{ 'pa-status--confirmed': row.approvalStatus === 'Approved' }">{{ row.approvalStatus }}</span></td><td>{{ row.status.replaceAll('_', ' ') }}</td><td><router-link class="pa-link" :to="`/migration-dashboard/${row.projectId}/resources?from=resources&project=${row.projectId}`">View</router-link></td></tr><tr v-if="!filtered.length"><td colspan="11" class="pa-empty">No projects match your access or filters.</td></tr></tbody>
         </table></div>
-        <p class="pa-note">Approved means Business Case approval is complete and current. FTE comes from submitted, locked Scope; unavailable capacity is shown as —, not replaced with sample values.</p>
+        <p class="pa-note">Approved means Business Case approval is complete and current. FTE comes from locked Scope; unavailable capacity is shown as —, not replaced with sample values.</p>
       </section>
     </div>
   </PageShell>

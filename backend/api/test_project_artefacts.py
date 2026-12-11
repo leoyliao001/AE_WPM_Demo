@@ -373,6 +373,7 @@ class ProjectArtefactTests(TestCase):
         self.assertEqual(ProjectResources.objects.get().revision, 1)
         self.scope.status = "draft"
         self.scope.save()
+        self.scope.lines.update(locked_at=None)
         self.assertIsNone(self.get("resources").data["source"]["population"])
         self.assertEqual(self.post("resources", "submit").status_code, 400)
 

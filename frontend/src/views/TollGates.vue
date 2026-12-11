@@ -603,9 +603,8 @@ const loadProjectData = async (id) => {
 
   try {
     const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/scope-statement/`)
-    scopeStatementState.value = data.status === 'submitted' && !data.reviewRequired
-      ? 'complete'
-      : data.saved ? 'active' : 'pending'
+    scopeStatementState.value = data.completionStatus === 'secured'
+      ? 'complete' : data.completionStatus === 'in_progress' ? 'active' : 'pending'
   } catch (error) {
     projectError.value = error?.response?.data?.error ?? 'Unable to load Scope Statement status.'
   }

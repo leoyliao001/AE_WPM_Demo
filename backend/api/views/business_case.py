@@ -235,7 +235,7 @@ def save_business_case(request, project_id):
             if action == "submit":
                 errors = list(financials["errors"])
                 if not scope_ready(scope):
-                    errors.append("Scope must be submitted with locked FTE.")
+                    errors.append("Scope must be locked with complete FTE.")
                 if not all(record.details.get(key) for key in ("rationale", "expectedBenefits", "recommendation")):
                     errors.append("Rationale, expected benefits and recommendation are required.")
                 if not project.business_owner:

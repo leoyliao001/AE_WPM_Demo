@@ -106,7 +106,7 @@ useTopbarNotice(computed(() => {
   if (current.frozen) {
     warnings.push({ key: 'frozen', message: current.permissions.edit ? 'This confirmed record is frozen. Enter a reason in Reopen for revision to edit it.' : 'This confirmed record is frozen. Ask an authorised editor to reopen it.' })
   } else {
-    if (!current.source.ready) blockers.push({ key: 'scope', message: 'A submitted, fully locked Scope Statement is needed to establish population and confirm readiness. You can prepare a draft now.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope' })
+    if (!current.source.ready) blockers.push({ key: 'scope', message: 'A fully locked Scope Statement is needed to establish population and confirm readiness. You can prepare a draft now.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope' })
     if (!allSecured.value) blockers.push({ key: 'systems', message: 'Add the required systems and secure access for each system before submitting.' })
     if (!itConfirmed.value) blockers.push({ key: 'it', message: 'IT readiness must be confirmed for all five items before submitting.' })
     if (current.systems.some(line => !line.accessType.trim() || !Number.isInteger(line.usersNeeded) || line.usersNeeded <= 0)) blockers.push({ key: 'system-details', message: 'Enter an access or licence type and a positive whole number of users for each system.' })

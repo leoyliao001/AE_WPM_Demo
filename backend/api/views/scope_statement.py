@@ -21,6 +21,7 @@ from api.models import (
     StakeholderRegistration,
 )
 from api.services.opportunity_assessment_fte import calculate_migratable_fte
+from api.services.scope_status import JOB_LEVELS, scope_status
 from api.permissions.attributes_access import (
     can_access_table,
     get_request_email,
@@ -29,7 +30,6 @@ from api.permissions.attributes_access import (
     require_attributes_access,
 )
 
-JOB_LEVELS = ("JL1", "JL2", "JL3", "JL4")
 MAX_EVIDENCE_BYTES = 20 * 1024 * 1024
 EVIDENCE_EXTENSIONS = {".pdf", ".docx", ".msg", ".xlsx"}
 MAX_FTE = Decimal("99999999.9999")
@@ -203,6 +203,7 @@ def _number(value, label, *, allow_none=False, whole=False):
 def _serialize_statement(project, statement, email):
     exception_summary = _opportunity_assessment_exception_summary(project)
     lines = {line.job_level: line for line in (statement.lines.all() if statement else [])}
+    opportunity_scope = OpportunityAssessmentScope.objects.filter(project=project).only("locked_at").first()
     items = []
     for job_level in JOB_LEVELS:
         line = lines.get(job_level)
@@ -231,11 +232,13 @@ def _serialize_statement(project, statement, email):
         "projectName": project.project_name,
         "requestor": project.requestor,
         "status": statement.status if statement else "draft",
+        "completionStatus": scope_status(statement, lines.values()),
         "reviewRequired": statement.review_required if statement else False,
+        "opportunityAssessmentLocked": bool(opportunity_scope and opportunity_scope.locked_at),
         "saved": bool(statement),
-        "canEdit": bool(email and _can_edit_scope_details(project, email)) and not (statement and statement.status == "submitted"),
+        "canEdit": bool(email and _can_edit_scope_details(project, email)),
         "canReopen": bool(email and _can_edit_scope_details(project, email)) and bool(statement and statement.status == "submitted"),
-        "canEditMigratableFte": bool(email and _can_edit_migratable_fte(email)) and not (statement and statement.status == "submitted"),
+        "canEditMigratableFte": bool(email and _can_edit_migratable_fte(email)),
         "revision": statement.revision if statement else 0,
         "assumptions": statement.assumptions if statement else "",
         "ambitionFte": str(statement.ambition_fte) if statement and statement.ambition_fte is not None else str(project.fte_number or "0"),
@@ -313,7 +316,7 @@ def list_scope_statement_database(_request):
             "requestor": project.requestor,
             "intake_fte": project.fte_number,
             "assumptions": statement.assumptions,
-            "scope_status": statement.status,
+            "scope_status": scope_status(statement, lines.values()),
             "revision": statement.revision,
             "ambition_fte": str(statement.ambition_fte) if statement.ambition_fte is not None else str(project.fte_number or "0"),
             "final_project_fte": statement.final_project_fte,
@@ -391,8 +394,6 @@ def save_scope_statement_database(request):
                         defaults={"ambition_fte": _number(project.fte_number, "Intake FTE", allow_none=True)},
                     )
 
-                if statement.status == "submitted":
-                    raise ValueError("Submitted Scope Statements are frozen.")
                 if not _can_edit_scope_details(project, email):
                     raise ValueError("Only assigned GSC Leaders or the Area POC can edit Scope details.")
                 if statement.lines.filter(locked_at__isnull=False).exists():
@@ -535,7 +536,7 @@ def save_scope_statement(request, project_id):
         return Response({"error": "Expected JSON object payload."}, status=status.HTTP_400_BAD_REQUEST)
 
     action = (payload.get("action") or "save").strip().lower()
-    if action not in {"save", "lock", "unlock", "submit", "revise"}:
+    if action not in {"save", "lock", "unlock"}:
         return Response({"error": "Unsupported action."}, status=status.HTTP_400_BAD_REQUEST)
 
     can_edit_details = _can_edit_scope_details(project, email)
@@ -544,8 +545,10 @@ def save_scope_statement(request, project_id):
         return Response({"error": "Only assigned GSC Leaders or the Area POC can manage Scope details."}, status=403)
     if not can_edit_details and any(key in payload for key in ("assumptions", "lines")):
         return Response({"error": "Only assigned GSC Leaders or the Area POC can edit Scope details."}, status=403)
-    if not can_edit_fte and any(key in payload for key in ("migratableFte", "migratableFteConfirmed")):
+    if not can_edit_fte and any(key in payload for key in ("migratableFte", "migratableFteConfirmed", "migratableFteManual")):
         return Response({"error": "Only a Super Admin can enter or confirm Migratable FTE."}, status=403)
+    if "migratableFteManual" in payload and not isinstance(payload["migratableFteManual"], bool):
+        return Response({"error": "Invalid Migratable FTE input marker."}, status=400)
     if not can_edit_details and not can_edit_fte:
         return Response({"error": "You do not have permission to edit this Scope Statement."}, status=403)
 
@@ -554,67 +557,48 @@ def save_scope_statement(request, project_id):
     except ValueError as exc:
         return Response({"error": str(exc)}, status=400)
     with transaction.atomic():
+        def reject(message, code=400):
+            transaction.set_rollback(True)
+            return Response({"error": message}, status=code)
+
         MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
         statement = _statement_for_project(project, for_update=True)
         if statement is None:
-            if action != "save":
-                return Response({"error": "Save a draft and upload an attachment before locking or submitting."}, status=409)
+            if action == "unlock":
+                return reject("Scope Statement is already unlocked.", 409)
             statement = ScopeStatement.objects.create(project=project, revision=0)
         if "revision" in payload and payload["revision"] != statement.revision:
-            return Response({"error": "Scope Statement changed. Reload before saving."}, status=409)
-
-        if action == "revise":
-            reason = payload.get("reason", "")
-            if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
-                return Response({"error": "A revision reason of at most 2000 characters is required."}, status=400)
-            if statement.status != "submitted":
-                return Response({"error": "Only submitted Scope Statements can be reopened."}, status=409)
-            statement.status = "draft"
-            statement.audit_log = [*statement.audit_log, {
-                "action": "revise", "reason": reason.strip(), "by": email,
-                "at": timezone.now().isoformat(),
-            }]
-            statement.revision += 1
-            statement.save()
-            return Response(_serialize_statement(project, statement, email))
-        if statement.status == "submitted":
-            return Response({"error": "Submitted Scope Statement is frozen. Reopen for revision first."}, status=status.HTTP_409_CONFLICT)
+            return reject("Scope Statement changed. Reload before saving.", 409)
 
         for level in JOB_LEVELS:
             ScopeStatementLine.objects.get_or_create(statement=statement, job_level=level)
-        all_lines = list(statement.lines.all())
+        all_lines = list(ScopeStatementLine.objects.filter(statement=statement).order_by("job_level"))
         page_locked = any(line.locked_at for line in all_lines)
         if action == "unlock":
+            reason = payload.get("reason", "")
+            if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+                return reject("An unlock reason of at most 2000 characters is required.")
             if not page_locked:
-                return Response({"error": "Scope Statement is already unlocked."}, status=409)
+                return reject("Scope Statement is already unlocked.", 409)
             for line in all_lines:
                 line.locked_at = None
                 line.locked_by = ""
                 line.save(update_fields=["locked_at", "locked_by"])
             statement.revision += 1
+            statement.status = "draft"
             statement.audit_log = [*statement.audit_log, {
                 "action": "unlock", "by": email, "at": timezone.now().isoformat(),
-                "scope": "page",
+                "scope": "page", "reason": reason.strip(),
             }]
             statement.save()
             return Response(_serialize_statement(project, _statement_for_project(project), email))
-        if page_locked and action != "submit":
-            return Response({"error": "Scope Statement is locked. Unlock the page before editing."}, status=409)
-
         if page_locked:
-            expected = {
-                "assumptions": statement.assumptions,
-            }
-            if "migratableFte" in payload or "migratableFteConfirmed" in payload:
-                return Response({"error": "Unlock the page before changing Migratable FTE."}, status=409)
-            if any(key in payload and payload[key] != value for key, value in expected.items()) or payload.get("lines"):
-                return Response({"error": "Unlock the page before changing submitted values."}, status=409)
-        else:
-            _apply_scope_extensions(statement, payload)
-            try:
-                _apply_migratable_fte(statement, payload)
-            except ValueError as exc:
-                return Response({"error": str(exc)}, status=400)
+            return reject("Scope Statement is locked. Unlock the page before editing.", 409)
+        _apply_scope_extensions(statement, payload)
+        try:
+            _apply_migratable_fte(statement, payload)
+        except ValueError as exc:
+            return reject(str(exc))
 
         lines_payload = payload.get("lines")
         changed_lines = []
@@ -623,7 +607,7 @@ def save_scope_statement(request, project_id):
             seen = set()
             for row in lines_payload:
                 if not isinstance(row, dict) or row.get("jobLevel") not in JOB_LEVELS or row["jobLevel"] in seen:
-                    return Response({"error": "Each line must specify a unique valid job level."}, status=400)
+                    return reject("Each line must specify a unique valid job level.")
                 job_level = row.get("jobLevel")
                 seen.add(job_level)
                 line = next(line for line in all_lines if line.job_level == job_level)
@@ -635,69 +619,64 @@ def save_scope_statement(request, project_id):
                     final_fte_changed = final_fte_changed or final_fte != line.final_fte
                     line.final_fte = final_fte
                 except ValueError as exc:
-                    return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+                    return reject(str(exc))
                 changed_lines.append(line)
         elif lines_payload is not None:
-            return Response({"error": "Lines must be a list."}, status=400)
+            return reject("Lines must be a list.")
 
         if any(
             line.agreed_fte is not None
             and Decimal(str(line.agreed_fte)) != Decimal(str(line.agreed_fte)).to_integral_value()
             for line in all_lines
         ):
-            return Response({"error": "Each Migratable FTE value must be a whole number."}, status=400)
+            return reject("Each Migratable FTE value must be a whole number.")
         agreed_total = sum((line.agreed_fte or Decimal("0")) for line in all_lines)
         displayed_ambition = statement.ambition_fte
         if displayed_ambition is None:
             displayed_ambition = project.fte_number or 0
         intake_ambition = Decimal(str(displayed_ambition))
         if agreed_total > intake_ambition:
-            return Response({"error": "The Migratable FTE total cannot exceed Intake ambition."}, status=400)
+            return reject("The Migratable FTE total cannot exceed Intake ambition.")
         if final_fte_changed and not statement.migratable_fte_confirmed:
             statement.migratable_fte = Decimal(sum(int(line.final_fte or 0) for line in all_lines))
 
         if action == "lock":
             if statement.migratable_fte is None or not statement.migratable_fte_confirmed:
-                return Response({"error": "Manually confirm Migratable FTE before locking the page."}, status=400)
+                return reject("Manually confirm Migratable FTE before locking the page.")
             confirmed_migratable_fte = Decimal(str(statement.migratable_fte))
             if confirmed_migratable_fte != confirmed_migratable_fte.to_integral_value():
-                return Response({"error": "Migratable FTE must be a whole number before locking the page."}, status=400)
+                return reject("Migratable FTE must be a whole number before locking the page.")
             if len(all_lines) != len(JOB_LEVELS) or any(
                 line.agreed_fte is None or line.final_fte is None
                 for line in all_lines
             ):
-                return Response({"error": "Complete all job-level values before locking the page."}, status=400)
+                return reject("Complete all job-level values before locking the page.")
             total = sum(line.final_fte for line in all_lines)
             now = timezone.now()
             for line in all_lines:
                 line.locked_at = now
                 line.locked_by = email
             changed_lines = all_lines
-        elif action == "submit":
-            if statement.migratable_fte is None or not statement.migratable_fte_confirmed:
-                return Response({"error": "Unlock the page and manually confirm Migratable FTE before submitting."}, status=400)
-            confirmed_migratable_fte = Decimal(str(statement.migratable_fte))
-            if confirmed_migratable_fte != confirmed_migratable_fte.to_integral_value():
-                return Response({"error": "Migratable FTE must be a whole number before submitting."}, status=400)
-            if len(all_lines) != len(JOB_LEVELS) or any(line.locked_at is None for line in all_lines):
-                return Response({"error": "Lock the whole page before submitting."}, status=status.HTTP_400_BAD_REQUEST)
             statement.ambition_fte = Decimal(str(project.fte_number or 0))
-            statement.final_project_fte = sum(int(line.final_fte or 0) for line in all_lines)
+            statement.final_project_fte = total
             statement.status = "submitted"
             statement.review_required = False
-            statement.submitted_at = timezone.now()
-            statement.submitted_by = email
+        else:
+            statement.status = "draft"
         for line in changed_lines:
             line.save()
         statement.revision += 1
-        statement.audit_log.append({
+        audit_entry = {
             "action": action,
             "by": email,
             "at": timezone.now().isoformat(),
             "scope": "page",
             "migratableFte": str(statement.migratable_fte) if statement.migratable_fte is not None else None,
             "migratableFteConfirmed": statement.migratable_fte_confirmed,
-        })
+        }
+        if "migratableFteManual" in payload:
+            audit_entry["migratableFteManual"] = payload["migratableFteManual"]
+        statement.audit_log.append(audit_entry)
         statement.save()
         statement = _statement_for_project(project)
 
@@ -763,7 +742,7 @@ def upload_scope_evidence(request, project_id, job_level=None):
             ScopeStatementLine.objects.get_or_create(statement=statement, job_level=level)
         if "revision" in request.data and str(statement.revision) != str(request.data["revision"]):
             return Response({"error": "Scope Statement changed. Reload before uploading."}, status=409)
-        if statement.status == "submitted" or statement.lines.filter(locked_at__isnull=False).exists():
+        if statement.lines.filter(locked_at__isnull=False).exists():
             return Response({"error": "Unlock the Scope Statement before uploading attachments."}, status=409)
 
         storage_name = f"{uuid4().hex}{suffix}"

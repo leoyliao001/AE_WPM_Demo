@@ -42,7 +42,7 @@ from api.services.business_impact_analysis import (
     context as business_impact_context,
     effective_questionnaire,
 )
-from api.services.project_artefacts import access_summary, resource_ready, scope_source
+from api.services.project_artefacts import access_summary, resource_ready
 from api.views.stakeholder_registration import stakeholder_status
 from api.views.opportunity_task_scope import opportunity_status
 from api.views.opportunity_assessment import _build_setup_context
@@ -174,12 +174,13 @@ def _phase_tracker_states(project, plan=None):
     )
 
     scope = ScopeStatement.objects.filter(project=project).first()
-    scope_data = scope_source(project)
+    from api.services.scope_status import scope_status
+    scope_state = scope_status(scope)
     set_state(
         "phase-scope-statement",
-        complete=bool(scope_data["ready"]),
-        started=bool(scope),
-        completed_at=scope.submitted_at or scope.updated_at if scope else None,
+        complete=scope_state == "secured",
+        started=scope_state == "in_progress",
+        completed_at=max((line.locked_at for line in scope.lines.all() if line.locked_at), default=None) if scope else None,
     )
 
     business_case = BusinessCase.objects.filter(project=project).first()

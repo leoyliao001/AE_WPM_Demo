@@ -149,6 +149,7 @@ class BusinessImpactAnalysisTests(TestCase):
         q["answers"]["otherInformation"] = "None"
         self.scope.status = "draft"
         self.scope.save()
+        self.scope.lines.update(locked_at=None)
         response = self.post("save", q)
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.data["source"]["population"])

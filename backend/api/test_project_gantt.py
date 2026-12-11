@@ -412,6 +412,8 @@ class ProjectGanttPhaseStateTests(TestCase):
 
         scope.review_required = True
         scope.save(update_fields=["review_required"])
+        self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "secured")
+        scope.lines.update(locked_at=None)
         reopened_state = _phase_tracker_states(self.project)
         reopened, _ = merge_gantt_tasks_with_template(
             created_at=self.project.created_at,

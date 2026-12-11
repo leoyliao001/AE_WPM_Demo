@@ -160,8 +160,8 @@ function isRowPending(row) {
 }
 
 function canEditCell(row, column) {
-  if (busy.value || loading.value || !column.editable || row.scope_status === 'submitted') return false
-  if (['jl2_locked_at', 'jl3_locked_at', 'jl4_locked_at'].some(key => row[key])) return false
+  if (busy.value || loading.value || !column.editable) return false
+  if (['jl1_locked_at', 'jl2_locked_at', 'jl3_locked_at', 'jl4_locked_at'].some(key => row[key])) return false
   if (column.editable === 'new') return !row.statement_id
   return true
 }
@@ -201,7 +201,7 @@ function addRow() {
   const row = {
     statement_id: null,
     project_id: null,
-    scope_status: 'draft',
+    scope_status: 'not_started',
     _rowKey: `new-${crypto.randomUUID()}`
   }
   columns.value.forEach((column) => { row[column.key] = '' })

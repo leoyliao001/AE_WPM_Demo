@@ -80,7 +80,7 @@
               <article class="bia-question">
                 <h3><span>04</span>Number of FTE expected to migrate</h3>
                 <div class="bia-grid">
-                  <div class="bia-prefill"><span>Total project FTE <em>From locked Scope</em></span><strong>{{ record.source.population ?? 'Awaiting submitted Scope' }}</strong><small>Project-wide Final FTE, not a per-process allocation.</small></div>
+                  <div class="bia-prefill"><span>Total project FTE <em>From locked Scope</em></span><strong>{{ record.source.population ?? 'Awaiting locked Scope' }}</strong><small>Project-wide Final FTE, not a per-process allocation.</small></div>
                   <label>Language-dependent FTE (if any)<input v-model="answers.languageFte" :disabled="!canEdit" maxlength="500" placeholder="e.g. 4 FTE – Danish, or None" /><small>Intake dependencies: {{ dependencies }}</small></label>
                 </div>
               </article>
@@ -207,7 +207,7 @@ useTopbarNotice(computed(() => {
   if (!current || loading.value) return null
   const blockers = []
   const warnings = []
-  if (!current.source.ready) blockers.push({ key: 'scope', message: 'Draft preparation is available. Submission requires a submitted, fully locked Scope Statement.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope Statement' })
+  if (!current.source.ready) blockers.push({ key: 'scope', message: 'Draft preparation is available. Submission requires a fully locked Scope Statement.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope Statement' })
   if (canEdit.value && progress.value.blockers.length) {
     blockers.push(...progress.value.blockers.map((message, index) => ({ key: `questionnaire-${index}`, message: `${questionnaire.value.process.name}: ${message}` })))
   }

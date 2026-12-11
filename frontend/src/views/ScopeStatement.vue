@@ -32,7 +32,7 @@
                 {{ busy ? 'Saving changes...' : dirty ? 'Unsaved changes' : statement.saved ? 'All changes saved' : 'Not yet saved' }}
               </span>
               <div class="hero-actions__buttons">
-                <mc-button v-if="canManage && !isSubmitted" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock' : 'Lock'" :disabled="isBusy || (!pageLocked && !canLockPage)" @click="saveData(pageLocked ? 'unlock' : 'lock')" />
+                <mc-button v-if="canManage" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock' : 'Lock'" :disabled="isBusy" @click="pageLocked ? openUnlockDialog() : saveData('lock')" />
                 <PermissionsRulesHelp title="Scope Statement">
                   <section>
                     <h3>Who can view and edit?</h3>
@@ -44,12 +44,12 @@
                     </ul>
                   </section>
                   <section>
-                    <h3>Draft, submitted and review-required states</h3>
-                    <p>Current state: <strong>{{ isSubmitted ? 'Submitted - read-only' : 'Draft' }}</strong><template v-if="statement.reviewRequired">; <strong>Scope review required</strong></template>.</p>
+                    <h3>Draft, locked and review-required states</h3>
+                    <p>Current state: <strong>{{ pageLocked ? 'Locked - read-only' : 'Open for editing' }}</strong><template v-if="statement.reviewRequired">; <strong>Scope review required</strong></template>.</p>
                     <ul>
                       <li>In a draft, assigned GSC Leaders and the Area POC can update assumptions and job-level FTE, then select <strong>Save draft</strong>.</li>
-                      <li>A submitted statement is read-only for everyone, including Super Admins. Enter a revision reason (maximum 2,000 characters) and select <strong>Reopen for revision</strong> before editing.</li>
-                      <li>Reopening preserves attachments and the page lock. Use the single page-level <strong>Unlock</strong> control before editing; reopening alone does not unlock the page.</li>
+                      <li>A locked statement is read-only for everyone, including Super Admins. Select <strong>Unlock</strong> and enter a reason (maximum 2,000 characters) to edit it.</li>
+                      <li>Unlocking preserves all values and attachments. Lock again after completing the changes.</li>
                     </ul>
                   </section>
                   <section>
@@ -62,20 +62,18 @@
                     </ol>
                   </section>
                   <section>
-                    <h3>Submit and downstream effects</h3>
+                    <h3>Lock and downstream effects</h3>
                     <ul>
-                      <li>Submission requires manually confirmed Migratable FTE and the whole page locked.</li>
+                      <li>Lock validates and saves the current values, including manually confirmed Migratable FTE and all four job levels.</li>
                       <li>Business Case and Charter read the manual Migratable FTE total. Financial calculations and final delivery commitments continue to use Final FTE by job level.</li>
-                      <li>Final project FTE is the sum of the three final FTE values; Intake ambition is retained as the baseline, not a required matching total.</li>
-                      <li>Assigned GSC Leaders and the Area POC can submit or reopen Scope; this is not limited to the Requestor. Submitted Scope without a review flag is shown as <strong>Secured</strong> on the Artefact Delivery Dashboard.</li>
-                      <li>Changes to relevant Intake sources can require Scope review. Reopen, review and resubmit. Changes to Scope can also mark an existing submitted Business Case for review and block further approval until it is reviewed and resubmitted.</li>
-                      <li>Save, lock, unlock, evidence upload, submission and revision actions are recorded in the audit history, including the acting user and time; reopening also records the reason.</li>
+                      <li>Final project FTE is the sum of the four final FTE values; Intake ambition is retained as the baseline, not a required matching total.</li>
+                      <li>Assigned GSC Leaders and the Area POC can lock or unlock Scope. A fully locked page is shown as <strong>Secured</strong>.</li>
+                      <li>Changes to relevant Intake sources can require Scope review. Unlock, review and lock again. Unlocking or changing Scope can mark an existing submitted Business Case for review.</li>
+                      <li>Save, lock, unlock and evidence upload are recorded in the audit history; unlocking also records the reason.</li>
                     </ul>
                   </section>
                 </PermissionsRulesHelp>
                 <mc-button appearance="neutral" variant="outlined" fit="small" label="Save draft" :disabled="!canSave || isBusy" :loading="busy === 'save'" @click="saveData('save')" />
-                <mc-button appearance="primary" fit="small" label="Submit statement" :disabled="!canManage || isBusy || !ready" :loading="busy === 'submit'" @click="saveData('submit')" />
-                <mc-button v-if="isSubmitted && canReopen" appearance="neutral" variant="outlined" fit="small" label="Reopen" :disabled="isBusy" @click="openReopenDialog" />
               </div>
             </div>
           </div>
@@ -109,7 +107,7 @@
             <article class="metric-card">
               <div class="metric-card__top"><span>Migratable FTE</span><mc-icon icon="mi-check" size="18" /></div>
               <div class="metric-card__value metric-card__manual">
-                <input v-model="migratableFte" aria-label="Migratable FTE" aria-describedby="migratable-fte-hint" :aria-invalid="migratableFte !== '' && !validNumber(migratableFte, true)" type="number" min="0" max="99999999.9999" step="1" :disabled="!canEditMigratableFte || isBusy" @input="migratableFteConfirmed = false" /><span>FTE</span>
+                <input v-model="migratableFte" aria-label="Migratable FTE" aria-describedby="migratable-fte-hint" :aria-invalid="migratableFte !== '' && !validNumber(migratableFte, true)" type="number" min="0" max="99999999.9999" step="1" :disabled="!canEditMigratableFte || isBusy" @input="migratableFteConfirmed = false; migratableFteTouched = true" /><span>FTE</span>
               </div>
               <p id="migratable-fte-hint" :class="{ 'migratable-fte-error': migratableFte !== '' && !validNumber(migratableFte, true) }">
                 {{ migratableFte !== '' && !validNumber(migratableFte, true) ? 'Enter a whole number; decimals are not allowed.' : 'Enter a whole number.' }}
@@ -142,11 +140,7 @@
         <div v-if="success" class="notice notice--success" role="status">
           <mc-icon icon="mi-check" size="18" /><span>{{ success }}</span>
         </div>
-        <div v-if="isSubmitted" class="notice notice--info">
-          <mc-icon icon="mi-shield" size="18" />
-          <span>Submitted {{ formatDate(statement.submittedAt) }} by {{ statement.submittedBy }}. This statement is now read-only.</span>
-        </div>
-        <div v-else-if="pageLocked" class="notice notice--info">
+        <div v-if="pageLocked" class="notice notice--info">
           <mc-icon icon="mi-shield" size="18" /><span>The whole page is locked. Use Unlock at the top to edit project boundaries, FTE or attachments.</span>
         </div>
         <div v-else-if="canEditMigratableFte && !canEdit" class="notice notice--info">
@@ -156,7 +150,7 @@
           <mc-icon icon="mi-check" size="18" />
           <div><strong>{{ submissionReminder.title }}</strong><ul><li v-for="message in submissionReminder.messages" :key="message">{{ message }}</li></ul></div>
         </section>
-        <div v-if="!isSubmitted && !pageLocked && !(canEditMigratableFte && !canEdit) && !canManage" class="notice notice--info">
+        <div v-if="!pageLocked && !(canEditMigratableFte && !canEdit) && !canManage" class="notice notice--info">
           <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; Migratable FTE is editable only by the system-wide Super Admin (Migration Manager).</span>
         </div>
         <div class="agreement-exceptions-row">
@@ -232,7 +226,7 @@
               <mc-icon icon="mi-file" size="16" />
               <span>Migratable FTE and Final agreement are entered manually. Exception FTE is calculated from Opportunity Assessment tasks marked No. The Migratable FTE total cannot exceed Intake ambition. Attachement: PDF, DOCX, MSG or XLSX · up to 20 MB per file.</span>
             </footer>
-            <p v-if="aboveAgreed" class="agreement-warning">Final FTE exceeds the agreed figure for {{ aboveAgreed }}. Review the variance before submitting.</p>
+            <p v-if="aboveAgreed" class="agreement-warning">Final FTE exceeds the agreed figure for {{ aboveAgreed }}. Review the variance before locking.</p>
           </section>
 
           <section class="detail-card exception-card" aria-labelledby="exceptions-title">
@@ -308,27 +302,27 @@
 
         <footer class="readiness-bar">
           <div class="readiness-copy">
-            <span class="readiness-icon" :class="{ 'readiness-icon--complete': !statement.reviewRequired && (ready || isSubmitted) }"><mc-icon :icon="!statement.reviewRequired && (ready || isSubmitted) ? 'mi-check' : 'mi-shield'" size="22" /></span>
+            <span class="readiness-icon" :class="{ 'readiness-icon--complete': !statement.reviewRequired && pageLocked }"><mc-icon :icon="!statement.reviewRequired && pageLocked ? 'mi-check' : 'mi-shield'" size="22" /></span>
             <div>
-              <strong>{{ statement.reviewRequired ? 'Scope review required' : isSubmitted ? 'Scope commitment secured' : ready ? 'Ready to submit' : 'Build your scope commitment' }}</strong>
-              <p>{{ statement.reviewRequired ? 'Review changed Intake sources and resubmit Scope to restore Business Case readiness.' : isSubmitted ? 'Final project FTE is recorded. This statement is frozen.' : 'Confirm Migratable FTE and complete all FTE values, then lock the whole page to submit.' }}</p>
+              <strong>{{ statement.reviewRequired ? 'Scope review required' : pageLocked ? 'Scope commitment secured' : canLockPage ? 'Ready to lock' : 'Build your scope commitment' }}</strong>
+              <p>{{ statement.reviewRequired ? `${pageLocked ? 'Unlock and review' : 'Review'} changed Intake sources, then lock Scope again to restore Business Case readiness.` : pageLocked ? 'Final project FTE is recorded. This statement is locked.' : 'Confirm Migratable FTE and complete all FTE values, then lock the whole page.' }}</p>
             </div>
           </div>
-          <div class="readiness-steps" aria-label="Submission requirements">
+          <div class="readiness-steps" aria-label="Lock requirements">
             <span :class="{ 'readiness-step--done': migratableFteConfirmed }"><span>{{ migratableFteConfirmed ? '✓' : '○' }}</span>Migratable FTE</span>
             <span v-for="line in lines" :key="line.jobLevel" :class="{ 'readiness-step--done': line.lockedAt }"><span>{{ line.lockedAt ? '✓' : '○' }}</span>{{ line.jobLevel }}</span>
           </div>
         </footer>
-        <mc-dialog :open="reopenDialogOpen" heading="Reopen Scope for revision" dimension="small" showclosebutton @closing="closeReopenDialog">
-          <p>Enter a reason to reopen this submitted Scope as a draft. Existing locks and attachments are preserved. You will need to Unlock the page before editing.</p>
+        <mc-dialog :open="reopenDialogOpen" heading="Unlock Scope Statement" dimension="small" showclosebutton @closing="closeReopenDialog">
+          <p>Enter a reason to unlock this Scope Statement. Existing values and attachments are preserved.</p>
           <label class="scope-reopen-dialog__field">
-            <span>Revision reason <span aria-hidden="true">*</span></span>
+            <span>Unlock reason <span aria-hidden="true">*</span></span>
             <textarea v-model="revisionReason" :disabled="isBusy" maxlength="2000" rows="4" required />
           </label>
           <p v-if="reopenError" class="scope-reopen-dialog__error" role="alert">{{ reopenError }}</p>
           <div class="scope-reopen-dialog__actions">
             <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="isBusy" @click="closeReopenDialog" />
-            <mc-button type="button" appearance="primary" label="Reopen" :disabled="!canReopen || isBusy || !revisionReason.trim()" :loading="busy === 'revise'" @click="reopenScope" />
+            <mc-button type="button" appearance="primary" label="Unlock" :disabled="!canManage || isBusy || !revisionReason.trim()" :loading="busy === 'unlock'" @click="unlockScope" />
           </div>
         </mc-dialog>
       </template>
@@ -355,6 +349,7 @@ const statement = ref(null)
 const lines = ref([])
 const migratableFte = ref('')
 const migratableFteConfirmed = ref(false)
+const migratableFteTouched = ref(false)
 const activeAgreedFteJobLevel = ref('')
 const activeFinalFteJobLevel = ref('')
 const assumptions = ref('')
@@ -367,12 +362,10 @@ const error = ref('')
 const success = ref('')
 const savedSnapshot = ref('')
 const isBusy = computed(() => Boolean(busy.value))
-const isSubmitted = computed(() => statement.value?.status === 'submitted')
-const canManage = computed(() => Boolean(statement.value?.canEdit) && !isSubmitted.value)
-const canReopen = computed(() => Boolean(statement.value?.canReopen) && isSubmitted.value)
+const canManage = computed(() => Boolean(statement.value?.canEdit))
 const pageLocked = computed(() => Boolean(statement.value?.pageLocked))
 const canEdit = computed(() => canManage.value && !pageLocked.value)
-const canEditMigratableFte = computed(() => Boolean(statement.value?.canEditMigratableFte) && !isSubmitted.value && !pageLocked.value)
+const canEditMigratableFte = computed(() => Boolean(statement.value?.canEditMigratableFte) && !pageLocked.value)
 const canSave = computed(() => canEdit.value || canEditMigratableFte.value)
 const ambition = computed(() => Number(statement.value?.ambitionFte || 0))
 const opportunityAssessmentFte = computed(() => {
@@ -401,40 +394,18 @@ const coverage = computed(() => allFinalEntered.value && ambition.value > 0 ? Ma
 const totalVariance = computed(() => completeField('agreedFte') && allFinalEntered.value ? finalTotal.value - agreedTotal.value : null)
 const reconciliationGap = computed(() => validNumber(migratableFte.value, true) ? Number(migratableFte.value) + exceptionTotal.value - ambition.value : null)
 const reconciled = computed(() => reconciliationGap.value !== null && Math.abs(reconciliationGap.value) < 0.00005)
-const ready = computed(() => lockedCount.value === 4 &&
-  validNumber(migratableFte.value, true) && migratableFteConfirmed.value)
-const statusKey = computed(() => statement.value?.reviewRequired ? 'draft' : isSubmitted.value ? 'submitted' : ready.value ? 'ready' : 'draft')
-const statusLabel = computed(() => statement.value?.reviewRequired ? 'Review required' : isSubmitted.value ? 'Submitted' : ready.value ? 'Ready to submit' : 'Draft')
+const statusKey = computed(() => statement.value?.completionStatus === 'secured' ? 'submitted' : 'draft')
+const statusLabel = computed(() => statement.value?.completionStatus === 'secured' ? 'Secured' :
+  statement.value?.completionStatus === 'in_progress' || dirty.value ? 'In progress' : 'Not started')
 const aboveAgreed = computed(() => lines.value.filter((line) => variance(line) > 0).map((line) => line.jobLevel).join(', '))
-const dirty = computed(() => Boolean(statement.value) && (snapshot() !== savedSnapshot.value || !!revisionReason.value.trim()))
+const dirty = computed(() => Boolean(statement.value) && (snapshot() !== savedSnapshot.value ||
+  (migratableFteTouched.value && statement.value.migratableFte == null && migratableFte.value !== '') || !!revisionReason.value.trim()))
 const submissionReminder = computed(() => {
   if (!statement.value) return null
-  if (isSubmitted.value) {
-    return statement.value.reviewRequired
-      ? {
-          title: 'Scope review is needed',
-          messages: ['Enter a revision reason, reopen Scope, review the changed Intake data, then save, lock and resubmit.']
-        }
-      : {
-          title: 'Scope is submitted',
-          complete: true,
-          messages: ['The Scope Statement is secured. Continue to the Business Case for the next project step.']
-        }
-  }
+  if (pageLocked.value) return null
   if (isBusy.value) {
     return { title: 'Update in progress', messages: ['Wait for the current save to finish before continuing.'] }
   }
-  if (!canManage.value) {
-    return {
-      title: 'Scope submission needs an assigned editor',
-      messages: [
-        canEditMigratableFte.value
-          ? 'You can enter and confirm Migratable FTE, but only assigned GSC Leaders or the Area POC can complete and submit Scope.'
-          : 'Ask an assigned GSC Leader or the Area POC to complete and submit this Scope Statement.'
-      ]
-    }
-  }
-
   const messages = []
   if (migratableFte.value !== '' && !validNumber(migratableFte.value, true)) {
     messages.push('Migratable FTE must be a whole number; decimals are not accepted.')
@@ -446,7 +417,7 @@ const submissionReminder = computed(() => {
 
   const incompleteLevels = lines.value
     .filter((line) =>
-      !validNumber(line.agreedFte) ||
+      !validNumber(line.agreedFte, true) ||
       !validNumber(line.finalFte, true)
     )
     .map((line) => line.jobLevel)
@@ -454,18 +425,13 @@ const submissionReminder = computed(() => {
     messages.push(`Complete agreed and whole-number final FTE for ${incompleteLevels.join(', ')}.`)
   }
 
-  if (!pageLocked.value && canLockPage.value) {
-    messages.push('Select Lock at the top to lock the whole page before submitting.')
-  } else if (pageLocked.value && lockedCount.value !== 4) {
-    messages.push('Unlock the page, complete all four job levels, then lock it again.')
-  }
+  if (agreedFteExceedsAmbition.value) messages.push(`The JL Migratable FTE total cannot exceed Intake ambition of ${formatNumber(ambition.value)} FTE.`)
+  if (!canManage.value) messages.push('Only an assigned GSC Leader or Area POC can lock this Scope Statement.')
 
   if (!messages.length) {
-    return ready.value
-      ? { title: 'Ready to submit', complete: true, messages: ['All submission requirements are met. Select Submit statement.'] }
-      : { title: 'Scope is being prepared', messages: ['Complete the submission requirements shown below.'] }
+    return { title: 'Ready to lock', complete: true, messages: ['All lock requirements are met. Select Lock.'] }
   }
-  return { title: 'Next steps before submitting Scope', messages }
+  return { title: 'Before locking Scope', messages }
 })
 useUnsavedChanges(dirty, computed(() => isBusy.value || loading.value))
 
@@ -538,16 +504,18 @@ useTopbarNotice(computed(() => {
     ? reminder.messages.map((message, index) => ({ key: `scope-${index}`, message }))
     : []
   const warnings = statement.value.reviewRequired
-    ? [{ key: 'review', message: 'Intake source data has changed. Reopen for revision, review the updated sources and resubmit Scope before Business Case financials or submission can proceed.' }]
+    ? [{ key: 'review', message: `Intake source data has changed. ${pageLocked.value ? 'Unlock Scope and review' : 'Review'} the updated sources, then lock Scope again before Business Case financials or submission can proceed.` }]
     : []
+  if (!statement.value.opportunityAssessmentLocked) {
+    warnings.push({ key: 'oa-unlocked', message: 'Opportunity Assessment is not locked. Its FTE and exception data may still change.', to: `/migration-dashboard/${projectId.value}/opportunity-assessment`, linkLabel: 'Open Opportunity Assessment' })
+  }
+  if (pageLocked.value && lockedCount.value !== 4) {
+    warnings.push({ key: 'partial-lock', message: 'This historical Scope has a partial lock. Unlock it, complete all job levels and lock it again.' })
+  }
   return blockers.length || warnings.length
     ? { heading: 'Scope Statement needs attention', blockersHeading: reminder?.title || 'Action required', blockers, warnings }
     : null
 }))
-
-function formatDate(value) {
-  return value ? new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''
-}
 
 function snapshot() {
   return JSON.stringify({ migratableFte: migratableFte.value, migratableFteConfirmed: migratableFteConfirmed.value, assumptions: assumptions.value, lines: lines.value.map((line) => [line.jobLevel, line.agreedFte, line.finalFte]) })
@@ -566,6 +534,7 @@ function applyResponse(data) {
     ? String(Number(data.migratableFte))
     : String(sumField('finalFte'))
   migratableFteConfirmed.value = Boolean(data.migratableFteConfirmed)
+  migratableFteTouched.value = false
   savedSnapshot.value = snapshot()
 }
 
@@ -573,29 +542,29 @@ function errorMessage(caught, fallback) {
   return caught?.response?.data?.error || caught?.response?.data?.detail || fallback
 }
 
-async function reopenScope() {
-  if (!canReopen.value || isBusy.value || !revisionReason.value.trim()) return
-  busy.value = 'revise'
+async function unlockScope() {
+  if (!canManage.value || !pageLocked.value || isBusy.value || !revisionReason.value.trim()) return
+  busy.value = 'unlock'
   error.value = ''
   reopenError.value = ''
   success.value = ''
   try {
     const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/scope-statement/save/`, {
-      action: 'revise', revision: statement.value.revision, reason: revisionReason.value.trim()
+      action: 'unlock', revision: statement.value.revision, reason: revisionReason.value.trim()
     })
     applyResponse(data)
     reopenDialogOpen.value = false
     revisionReason.value = ''
-    success.value = 'Scope reopened as a draft. Use Unlock at the top to edit the page. Attachments are preserved.'
+    success.value = 'Scope unlocked for editing. Existing values and attachments are preserved.'
   } catch (caught) {
-    reopenError.value = errorMessage(caught, 'Unable to reopen Scope. Your reason is retained; reload if another editor has changed the record.')
+    reopenError.value = errorMessage(caught, 'Unable to unlock Scope. Your reason is retained; reload if another editor has changed the record.')
     error.value = reopenError.value
   } finally {
     busy.value = ''
   }
 }
 
-function openReopenDialog() {
+function openUnlockDialog() {
   revisionReason.value = ''
   reopenError.value = ''
   reopenDialogOpen.value = true
@@ -626,13 +595,6 @@ async function loadData() {
 }
 
 async function persist(action, extra = {}) {
-  if (action === 'lock' || action === 'unlock' || action === 'submit') {
-    const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/scope-statement/save/`, {
-      action, revision: statement.value.revision
-    })
-    applyResponse(data)
-    return true
-  }
   if (migratableFte.value !== '' && !validNumber(migratableFte.value, true)) {
     error.value = 'Migratable FTE must be a non-negative whole number.'
     return false
@@ -655,9 +617,10 @@ async function persist(action, extra = {}) {
     revision: statement.value.revision,
     ...extra,
   }
-  if (canEditMigratableFte.value) {
+  if (canEditMigratableFte.value && (migratableFteTouched.value || statement.value.migratableFte != null || migratableFteConfirmed.value)) {
     payload.migratableFte = migratableFte.value === '' ? null : migratableFte.value
     payload.migratableFteConfirmed = migratableFteConfirmed.value
+    if (migratableFteTouched.value) payload.migratableFteManual = migratableFte.value !== ''
   }
   if (canEdit.value) {
     Object.assign(payload, {
@@ -676,14 +639,16 @@ async function persist(action, extra = {}) {
 
 async function saveData(action, extra = {}) {
   if ((action === 'save' ? !canSave.value : !canManage.value) || isBusy.value) return
+  if (action === 'lock' && !canLockPage.value) {
+    error.value = 'Complete the required fields listed in the top-bar reminder before locking.'
+    return
+  }
   busy.value = action
   error.value = ''
   success.value = ''
   try {
     if (await persist(action, extra)) {
-      success.value = action === 'submit' ? 'Scope Statement submitted. The final agreement has been recorded.' :
-        action === 'lock' ? 'The whole Scope Statement is locked.' :
-          action === 'unlock' ? 'The whole Scope Statement is open for editing.' : 'Draft saved successfully.'
+      success.value = action === 'lock' ? 'The whole Scope Statement is locked.' : 'Draft saved successfully.'
     }
   } catch (caught) {
     error.value = errorMessage(caught, 'Unable to save your changes. Please try again.')
@@ -729,7 +694,7 @@ async function downloadEvidence(item) {
     anchor.download = item.name
     anchor.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch {
+  } catch (caught) {
     error.value = caught?.response?.status === 404
       ? 'This attachment is unavailable. The original file may be missing from storage; upload it again or contact an administrator.'
       : 'Unable to download this attachment. Please try again.'

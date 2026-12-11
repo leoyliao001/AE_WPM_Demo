@@ -98,8 +98,8 @@
         <div class="bc-section-heading"><div class="bc-heading-group"><span class="bc-section-index"><mc-icon icon="mi-file" size="24" /></span><div><h2 id="bc-scope">Scope &amp; migration plan</h2><p class="bc-section-subtitle">Approved boundaries and delivery capacity</p></div></div>
           <router-link class="bc-no-print" :to="{ name: 'ScopeStatement', params: { id: record.projectId }, query: { from: 'toll-gates', project: record.projectId } }">Maintain Scope at source ↗</router-link>
         </div>
-        <p class="bc-note">Read-only source: Scope Statement · {{ record.scope?.reviewRequired ? 'Review required' : record.scope?.status || 'Not available' }} · Revision {{ record.scope?.revision ?? '—' }}</p>
-        <mc-notification v-if="record.scope?.reviewRequired" appearance="warning" fit="medium" heading="Scope review required" body="Intake source data has changed. Reopen Scope for revision, review the updated sources and resubmit it before Business Case financials or submission can proceed." role="alert" />
+        <p class="bc-note">Read-only source: Scope Statement · {{ record.scope?.reviewRequired ? 'Review required' : record.scope?.lines?.length && record.scope.lines.every(line => line.lockedAt) ? 'Locked' : 'Not locked' }} · Revision {{ record.scope?.revision ?? '—' }}</p>
+        <mc-notification v-if="record.scope?.reviewRequired" appearance="warning" fit="medium" heading="Scope review required" body="Intake source data has changed. Review the updated Scope and lock it again before Business Case financials or submission can proceed." role="alert" />
         <div class="bc-scope-grid">
           <article><h3>Proposed scope (Intake)</h3><p class="bc-source-text">{{ record.scope?.inScope || 'Not provided' }}</p></article>
           <article><h3>Assumptions</h3><p class="bc-source-text">{{ record.scope?.assumptions || 'Not provided' }}</p></article>
@@ -240,7 +240,7 @@ const submissionBlockers = computed(() => {
   }
   if (!editable.value) blockers.push('You do not have permission to submit this Business Case.')
   if (scope.reviewRequired) {
-    blockers.push('The previously submitted Scope Statement is out of date because the Intake source data changed. Reopen it, review the updated information and resubmit Scope before submitting the Business Case.')
+    blockers.push('The Scope Statement is out of date because the Intake source data changed. Review the updated information and lock Scope again before submitting the Business Case.')
   } else if (current.sourceChanged || current.reviewRequired) {
     blockers.push('Review and save the changed Intake and Scope source data before submitting.')
   }

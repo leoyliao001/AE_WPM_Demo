@@ -383,7 +383,8 @@ class OnlineBusinessCaseTests(TestCase):
         response = self.save()
 
         self.assertIn(
-            "The previously submitted Scope Statement is out of date because the Intake source data changed.",
+            "The locked Scope Statement is out of date because the Intake source data changed. "
+            "Review the updated information and lock Scope again before submitting the Business Case.",
             response.data["financials"]["errors"],
         )
 
@@ -482,16 +483,13 @@ class OnlineBusinessCaseTests(TestCase):
         self.assertFalse(charter["sources"]["completeness"][1]["complete"])
         self.assertEqual(self.client.get(self.url).data["status"], "needs_review")
 
-    def test_scope_boundaries_persist_only_in_scope_and_reopening_flags_review(self):
+    def test_scope_boundaries_persist_only_in_scope_and_unlock_flags_review(self):
         self.rates()
         self.save(action="submit")
         scope_url = f"/api/migration-dashboard/projects/{self.project.pk}/scope-statement/"
-        self.assertEqual(self.client.post(scope_url + "save/", {"action": "submit"}, format="json").status_code, 409)
-        response = self.client.post(scope_url + "save/", {"action": "revise", "reason": "Add wave detail"}, format="json")
+        response = self.client.post(scope_url + "save/", {"action": "unlock", "reason": "Add wave detail"}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.client.get(self.url).data["status"], "needs_review")
-        response = self.client.post(scope_url + "save/", {"action": "unlock"}, format="json")
-        self.assertEqual(response.status_code, 200, response.data)
         response = self.client.post(scope_url + "save/", {
             "assumptions": "English only",
             "waves": [{"name": "Legacy wave", "date": "2027-02-01", "fte": 98}],

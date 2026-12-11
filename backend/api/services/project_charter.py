@@ -39,6 +39,7 @@ def build_charter_sources(project):
     from api.views.approval_cycle import _progress
     from api.models import BusinessCase
     from api.services.business_case import build_business_case, online_case_is_approved
+    from api.services.scope_status import locked_final_fte
 
     scope = ScopeStatement.objects.filter(project=project).prefetch_related("lines").first()
     registry = StakeholderRegistration.objects.filter(project=project).first()
@@ -66,12 +67,9 @@ def build_charter_sources(project):
         for code in SIGNOFF_ROLES
     ]
     lines = list(scope.lines.all()) if scope else []
-    scope_locked = bool(
-        scope and scope.status == "submitted" and not scope.review_required and scope.final_project_fte is not None
-        and {line.job_level for line in lines} == {"JL1", "JL2", "JL3", "JL4"}
-        and all(line.locked_at and line.final_fte is not None for line in lines)
-    )
-    final_fte = scope.final_project_fte if scope_locked else None
+    locked_final = locked_final_fte(scope, lines)
+    scope_locked = bool(scope and not scope.review_required and locked_final is not None)
+    final_fte = locked_final if scope_locked else None
     approval_progress = _progress(workflow) if workflow else None
     business_approved = bool(
         project.business_case_submission_date and approval_progress

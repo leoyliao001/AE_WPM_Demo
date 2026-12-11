@@ -192,7 +192,7 @@
                   </tr>
                 </template>
               </template>
-              <tr v-if="!visibleRows.length"><td :colspan="columns.length + 2" class="pa-empty">{{ record.rows.length ? 'No matching positions.' : record.source.ready ? 'No resource positions yet.' : 'Submit and lock the Scope Statement to prepare positions, or import the Execution sheet from an exported workbook.' }}</td></tr>
+              <tr v-if="!visibleRows.length"><td :colspan="columns.length + 2" class="pa-empty">{{ record.rows.length ? 'No matching positions.' : record.source.ready ? 'No resource positions yet.' : 'Lock the Scope Statement to prepare positions, or import the Execution sheet from an exported workbook.' }}</td></tr>
             </tbody>
           </table></div>
           <div class="pa-section-heading" style="margin-top: 18px"><span class="pa-note">{{ visibleRows.length }} visible · {{ selected.length }} selected · {{ record.rows.length }} total</span><a v-if="selected.length" class="pa-link" :href="reminderLink">Compose reminder for selected positions</a></div>
@@ -401,7 +401,7 @@ const metricCards = {
     {
       label: 'Scope FTEs',
       value: scopeFtes.value ?? '—',
-      note: scopeFtes.value != null ? 'Population from the submitted Scope Statement' : 'Submit and lock the Scope Statement to show its population',
+      note: scopeFtes.value != null ? 'Population from the locked Scope Statement' : 'Lock the Scope Statement to show its population',
       icon: 'mi-people', tone: 'green',
     },
     {
@@ -415,7 +415,7 @@ const metricCards = {
     {
       label: 'Area PIDs Received',
       value: `${countRows(areaRows.value, row => row.areaPid && row.areaApmmId && row.releaseDate)} / ${scopeFtes.value ?? '—'}`,
-      note: 'Rows with Area PID, Area APMM ID and Release Date filled / submitted Scope Statement population',
+      note: 'Rows with Area PID, Area APMM ID and Release Date filled / locked Scope Statement population',
       icon: 'mi-file', tone: 'blue',
     },
   ],
@@ -423,7 +423,7 @@ const metricCards = {
     {
       label: 'Area PIDs Received',
       value: `${countRows(areaRows.value, row => areaColumns.every(column => String(row[column.key] ?? '').trim()))} / ${scopeFtes.value ?? '—'}`,
-      note: 'Rows with all 6 Area fields filled / submitted Scope Statement population',
+      note: 'Rows with all 6 Area fields filled / locked Scope Statement population',
     },
   ],
   hr: () => [
@@ -533,7 +533,7 @@ const submitBlockers = computed(() => {
   if (!current.source.ready) {
     blockers.push({
       key: 'scope',
-      message: 'Submit and lock the Scope Statement before confirming Resources.',
+      message: 'Lock the Scope Statement before confirming Resources.',
       to: `/migration-dashboard/${projectId.value}/scope-statement`,
       linkLabel: 'Open Scope',
     })
