@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from api.models import ApprovalWorkflow, ProjectGanttPlan, ScopeStatement, StakeholderRegistration
-from api.views.project_gantt import _phase_tracker_states, merge_gantt_tasks_with_template
+from api.views.project_gantt import _phase_tracker_states, _resource_cohort_names, merge_gantt_tasks_with_template
 
 LEADERSHIP_ROLES = (
     ("project_sponsor", "Project Sponsor"),
@@ -38,7 +38,7 @@ DELIVERABLES = (
 def build_charter_sources(project):
     from api.views.approval_cycle import _progress
     from api.models import BusinessCase
-    from api.services.business_case import build_business_case, online_case_is_approved
+    from api.services.business_case import INTAKE_FIELDS, build_business_case, online_case_is_approved
     from api.services.scope_status import locked_final_fte
 
     scope = ScopeStatement.objects.filter(project=project).prefetch_related("lines").first()
@@ -80,10 +80,17 @@ def build_charter_sources(project):
     online_financials = build_business_case(project, online)[2] if online else None
     if online:
         business_approved = online_case_is_approved(project)
+    phase_states = _phase_tracker_states(project, plan, include_charter_review=False)
     tasks, _ = merge_gantt_tasks_with_template(
         plan.tasks if plan else None,
         project.created_at,
-        phase_states=_phase_tracker_states(project, plan),
+        phase_states=phase_states,
+    )
+    planned_tasks, _ = merge_gantt_tasks_with_template(
+        plan.tasks if plan else None,
+        project.created_at,
+        phase_states=phase_states,
+        cohort_names=_resource_cohort_names(project),
     )
     tasks_by_id = {task["id"]: task for task in tasks}
     created_date = timezone.localtime(project.created_at).date()
@@ -141,7 +148,7 @@ def build_charter_sources(project):
         "autoCriteria": criteria,
         "draftVision": vision[:10000],
         "completeness": [
-            {"label": "Scope signed off and final FTE locked", "complete": scope_locked, "source": "scope-statement"},
+            {"label": "Scope locked and final FTE complete", "complete": scope_locked, "source": "scope-statement"},
             {"label": "Business Case approved", "complete": business_approved, "source": "business-case"},
             {"label": "All four sign-off roles locked in Stakeholder Registration", "complete": all(item["people"] for item in signatories), "source": "stakeholder-registration"},
         ],
@@ -154,5 +161,40 @@ def build_charter_sources(project):
             "value": str(scope.migratable_fte) if scope.migratable_fte_confirmed else None,
             "source": "Scope Statement" if scope.migratable_fte_confirmed else "Scope Statement - confirmation pending",
         })
-    fingerprint = hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
+    material = {
+        "intake": {field: getattr(project, field) for field in INTAKE_FIELDS},
+        "scope": {
+            "assumptions": scope.assumptions if scope else None,
+            "reviewRequired": scope.review_required if scope else False,
+            "finalProjectFte": final_fte,
+            "migratableFte": str(scope.migratable_fte) if scope and scope.migratable_fte is not None else None,
+            "migratableFteConfirmed": scope.migratable_fte_confirmed if scope else False,
+            "lines": sorted(
+                ({"jobLevel": line.job_level,
+                  "agreedFte": str(line.agreed_fte) if line.agreed_fte is not None else None,
+                  "notAgreedFte": str(line.not_agreed_fte) if line.not_agreed_fte is not None else None,
+                  "finalFte": line.final_fte, "locked": bool(line.locked_at)}
+                 for line in lines), key=lambda item: item["jobLevel"],
+            ),
+        },
+        "stakeholders": {
+            "assignments": assignments,
+            "members": sorted(
+                ({"id": person.get("id"), "name": person.get("fullName"), "email": person.get("email")}
+                 for person in (registry.team_members if registry else [])),
+                key=lambda person: str(person["id"]),
+            ),
+        },
+        "businessCase": {
+            "approved": business_approved,
+            "inputs": online.financial_inputs if online else None,
+            "risks": sources["risks"], "dependencies": sources["dependencies"],
+            "financials": online_financials,
+        },
+        "plans": sorted(
+            ({"id": task["id"], "plan": task["plan"]} for task in planned_tasks if task.get("plan")),
+            key=lambda task: str(task["id"]),
+        ),
+    }
+    fingerprint = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
     return sources, fingerprint

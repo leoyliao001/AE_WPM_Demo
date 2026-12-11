@@ -141,7 +141,7 @@ def _cohort_task_id(stage, cohort_name):
     return f"resource-cohort-{stage}-{quote(cohort_name, safe='')}"
 
 
-def _phase_tracker_states(project, plan=None):
+def _phase_tracker_states(project, plan=None, include_charter_review=True):
     states = {}
 
     def set_state(task_id, complete=False, started=False, completed_at=None):
@@ -208,7 +208,17 @@ def _phase_tracker_states(project, plan=None):
     )
 
     charter = ProjectCharter.objects.filter(project=project).first()
-    set_state("phase-project-charter", started=bool(charter))
+    set_state(
+        "phase-project-charter",
+        complete=bool(charter and charter.locked_at),
+        started=bool(charter and not charter.locked_at),
+        completed_at=charter.locked_at if charter else None,
+    )
+    if charter and charter.locked_at and include_charter_review:
+        from api.services.project_charter import build_charter_sources
+        states["phase-project-charter"]["needsReview"] = (
+            charter.source_fingerprint != build_charter_sources(project)[1]
+        )
 
     checklist = PeopleConsultationChecklist.objects.filter(project=project).first()
     set_state(

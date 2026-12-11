@@ -334,7 +334,8 @@ const milestoneStateById = computed(() => {
   // the coarse project.status index (which barely changes after intake).
   return {
     intake: 'complete',
-    project_charter: p.projectCharterSaved ? 'active' : 'pending',
+    project_charter: p.projectCharterCompletionStatus === 'secured' ? 'complete'
+      : p.projectCharterCompletionStatus === 'in_progress' ? 'active' : 'pending',
     stakeholders: stakeholderRegistrationState.value,
     scope_statement: scopeStatementState.value,
     resources: resourcesState.value,
@@ -520,7 +521,8 @@ const artefactStages = computed(() =>
     const items = stage.items.map((item) => ({
       ...item,
       status: artefactStatus(item.source),
-      needsReview: item.source === 'business_case' && !!project.value?.businessCaseNeedsReview,
+      needsReview: (item.source === 'business_case' && !!project.value?.businessCaseNeedsReview)
+        || (item.source === 'project_charter' && !!project.value?.projectCharterNeedsReview),
     }))
     const secured = items.filter((item) => item.status === 'secured').length
     const pct = items.length ? Math.round((secured / items.length) * 100) : 0

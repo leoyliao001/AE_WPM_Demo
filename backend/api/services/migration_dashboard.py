@@ -109,6 +109,11 @@ def serialize_project_overview(submission: MigrationIntakeSubmission) -> dict:
 def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
     from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
     online = BusinessCase.objects.filter(project=submission).first()
+    charter = ProjectCharter.objects.filter(project=submission).first()
+    charter_review = False
+    if charter and charter.locked_at:
+        from api.services.project_charter import build_charter_sources
+        charter_review = charter.source_fingerprint != build_charter_sources(submission)[1]
     online_status = case_status(online, build_business_case(submission, online)[3], approval_progress(submission)) if online else None
     overview = serialize_project_overview(submission)
     overview.update(
@@ -123,7 +128,9 @@ def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
             "customApprovalFile": _serialize_approval_file(submission),
             "products": submission.products or [],
             "proposedScope": submission.proposed_scope,
-            "projectCharterSaved": ProjectCharter.objects.filter(project=submission).exists(),
+            "projectCharterSaved": charter is not None,
+            "projectCharterCompletionStatus": "secured" if charter and charter.locked_at else "in_progress" if charter else "not_started",
+            "projectCharterNeedsReview": charter_review,
             "languageDependencies": submission.language_dependencies or [],
             "businessCaseSubmissionDate": (
                 submission.business_case_submission_date.isoformat()

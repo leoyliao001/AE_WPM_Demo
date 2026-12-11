@@ -8,14 +8,26 @@
       <header class="charter-toolbar">
         <div>
           <strong>{{ charter.projectName }}</strong>
-          <span class="charter-badge">DRAFT v0.{{ charter.revision }}</span>
+          <span class="charter-badge">{{ charter.locked ? 'LOCKED' : 'DRAFT' }} v0.{{ charter.revision }}</span>
+          <span v-if="charter.locked && charter.sourceUpdated" class="charter-review">Needs review</span>
           <p>{{ charter.migrationRequestId }} · Phase: Initiate · {{ charter.updatedAt ? `Last saved ${formatDate(charter.updatedAt)}` : 'Not yet saved' }}</p>
         </div>
-        <button type="button" class="charter-primary" :disabled="busy" @click="save('save')">{{ busy ? 'Saving...' : 'Save draft' }}</button>
+        <div class="charter-toolbar-actions">
+          <button type="button" :disabled="busy" @click="reload">Reload latest</button>
+          <button v-if="charter.canEdit" type="button" :disabled="busy" @click="save('save')">Save draft</button>
+          <button v-if="charter.canSubmit" type="button" class="charter-primary" :disabled="busy" @click="submit">Submit</button>
+          <button v-if="charter.canUnlock" type="button" :disabled="busy" @click="showUnlock = !showUnlock">Unlock</button>
+        </div>
       </header>
+      <form v-if="charter.canUnlock && showUnlock" class="charter-panel" @submit.prevent="unlock">
+        <label>Unlock reason<textarea v-model="unlockReason" rows="2" maxlength="2000" required :disabled="busy" /></label>
+        <button type="submit" :disabled="busy || !unlockReason.trim()">Confirm unlock</button>
+        <button type="button" :disabled="busy" @click="cancelUnlock">Cancel</button>
+      </form>
       <aside class="charter-warning" aria-label="Draft storage information">
-        <strong>{{ charter.saved ? 'Draft saved in the database.' : 'This project has no saved Charter draft yet.' }}</strong>
-        <p>Click <strong>Save draft</strong> to store vision wording, phase notes and additional success criteria in the <code>project_charter</code> table. Changes are not saved automatically. Read-only sections are loaded live from their source artefacts, not copied into this table.</p>
+        <strong>{{ charter.locked ? 'Locked snapshot' : charter.saved ? 'Draft saved in the database.' : 'This project has no saved Charter draft yet.' }}</strong>
+        <p v-if="charter.locked">This page shows the submitted snapshot. Unlock to review current source data and make changes.</p>
+        <p v-else>Save draft stores vision wording, phase notes and additional success criteria. Changes are not saved automatically. Read-only sections show current source data.</p>
         <RouterLink to="/project-attributes" class="charter-storage-link">Find saved drafts in Admin &gt; Project Charters (requires Project Charter access)</RouterLink>
       </aside>
       <section class="charter-panel" aria-labelledby="charter-leadership">
@@ -37,8 +49,8 @@
           <h2 id="charter-vision"><span class="charter-number">2</span>Desired outcome / vision</h2>
           <span class="charter-source charter-source--editable">Charter-owned · auto-drafted</span>
           <div class="charter-actions">
-            <button type="button" :disabled="busy" @click="regenerate">Regenerate draft</button>
-            <button type="button" @click="editingVision = !editingVision">{{ editingVision ? 'Done editing' : 'Edit' }}</button>
+            <button v-if="charter.canEdit" type="button" :disabled="busy" @click="regenerate">Regenerate draft</button>
+            <button v-if="charter.canEdit" type="button" @click="editingVision = !editingVision">{{ editingVision ? 'Done editing' : 'Edit' }}</button>
           </div>
         </div>
         <textarea v-if="editingVision" v-model="vision" rows="4" maxlength="10000" aria-label="Desired outcome / vision" :disabled="busy" />
@@ -83,7 +95,7 @@
               <th scope="row">{{ item.phase }}</th><td>{{ item.description }}</td>
               <td>{{ item.timeline || 'Source not provided' }}</td>
               <td><span :class="`charter-status--${item.status}`">{{ statusLabels[item.status] }}</span></td>
-              <td><textarea v-model="notes[item.id]" rows="2" maxlength="2000" :aria-label="`${item.phase} note`" :disabled="busy" placeholder="Add note" /></td>
+              <td><textarea v-model="notes[item.id]" rows="2" maxlength="2000" :aria-label="`${item.phase} note`" :disabled="busy || !charter.canEdit" placeholder="Add note" /></td>
             </tr></tbody>
           </table>
         </div>
@@ -98,25 +110,28 @@
         </section>
         <section class="charter-panel" aria-labelledby="charter-criteria">
           <div class="charter-section-head"><h2 id="charter-criteria"><span class="charter-number">7</span>Success criteria &amp; sign-off</h2></div>
-          <span class="charter-source charter-source--editable">Auto + add-only</span>
+          <span class="charter-source charter-source--editable">Automatic + additional</span>
           <ul><li v-for="criterion in charter.sources.autoCriteria" :key="criterion">{{ criterion }} <small>(automatic)</small></li>
-            <li v-for="(criterion, index) in criteria" :key="index">{{ criterion }}</li></ul>
+            <li v-for="(criterion, index) in criteria" :key="index">
+              <template v-if="charter.canEdit"><input v-model="criteria[index]" :aria-label="`Additional success criterion ${index + 1}`" maxlength="1000" :disabled="busy" /><button type="button" :disabled="busy" @click="criteria.splice(index, 1)">Remove</button></template>
+              <template v-else>{{ criterion }}</template>
+            </li></ul>
           <p v-if="!charter.sources.autoCriteria.length" class="charter-muted">Automatic criteria will appear when final FTE is locked. Benefit and target-date criteria await structured source data.</p>
-          <label class="charter-new-criterion">Additional success criterion
+          <label v-if="charter.canEdit" class="charter-new-criterion">Additional success criterion
             <input v-model="newCriterion" maxlength="1000" :disabled="busy" @keydown.enter.prevent="addCriterion" />
           </label>
-          <button type="button" :disabled="busy || !newCriterion.trim()" @click="addCriterion">+ Add criterion</button>
+          <button v-if="charter.canEdit" type="button" :disabled="busy || !newCriterion.trim()" @click="addCriterion">+ Add criterion</button>
           <h3>Completeness checks</h3>
           <ul class="charter-checks"><li v-for="check in charter.sources.completeness" :key="check.source" :class="{ 'charter-missing': !check.complete }">
             {{ check.complete ? 'Ready: ' : 'Missing: ' }}<RouterLink :to="sourceLink(check.source)">{{ check.label }}</RouterLink>
           </li></ul>
           <h3>Sign-off roles · from Stakeholder Registration</h3>
           <ul><li v-for="role in charter.sources.signatories" :key="role.role">{{ roleLabels[role.role] }}: {{ role.people.map(person => person.name).join(', ') || 'Not assigned / not locked' }}</li></ul>
-          <p class="charter-muted">Draft-only release. Submission and sign-off are not enabled.</p>
+          <p class="charter-muted">Submit locks the Charter; it does not start a separate approval or sign-off.</p>
         </section>
       </div>
       <details class="charter-panel"><summary>Draft change history ({{ charter.auditLog.length }})</summary>
-        <ul><li v-for="entry in charter.auditLog" :key="entry.revision">v0.{{ entry.revision }} · {{ entry.action }} · {{ entry.by }} · {{ formatDate(entry.at) }}</li></ul>
+        <ul><li v-for="entry in charter.auditLog" :key="entry.revision">v0.{{ entry.revision }} · {{ entry.action }} · {{ entry.by }} · {{ formatDate(entry.at) }}<template v-if="entry.reason"> · Reason: {{ entry.reason }}</template></li></ul>
       </details>
     </template>
   </PageShell>
@@ -139,6 +154,8 @@ const vision = ref('')
 const notes = ref({})
 const criteria = ref([])
 const newCriterion = ref('')
+const unlockReason = ref('')
+const showUnlock = ref(false)
 const editingVision = ref(false)
 const savedSnapshot = ref('')
 const fromAdmin = computed(() => route.query.from === 'admin')
@@ -147,12 +164,33 @@ const endpoint = computed(() => `/api/migration-dashboard/projects/${route.param
 const statusLabels = { complete: 'Complete', in_progress: 'In progress', not_started: 'Not started' }
 const roleLabels = { project_sponsor: 'Project Sponsor', elt: 'ELT Sponsor', area_functional_leader: 'Area Functional Leader', gsc_head_1: 'GSC Head-1' }
 const snapshot = () => JSON.stringify([vision.value, notes.value, criteria.value])
-const dirty = computed(() => charter.value && (snapshot() !== savedSnapshot.value || newCriterion.value.trim()))
+const dirty = computed(() => charter.value && (snapshot() !== savedSnapshot.value || newCriterion.value.trim() || unlockReason.value.trim()))
+const missingItems = computed(() => {
+  if (!charter.value) return []
+  const missing = charter.value.sources.completeness.filter(check => !check.complete).map(check => check.label)
+  if (!vision.value.trim()) missing.push('Vision')
+  charter.value.sources.deliverables.forEach(item => {
+    if (!String(notes.value[item.id] || '').trim()) missing.push(`${item.phase} note`)
+  })
+  if (!criteria.value.some(item => item.trim())) missing.push('At least one additional success criterion')
+  return missing
+})
 useTopbarNotice(computed(() => {
-  if (!charter.value || loading.value || !charter.value.sourceUpdated) return null
+  if (!charter.value || loading.value) return null
+  const blockers = !charter.value.locked && charter.value.saved && charter.value.canEdit
+    ? missingItems.value.map(message => ({ key: message, message })) : []
+  const warnings = charter.value.sourceUpdated ? [{
+    key: 'source-updated',
+    message: charter.value.locked
+      ? 'Source data has changed. The submitted snapshot remains locked and needs review.'
+      : 'Source data changed since the last save. Review the current data and save before submitting.',
+  }] : []
+  if (!blockers.length && !warnings.length) return null
   return {
     heading: 'Project Charter needs attention',
-    warnings: [{ key: 'source-updated', message: 'Source updated since the last draft save. Read-only sections show live data; your vision wording has been preserved. Review the changes before saving.' }],
+    blockersHeading: 'Before submitting',
+    blockers,
+    warnings,
   }
 }))
 const sourceLink = (page) => `/migration-dashboard/${route.params.id}/${page}?from=toll-gates&project=${route.params.id}`
@@ -163,6 +201,7 @@ function applyData(data) {
   vision.value = data.vision
   notes.value = { ...data.deliverableNotes }
   criteria.value = [...data.extraSuccessCriteria]
+  editingVision.value = false
   savedSnapshot.value = snapshot()
 }
 
@@ -186,6 +225,7 @@ function addCriterion() {
 }
 
 async function save(action) {
+  if (busy.value || !charter.value || (action === 'save' && !charter.value.canEdit) || (action === 'submit' && !charter.value.canSubmit)) return
   if (newCriterion.value.trim()) {
     error.value = 'Add the pending success criterion before saving.'
     return
@@ -196,10 +236,61 @@ async function save(action) {
   try {
     const { data } = await axios.post(`${endpoint.value}save/`, {
       action, revision: charter.value.revision, vision: vision.value,
-      deliverableNotes: notes.value, extraSuccessCriteria: criteria.value
+      deliverableNotes: notes.value, extraSuccessCriteria: criteria.value,
+      sourceVersion: charter.value.sourceVersion
     })
     applyData(data)
-    success.value = action === 'regenerate' ? 'Vision regenerated from current sources and draft saved.' : 'Draft saved.'
+    success.value = action === 'submit' ? 'Project Charter submitted and locked.' : 'Draft saved.'
+  } catch (failure) {
+    const blockers = failure.response?.data?.blockers || []
+    error.value = [failure.response?.data?.error || failure.message, ...blockers].join(' ')
+  } finally {
+    busy.value = false
+  }
+}
+
+function regenerate() {
+  if (!charter.value?.canEdit || busy.value) return
+  if (window.confirm('Replace the vision with a new draft from current sources? Save to keep the change.')) {
+    vision.value = charter.value.sources.draftVision
+    editingVision.value = true
+  }
+}
+
+async function submit() {
+  if (!charter.value?.canSubmit || busy.value) return
+  if (missingItems.value.length) {
+    error.value = `Complete the missing information: ${missingItems.value.join('; ')}.`
+    return
+  }
+  if (!charter.value.saved || dirty.value) {
+    error.value = 'Save your changes before submitting.'
+    return
+  }
+  if (charter.value.sourceUpdated) {
+    error.value = 'Review the changed sources and save before submitting.'
+    return
+  }
+  await save('submit')
+}
+
+function cancelUnlock() {
+  showUnlock.value = false
+  unlockReason.value = ''
+}
+
+async function unlock() {
+  if (!charter.value?.canUnlock || !unlockReason.value.trim() || busy.value) return
+  busy.value = true
+  error.value = ''
+  success.value = ''
+  try {
+    const { data } = await axios.post(`${endpoint.value}save/`, {
+      action: 'unlock', revision: charter.value.revision, reason: unlockReason.value.trim(),
+    })
+    applyData(data)
+    cancelUnlock()
+    success.value = 'Project Charter unlocked. Review the current sources before resubmitting.'
   } catch (failure) {
     error.value = failure.response?.data?.error || failure.message
   } finally {
@@ -207,15 +298,14 @@ async function save(action) {
   }
 }
 
-function regenerate() {
-  if (window.confirm('Replace the vision with a new draft from current sources? Notes and added criteria will be preserved and saved.')) save('regenerate')
-}
-
 function beforeUnload(event) {
   if (dirty.value) {
     event.preventDefault()
     event.returnValue = ''
   }
+}
+function reload() {
+  if (!busy.value && (!dirty.value || window.confirm('Reload and discard unsaved Project Charter changes?'))) return loadData()
 }
 onBeforeRouteLeave(() => !busy.value && (!dirty.value || window.confirm('Leave without saving your Project Charter changes?')))
 onBeforeRouteUpdate((to) => to.params.id === route.params.id || (!busy.value && (!dirty.value || window.confirm('Leave without saving your Project Charter changes?'))))
@@ -226,6 +316,7 @@ async function loadData() {
   error.value = ''
   success.value = ''
   newCriterion.value = ''
+  cancelUnlock()
   editingVision.value = false
   try {
     const { data } = await axios.get(endpoint.value)
@@ -246,6 +337,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 <style scoped>
 .charter-toolbar { align-items: center; display: flex; gap: 16px; justify-content: space-between; margin-bottom: 14px; }
+.charter-toolbar-actions { display: flex; gap: 8px; }
+.charter-review { color: #805b00; font-size: 12px; font-weight: 600; margin-left: 8px; }
 .charter-toolbar p, .charter-muted, small { color: #718096; font-size: 12px; }
 .charter-badge { background: #fff3df; border-radius: 20px; color: #9c6100; font-size: 11px; margin-left: 12px; padding: 5px 12px; }
 .charter-panel { background: #fff; border: 1px solid #dfe7ef; border-radius: 7px; margin-bottom: 12px; padding: 16px; }

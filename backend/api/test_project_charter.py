@@ -6,7 +6,9 @@ from rest_framework.test import APIClient
 
 from api.models import (
     ApprovalWorkflow,
+    BusinessCase,
     MigrationIntakeSubmission,
+    MigrationTeam,
     ProjectAttributesAccess,
     ProjectCharter,
     ProjectGanttPlan,
@@ -40,6 +42,7 @@ class ProjectCharterTests(TestCase):
             "revision": 0, "vision": "Charter-owned wording",
             "deliverableNotes": {"initiating": "Review with sponsor"},
             "extraSuccessCriteria": ["No disruption"],
+            "sourceVersion": self.client.get(self.url).data.get("sourceVersion"),
         }
         payload.update(overrides)
         return self.client.post(self.url + "save/", payload, format="json")
@@ -90,16 +93,24 @@ class ProjectCharterTests(TestCase):
         self.assertEqual(data["sources"]["facts"][3]["value"], 12)
         self.assertIn("12 FTE", data["sources"]["autoCriteria"][0])
 
-    def test_regeneration_is_explicit_and_preserves_owned_notes(self):
-        self.save()
-        self.project.proposed_scope = "Updated scope"
-        self.project.save()
-        response = self.save(action="regenerate", revision=1)
+    def test_scope_decimal_fte_values_can_be_read_and_tracked(self):
+        scope = ScopeStatement.objects.create(project=self.project)
+        line = ScopeStatementLine.objects.create(
+            statement=scope, job_level="JL1", agreed_fte="1.2500", not_agreed_fte="0.5000",
+        )
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertEqual(self.save().status_code, 200)
+        line.agreed_fte = "1.5000"
+        line.save()
+        response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Updated scope", response.data["vision"])
-        self.assertEqual(response.data["deliverableNotes"]["initiating"], "Review with sponsor")
-        self.assertEqual(response.data["extraSuccessCriteria"], ["No disruption"])
-        self.assertEqual(response.data["revision"], 2)
+        self.assertTrue(response.data["sourceUpdated"])
+
+    def test_regeneration_does_not_save_via_server_action(self):
+        self.save()
+        response = self.save(action="regenerate", revision=1)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(ProjectCharter.objects.get().revision, 1)
 
     def test_stale_writes_and_delete_are_rejected(self):
         self.save()
@@ -116,23 +127,24 @@ class ProjectCharterTests(TestCase):
         self.assertNotEqual(response.data["sources"]["scope"]["inScope"], "Forged")
         self.assertFalse(ScopeStatement.objects.exists())
 
-    def test_criteria_are_add_only(self):
+    def test_criteria_can_be_edited_and_removed_in_draft(self):
         self.save()
-        self.assertEqual(self.save(revision=1, extraSuccessCriteria=[]).status_code, 400)
-        self.assertEqual(self.save(revision=1, extraSuccessCriteria=["Changed"]).status_code, 400)
-        response = self.save(revision=1, extraSuccessCriteria=["No disruption", "Review weekly"])
+        response = self.save(revision=1, extraSuccessCriteria=["Changed"])
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.data["extraSuccessCriteria"]), 2)
+        self.assertEqual(response.data["extraSuccessCriteria"], ["Changed"])
+        self.assertEqual(self.save(revision=2, extraSuccessCriteria=[]).status_code, 200)
 
     def test_invalid_inputs_do_not_create_records(self):
         for overrides in (
             {"vision": 4}, {"vision": "a" * 10001}, {"deliverableNotes": []},
             {"deliverableNotes": {"invalid": "x"}}, {"extraSuccessCriteria": [""]},
-            {"extraSuccessCriteria": ["x", "x"]}, {"action": "submit"}, {"action": []},
+            {"extraSuccessCriteria": ["x", "x"]}, {"action": []},
         ):
             with self.subTest(overrides=overrides):
                 self.assertEqual(self.save(**overrides).status_code, 400)
                 self.assertFalse(ProjectCharter.objects.exists())
+        self.assertEqual(self.save(action="submit").status_code, 409)
+        self.assertFalse(ProjectCharter.objects.exists())
 
     def test_non_object_request_bodies_return_validation_errors(self):
         self.assertEqual(self.client.post(self.url + "save/", [], format="json").status_code, 400)
@@ -185,6 +197,24 @@ class ProjectCharterTests(TestCase):
         self.assertFalse(ProjectCharter.objects.exists())
         self.assertTrue(MigrationIntakeSubmission.objects.filter(pk=self.project.id).exists())
         self.assertEqual(ScopeStatement.objects.get().assumptions, "Keep these assumptions")
+
+    def test_deleting_unlocked_charter_retains_audit_without_snapshot(self):
+        self.ready_sources()
+        notes = self.complete_draft()
+        self.assertEqual(self.save(action="submit", revision=1, deliverableNotes=notes).status_code, 200)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        self.assertEqual(self.save(action="unlock", revision=2, reason="Review").status_code, 200)
+        self.assertEqual(self.client.post(self.url + "delete/", {"revision": 3}, format="json").status_code, 200)
+        self.assertFalse(ProjectCharter.objects.exists())
+        data = self.client.get(self.url).data
+        self.assertFalse(data["saved"])
+        self.assertEqual(data["auditLog"][-1]["reason"], "Review")
+        recreated = self.save()
+        self.assertEqual(recreated.status_code, 200, recreated.data)
+        self.assertEqual(recreated.data["revision"], 4)
+        self.assertEqual([entry["action"] for entry in recreated.data["auditLog"]],
+                         ["save", "submit", "unlock", "save"])
+        self.assertEqual(ProjectCharter.objects.get().locked_snapshot, {})
 
     def test_locked_roles_and_business_approval_gate(self):
         now = timezone.now()
@@ -246,6 +276,178 @@ class ProjectCharterTests(TestCase):
         self.save()
         data = self.client.get(f"/api/migration-dashboard/projects/{self.project.id}/").data
         self.assertTrue(data["projectCharterSaved"])
+
+    def ready_sources(self):
+        now = timezone.now()
+        scope = ScopeStatement.objects.create(project=self.project, status="submitted", final_project_fte=0)
+        for level in ("JL1", "JL2", "JL3", "JL4"):
+            ScopeStatementLine.objects.create(statement=scope, job_level=level, final_fte=0, locked_at=now)
+        roles = ("project_sponsor", "elt", "area_functional_leader", "gsc_head_1")
+        registration = StakeholderRegistration.objects.create(
+            project=self.project,
+            team_members=[{"id": "p1", "fullName": "Sponsor", "email": "sponsor@example.com"}],
+            assignments={role: {"personIds": ["p1"], "lockedAt": now.isoformat()} for role in roles},
+        )
+        self.project.business_case_submission_date = now
+        self.project.save()
+        ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id,
+            area_head_status="approved", pmo_status="approved", bpm_status="approved",
+            wpm_review_status="approved", elt_status="approved", gsc_head_status="approved",
+        )
+        return registration
+
+    def complete_draft(self):
+        notes = {key: f"Note for {key}" for key in ("initiating", "planning", "executing", "monitor-control", "closing")}
+        response = self.save(deliverableNotes=notes)
+        self.assertEqual(response.status_code, 200, response.data)
+        return notes
+
+    def test_submit_checks_missing_saved_changes_and_stale_sources(self):
+        self.ready_sources()
+        self.save()
+        response = self.save(action="submit", revision=1)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(response.data["blockers"]), 4)
+        self.assertIsNone(ProjectCharter.objects.get().locked_at)
+        notes = {key: f"Note for {key}" for key in ("initiating", "planning", "executing", "monitor-control", "closing")}
+        self.assertEqual(self.save(action="submit", revision=1, deliverableNotes=notes).status_code, 409)
+        self.assertEqual(self.save(revision=1, deliverableNotes=notes).status_code, 200)
+        self.project.project_name = "Changed source"
+        self.project.save()
+        self.assertEqual(self.save(action="submit", revision=2, deliverableNotes=notes).status_code, 409)
+        self.assertIsNone(ProjectCharter.objects.get().locked_at)
+
+    def test_submit_requires_all_upstream_conditions(self):
+        notes = self.complete_draft()
+        response = self.save(action="submit", revision=1, deliverableNotes=notes)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(response.data["blockers"]), 3)
+        self.assertIsNone(ProjectCharter.objects.get().locked_at)
+
+    def test_gantt_fingerprint_tracks_dates_not_format_or_progress(self):
+        plan = ProjectGanttPlan.objects.create(project=self.project, tasks=[
+            {"id": "phase-resources", "startWeek": 1, "endWeek": 2},
+        ])
+        self.save()
+        plan.tasks = [{"id": "phase-resources", "plan": {"startWeek": 1, "endWeek": 2},
+                       "actual": {"startWeek": 1, "endWeek": 1}, "comments": ["updated"]}]
+        plan.save()
+        self.assertFalse(self.client.get(self.url).data["sourceUpdated"])
+        plan.tasks[0]["plan"]["endWeek"] = 3
+        plan.save()
+        self.assertTrue(self.client.get(self.url).data["sourceUpdated"])
+
+    def test_scope_stakeholders_and_business_case_changes_need_review(self):
+        registration = self.ready_sources()
+        case = BusinessCase.objects.create(project=self.project, details={"risks": "Initial risk"})
+        self.save()
+        scope = ScopeStatement.objects.get(project=self.project)
+        scope.assumptions = "Changed assumption"
+        scope.save()
+        self.assertTrue(self.client.get(self.url).data["sourceUpdated"])
+        scope.assumptions = ""
+        scope.save()
+        self.assertFalse(self.client.get(self.url).data["sourceUpdated"])
+        registration.team_members[0]["fullName"] = "Updated sponsor"
+        registration.save()
+        self.assertTrue(self.client.get(self.url).data["sourceUpdated"])
+        registration.team_members[0]["fullName"] = "Sponsor"
+        registration.save()
+        self.assertFalse(self.client.get(self.url).data["sourceUpdated"])
+        case.details["risks"] = "Changed risk"
+        case.save()
+        self.assertTrue(self.client.get(self.url).data["sourceUpdated"])
+
+    def test_locked_snapshot_review_unlock_and_phase_states(self):
+        from api.services.migration_dashboard import serialize_project_detail
+        from api.views.project_gantt import _phase_tracker_states, merge_gantt_tasks_with_template
+
+        self.ready_sources()
+        notes = self.complete_draft()
+        response = self.save(action="submit", revision=1, deliverableNotes=notes)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["locked"])
+        self.assertFalse(response.data["sourceUpdated"])
+        self.assertEqual(serialize_project_detail(self.project)["projectCharterCompletionStatus"], "secured")
+        self.assertEqual(_phase_tracker_states(self.project)["phase-project-charter"]["status"], "secured")
+        snapshot = response.data["sources"]
+
+        ProjectResources.objects.create(project=self.project, rows=[], status="draft")
+        self.assertFalse(self.client.get(self.url).data["sourceUpdated"])
+        self.project.project_name = "Changed after submit"
+        self.project.save()
+        response = self.client.get(self.url)
+        self.assertTrue(response.data["sourceUpdated"])
+        self.assertEqual(response.data["projectName"], "Charter test")
+        self.assertEqual(response.data["sources"], snapshot)
+        detail = serialize_project_detail(self.project)
+        self.assertEqual(detail["projectCharterCompletionStatus"], "secured")
+        self.assertTrue(detail["projectCharterNeedsReview"])
+        tasks, _ = merge_gantt_tasks_with_template(phase_states=_phase_tracker_states(self.project))
+        task = next(item for item in tasks if item["id"] == "phase-project-charter")
+        self.assertEqual(task["phaseStatus"], "secured")
+        self.assertTrue(task["phaseNeedsReview"])
+        self.assertEqual(self.save(revision=2, deliverableNotes=notes).status_code, 409)
+
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        self.assertEqual(self.client.post(self.url + "delete/", {"revision": 2}, format="json").status_code, 409)
+        self.assertEqual(self.save(action="unlock", revision=2, reason="").status_code, 400)
+        response = self.save(action="unlock", revision=2, reason="Review updated project")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["locked"])
+        self.assertEqual(response.data["projectName"], "Changed after submit")
+        record = ProjectCharter.objects.get()
+        self.assertEqual(record.locked_snapshot, {})
+        self.assertEqual(record.audit_log[-1]["reason"], "Review updated project")
+        self.assertEqual(serialize_project_detail(self.project)["projectCharterCompletionStatus"], "in_progress")
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertEqual(self.save(action="submit", revision=3, deliverableNotes=notes).status_code, 409)
+        self.assertEqual(self.save(revision=3, deliverableNotes=notes).status_code, 200)
+        resubmitted = self.save(action="submit", revision=4, deliverableNotes=notes)
+        self.assertEqual(resubmitted.status_code, 200, resubmitted.data)
+        self.assertEqual(resubmitted.data["projectName"], "Changed after submit")
+        self.assertEqual([entry["action"] for entry in resubmitted.data["auditLog"]],
+                         ["save", "submit", "unlock", "save", "submit"])
+
+    def test_assigned_manager_and_unlocked_signatory_access(self):
+        registration = self.ready_sources()
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        MigrationTeam.objects.create(role="Manager", email="other@example.com")
+        registration.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.pk}"]}
+        registration.assignments["project_sponsor"]["lockedAt"] = None
+        registration.save()
+        self.client.credentials(HTTP_X_USER_EMAIL="sponsor@example.com")
+        data = self.client.get(self.url).data
+        self.assertFalse(data["canEdit"])
+        self.assertFalse(data["canSubmit"])
+        self.assertEqual(self.save().status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="other@example.com")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        data = self.client.get(self.url).data
+        self.assertTrue(data["canEdit"])
+        self.assertFalse(data["canSubmit"])
+        self.assertEqual(self.save().status_code, 200)
+        self.assertEqual(self.save(action="submit", revision=1).status_code, 403)
+
+    def test_only_assigned_manager_or_super_admin_can_unlock(self):
+        registration = self.ready_sources()
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        MigrationTeam.objects.create(role="Manager", email="other@example.com")
+        registration.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.pk}"]}
+        registration.save()
+        notes = self.complete_draft()
+        self.assertEqual(self.save(action="submit", revision=1, deliverableNotes=notes).status_code, 200)
+        self.assertEqual(self.save(action="unlock", revision=2, reason="Review").status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="other@example.com")
+        self.assertEqual(self.save(action="unlock", revision=2, reason="Review").status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertTrue(self.client.get(self.url).data["canUnlock"])
+        response = self.save(action="unlock", revision=2, reason="Review")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["canEdit"])
+        self.assertFalse(response.data["canSubmit"])
 
     def test_missing_project(self):
         self.assertEqual(self.client.get("/api/migration-dashboard/projects/999999/project-charter/").status_code, 404)

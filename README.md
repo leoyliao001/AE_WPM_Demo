@@ -368,24 +368,29 @@ npm run dev
 
 Frontend URL: **http://localhost:3002** — open this in your browser.
 
-### Project Charter (draft workflow)
+### Project Charter
 
 - Toll Gates > Initiate > Project Charter opens `/migration-dashboard/:id/project-charter`.
-- The charter reads Intake, locked Stakeholder Registration people, Scope Statement,
-  saved Gantt dates/task completion and Business Case approval state live. Missing
-  structured benefits, risks, out-of-scope and assumptions are labelled
-  unavailable; uploaded Business Case documents are not parsed or replaced by sample data.
-- The `project_charter` table stores only charter-owned vision wording, phase notes,
-  add-only additional success criteria, source fingerprint and draft revision/audit metadata.
-  Saving or regenerating vision never updates the upstream artefacts. Stale saves/deletes
-  are rejected; vision is regenerated only on explicit request.
-- Admin (`/project-attributes`) includes Project Charters for browsing, creating,
-  editing and deleting drafts directly in the maintenance page's record form,
-  without reopening the project presentation page. Access Control has a separate Project Charter permission;
-  project requestors can manage their own charter but cannot browse/delete Admin records.
-- Run backend migrations before opening the feature. This release is draft-only:
-  no submission, approval, approved-version archive or export is enabled. Saving a
-  draft shows the Toll Gates item as in progress, not secured.
+- Drafts show live Intake, Stakeholder Registration, Scope, Gantt and Business Case
+  data. Saving stores Charter-owned vision, notes and editable additional criteria
+  without locking. Regenerate changes the local vision only until saved.
+- Only the original requestor can submit. The draft must first be saved against
+  current sources, with vision, all five phase notes and at least one additional
+  criterion, plus locked complete Scope, an approved Business Case and all four
+  sign-off roles locked. Missing items are shown without submitting.
+- Submit locks a complete page snapshot without starting a separate approval or
+  sign-off. Critical source changes mark the locked snapshot Needs review; normal
+  Gantt task progress alone does not. Unlock requires a reason and is restricted
+  to the assigned Migration Manager or a Super Admin. It discards the snapshot,
+  retains Charter-owned fields and audit metadata, and shows live sources again.
+  Earlier locked snapshots are not archived. The audit history remains available
+  even if an unlocked Charter is deleted and later recreated.
+- The requestor, assigned Migration Manager and Project Charter maintainers can
+  edit unlocked drafts. Assigned sign-off role members can view read-only even
+  before their role is locked. The Admin editor obeys the same lock and rejects
+  deletion while locked. Project Phases and Gantt show saved drafts as In progress
+  and locked Charters as Secured, with a separate Needs review warning.
+- Apply backend migrations before deploying this feature.
 
 ### Lessons Learnt database
 
