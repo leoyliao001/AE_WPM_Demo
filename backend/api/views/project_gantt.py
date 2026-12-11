@@ -44,6 +44,8 @@ from api.services.business_impact_analysis import (
 )
 from api.services.project_artefacts import access_summary, resource_ready, scope_source
 from api.views.stakeholder_registration import stakeholder_status
+from api.views.opportunity_task_scope import opportunity_status
+from api.views.opportunity_assessment import _build_setup_context
 
 MAX_WEEK = 44
 MIN_WEEK = 1
@@ -159,10 +161,15 @@ def _phase_tracker_states(project, plan=None):
     has_assessments = OpportunityAssessment.objects.filter(
         migration_request_id=project.migration_request_id
     ).exists()
+    default_location = "Manila"
+    if opportunity_scope and (opportunity_scope.state or {}).get("mode") == "cat":
+        setup = _build_setup_context(project)
+        default_location = setup["location_options"][0] if setup["location_options"] else "Manila"
+    oa_status = opportunity_status(opportunity_scope, has_assessments, default_location)
     set_state(
         "phase-opportunity-assessment",
-        complete=bool(opportunity_scope and opportunity_scope.locked_at),
-        started=bool(opportunity_scope or has_assessments),
+        complete=oa_status == "secured",
+        started=oa_status == "in_progress",
         completed_at=opportunity_scope.locked_at if opportunity_scope else None,
     )
 

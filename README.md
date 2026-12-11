@@ -8,9 +8,33 @@ A full-stack Migration Portal demo with a separated frontend and backend: Vue 3 
 
 The assessment page reuses `refer doc/WPM_Pulse_OA_Task_Scoping.html`, including its complete 1,670-task catalogue and both scoping methods. Keep that file in the deployed repository: Vite bundles the UI, and the backend reads its catalogue to validate immutable task taxonomy. Restart the backend and rebuild the frontend together when changing the template.
 
+Save persists drafts and synchronizes the active task rows for downstream pages.
+Lock validates every row of the active method and requires at least one task.
+Location, task details, readiness, frequency, unit, positive volume and task
+time, and the migration decision must be complete; a No decision also requires
+an exception. Catalogue groups are all checked. Saved draft and failed-lock
+validation issues appear in the top-bar reminders. Project Phases and Gantt
+share the same assessment status: actual task input is In progress and a manual
+Lock is Secured; choosing a method or generating untouched catalogue rows does
+not start the assessment. Existing locked records remain locked.
+
 Apply migration `0056_opportunity_assessment_scope` before deploying the new page. `opportunity_assessment_scope` stores both method datasets, the active method and a revision per project. Saving also synchronizes the active method into `opportunity_assessment`; the other method remains in the project snapshot to avoid double counting in downstream consumers. New row fields, including country, migration decision and exception, are retained in `scope_details`. Existing task rows and their legacy details are retained on first load.
 
 Save and Reload use the authenticated project `opportunity-assessment/task-scope/` API, not browser local storage. The intake requestor, assigned Migration Managers and Super Admins can open the assessment; only the requestor and Super Admins can edit and lock it. Assigned Migration Managers and Super Admins can unlock it with a reason. The lock notice shows the saved Migration Manager email addresses used for this permission. Stale revisions are rejected instead of silently overwriting another edit. CSV import/export uses the supplied template format and locks uploads to the project's migration request ID.
+
+Download template and Export include every row in the active scoping method,
+including all catalogue country groups, regardless of filters or selections.
+Both downloads remain available while locked, but uploading and editing do not.
+CSV files include scope row IDs and catalogue references to distinguish
+otherwise identical catalogue entries; keep these identifiers and the hierarchy
+columns unchanged when editing existing rows. Older files without identifiers
+are accepted only when their hierarchy matches a unique catalogue entry. To
+add a task, leave its scope row ID blank and provide its matching catalogue
+reference and hierarchy; catalogue uploads update existing country groups only.
+Missing editable columns leave their values unchanged, while blank editable
+cells clear them. Calculated fields are not imported. The whole file is checked
+before any draft changes are applied; errors identify the CSV lines to correct.
+A successful upload still requires Save or Lock to persist and synchronize it.
 
 FTE follows the supplied template: `volume * monthly frequency * minutes per unit / 60 / 140`. The 140 productive hours per month is the template's current assumption; confirm it before adopting a different organization-wide FTE standard.
 

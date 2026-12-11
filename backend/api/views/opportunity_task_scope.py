@@ -190,6 +190,81 @@ def _validate_state(raw, project):
     return state
 
 
+def _active_scope_rows(state):
+    mode = state.get("mode")
+    if mode == "cat" and isinstance(state.get("catGroups"), list):
+        return [
+            (group.get("label") or "Catalogue", index, row)
+            for group in state["catGroups"] if isinstance(group, dict)
+            for index, row in enumerate(group.get("rows") or [], 1)
+            if isinstance(row, dict)
+        ]
+    rows = state.get(mode) if mode in {"cat", "task"} else []
+    return [("", index, row) for index, row in enumerate(rows or [], 1) if isinstance(row, dict)]
+
+
+def _lock_blockers(state):
+    if not state.get("mode"):
+        return [{"key": "method", "message": "Select a scoping method."}]
+    rows = _active_scope_rows(state)
+    if not rows:
+        return [{"key": "rows", "message": "Add at least one complete task."}]
+    required = (
+        ("p", "Product"), ("ctry", "Country"), ("loc", "Location"),
+        ("l1", "L1"), ("l2", "L2"), ("l3", "L3"), ("l4", "L4"),
+        ("task", "Task Name"), ("desc", "Task Description"),
+        ("mig", "Migratable to GSC as per service catalogue"),
+        ("cx", "Complexity"), ("sop", "SOP/IOP Exists"),
+        ("freq", "Task Frequency"), ("uom", "Unit of measure"),
+        ("vol", "Volume"), ("tpu", "Task time per unit"),
+        ("mgsc", "Migratable to GSC"),
+    )
+    blockers = []
+    for sequence, (group, index, row) in enumerate(rows):
+        missing = [label for key, label in required if not str(row.get(key) or "").strip()]
+        for key, label in (("vol", "Volume"), ("tpu", "Task time per unit")):
+            if str(row.get(key) or "").strip():
+                value = _parse_number(row[key])
+                if value is None or value <= 0:
+                    missing.append(f"{label} must be greater than 0")
+        if row.get("mgsc") == "No" and not str(row.get("exc") or "").strip():
+            missing.append("Exceptions")
+        if missing:
+            prefix = f"{group} - " if group else ""
+            task = str(row.get("task") or row.get("l4") or "").strip()
+            label = f" ({task})" if task else ""
+            blockers.append({
+                "key": f"row:{sequence}",
+                "message": f"{prefix}Row {index}{label}: {', '.join(missing)}.",
+            })
+    return blockers
+
+
+def opportunity_status(scope, has_legacy_rows=False, default_location="Manila"):
+    if scope and scope.locked_at:
+        return "secured"
+    if not scope:
+        return "in_progress" if has_legacy_rows else "not_started"
+    state = scope.state if isinstance(scope.state, dict) else {}
+    rows = _active_scope_rows(state)
+    if state.get("mode") == "task":
+        return "in_progress" if rows else "not_started"
+    if state.get("mode") == "cat":
+        catalogue = _catalogue()
+        for _, _, row in rows:
+            if any(str(row.get(key) or "").strip() for key in ("desc", "cx", "sop", "freq", "uom", "vol", "mgsc", "exc")):
+                return "in_progress"
+            ref = row.get("ref")
+            item = catalogue[ref] if isinstance(ref, int) and not isinstance(ref, bool) and 0 <= ref < len(catalogue) else None
+            if item is None:
+                return "in_progress"
+            if (str(row.get("task") or "").strip() != str(item[8] or "").strip()
+                    or str(row.get("tpu") or "").strip() != str(item[7] or "").strip()
+                    or str(row.get("loc") or "").strip() != str(default_location or "").strip()):
+                return "in_progress"
+    return "not_started"
+
+
 def _sync_rows(project, state, setup):
     existing = list(OpportunityAssessment.objects.filter(migration_request_id=project.migration_request_id))
     by_key = {(item.scope_details.get("method"), item.scope_details.get("row_id")): item for item in existing if item.scope_details}
@@ -257,6 +332,10 @@ def opportunity_task_scope(request, project_id):
                 state = _validate_state(request.data.get("state"), project)
             except (ValueError, TypeError) as error:
                 return Response({"error": str(error)}, status=400)
+            if action == "lock":
+                blockers = _lock_blockers(state)
+                if blockers:
+                    return Response({"error": "Complete the missing information before locking.", "blockers": blockers}, status=400)
         with transaction.atomic():
             MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
             scope, _created = OpportunityAssessmentScope.objects.get_or_create(project=project)
@@ -290,10 +369,8 @@ def opportunity_task_scope(request, project_id):
                 scope.save(update_fields=["locked_at", "locked_by", "unlock_history", "revision", "updated_by", "updated_at"])
                 state = scope.state if isinstance(scope.state, dict) else _initial_state(project)
             else:
-                if action == "save" and scope.locked_at:
+                if scope.locked_at:
                     return Response({"error": "Opportunity Assessment is locked. Unlock it before editing."}, status=409)
-                if action == "lock" and not state.get("mode"):
-                    return Response({"error": "Select a scoping method before locking."}, status=400)
                 _sync_rows(project, state, setup)
                 scope.state = state
                 scope.revision += 1
@@ -323,6 +400,7 @@ def opportunity_task_scope(request, project_id):
     return Response({
         "migration_request_id": project.migration_request_id,
         "state": state, "revision": scope.revision if scope else 0,
+        "blockers": _lock_blockers(state) if scope and not locked else [],
         "lockedAt": scope.locked_at.isoformat() if locked else "",
         "lockedBy": scope.locked_by if scope else "",
         "unlockHistory": (scope.unlock_history or []) if scope else [],

@@ -252,7 +252,6 @@ const businessImpactState = ref('pending')
 const lessonsLearntState = ref('pending')
 const bauControlsState = ref('pending')
 const peopleConsultationState = ref('pending')
-const oaHasRows = ref(false)
 const loadingProject = ref(false)
 const projectError = ref('')
 
@@ -345,7 +344,7 @@ const milestoneStateById = computed(() => {
     business_case: p.businessCaseNeedsReview || ['needs_review', 'draft', 'returned'].includes(p.businessCaseOnlineStatus)
       ? 'pending'
       : ['submitted', 'approved'].includes(p.businessCaseOnlineStatus) || p.businessCaseSubmissionDate ? 'complete' : 'pending',
-    opportunity: oaHasRows.value ? 'complete' : 'pending',
+    opportunity: ganttStateById.value['phase-opportunity-assessment'] ?? 'pending',
     approvals: ganttStateById.value['phase-approvals'] === 'complete' ? 'complete' : 'pending',
     gantt: ganttSaved.value ? 'complete' : 'pending',
     training: ganttStateById.value['phase-knowledge-transfer'] === 'complete' ? 'complete' : 'pending',
@@ -553,7 +552,6 @@ const loadProjectData = async (id) => {
   project.value = null
   ganttTasks.value = []
   ganttSaved.value = false
-  oaHasRows.value = false
   stakeholderRegistrationState.value = 'pending'
   scopeStatementState.value = 'pending'
   resourcesState.value = 'pending'
@@ -610,15 +608,6 @@ const loadProjectData = async (id) => {
       : data.saved ? 'active' : 'pending'
   } catch (error) {
     projectError.value = error?.response?.data?.error ?? 'Unable to load Scope Statement status.'
-  }
-
-  // Best-effort: Opportunity Assessment requires requestor or Super Admin access, so a 403 here
-  // means "can't verify" — leave it pending rather than failing the page.
-  try {
-    const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/opportunity-assessment/`)
-    oaHasRows.value = !!data.has_existing_rows
-  } catch {
-    oaHasRows.value = false
   }
 
   try {

@@ -6,6 +6,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
+from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse
 
@@ -15,6 +16,7 @@ from api.models import (
     FpoMapping,
     MigrationIntakeSubmission,
     OpportunityAssessment,
+    OpportunityAssessmentScope,
     ProductOwnership,
     ServiceCatalogue,
     WorkingHours,
@@ -387,6 +389,13 @@ def _deny_unless_requestor(request, project):
     return None
 
 
+def _deny_locked_assessment(project):
+    MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+    if OpportunityAssessmentScope.objects.filter(project=project, locked_at__isnull=False).exists():
+        return Response({"error": "Opportunity Assessment is locked. Unlock it before editing."}, status=status.HTTP_409_CONFLICT)
+    return None
+
+
 def _build_l1_l4_cascade() -> dict:
     """Build L1→L4 cascade options from FPO mapping dictionary."""
     qs = FpoMapping.objects.all().order_by("id")
@@ -436,12 +445,16 @@ def list_opportunity_assessment(request, project_id: int):
 
 
 @api_view(["POST"])
+@transaction.atomic
 def save_opportunity_assessment(request, project_id: int):
     """POST — upsert rows; migration_request_id is always locked to the project."""
     project = _get_project(project_id)
     if not project:
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
     denied = _deny_unless_requestor(request, project)
+    if denied:
+        return denied
+    denied = _deny_locked_assessment(project)
     if denied:
         return denied
 
@@ -524,12 +537,16 @@ def save_opportunity_assessment(request, project_id: int):
 
 
 @api_view(["DELETE"])
+@transaction.atomic
 def delete_opportunity_assessment(request, project_id: int):
     """DELETE — remove rows belonging to this project's migration_request_id."""
     project = _get_project(project_id)
     if not project:
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
     denied = _deny_unless_requestor(request, project)
+    if denied:
+        return denied
+    denied = _deny_locked_assessment(project)
     if denied:
         return denied
 
@@ -607,6 +624,7 @@ def download_opportunity_template(request, project_id: int):
 
 @api_view(["POST"])
 @parser_classes([MultiPartParser, FormParser])
+@transaction.atomic
 def upload_opportunity_excel(request, project_id: int):
     """
     Bulk upload a filled Opportunity Assessment Excel file.
@@ -691,6 +709,9 @@ def upload_opportunity_excel(request, project_id: int):
         payload = _apply_service_catalogue_link(dict(row), sc_lookup)
         payload = _apply_fte_calculation(payload, fte["mode"], hours_lookup, fte_defaults)
         objs.append(OpportunityAssessment(**payload))
+    denied = _deny_locked_assessment(project)
+    if denied:
+        return denied
     created = OpportunityAssessment.objects.bulk_create(objs, batch_size=200)
 
     return Response(

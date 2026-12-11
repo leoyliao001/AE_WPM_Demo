@@ -1,3 +1,6 @@
+from unittest.mock import patch
+
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APIClient
 from api.models import ProjectAttributesAccess
@@ -8,7 +11,8 @@ from api.models import (
     OpportunityAssessmentScope,
     StakeholderRegistration,
 )
-from api.views.opportunity_task_scope import _catalogue
+from api.views.opportunity_task_scope import _catalogue, opportunity_status
+from api.views.project_gantt import _phase_tracker_states
 
 
 class OpportunityTaskScopeTests(TestCase):
@@ -203,3 +207,75 @@ class OpportunityTaskScopeTests(TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
         OpportunityAssessment.objects.create(migration_request_id="OTHER", task_name="Other task")
         self.assertEqual(self.client.get(self.url).data["state"]["task"], [])
+
+    def test_incomplete_draft_saves_but_lock_requires_all_fields(self):
+        state = {"cat": None, "task": [self.row()], "seq": 2, "mode": "task"}
+        state["task"][0].update({"desc": "", "vol": "0", "mgsc": "No", "exc": ""})
+        saved = self.save(state)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(OpportunityAssessment.objects.count(), 1)
+        message = saved.data["blockers"][0]["message"]
+        for expected in ("Row 1", "Task Description", "Volume must be greater than 0", "Exceptions"):
+            self.assertIn(expected, message)
+        rejected = self.save(saved.data["state"], revision=1, action="lock")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(rejected.data["blockers"], saved.data["blockers"])
+        scope = OpportunityAssessmentScope.objects.get(project=self.project)
+        self.assertIsNone(scope.locked_at)
+        self.assertEqual(scope.revision, 1)
+
+    def test_lock_unlock_and_shared_phase_status(self):
+        ref = next(index for index, item in enumerate(_catalogue()) if all(item[i] for i in (0, 1, 2, 3, 4, 6)))
+        state = {"cat": None, "task": [self.row(ref)], "seq": 2, "mode": "task"}
+        phase = lambda: _phase_tracker_states(self.project)["phase-opportunity-assessment"]["status"]
+        self.assertEqual(phase(), "not_started")
+        saved = self.save(state)
+        self.assertEqual(saved.data["blockers"], [])
+        self.assertEqual(phase(), "in_progress")
+        locked = self.save(saved.data["state"], revision=1, action="lock")
+        self.assertEqual(locked.status_code, 200, locked.data)
+        self.assertEqual(phase(), "secured")
+        self.assertEqual(self.save(locked.data["state"], revision=2, action="lock").status_code, 409)
+        legacy = f"/api/migration-dashboard/projects/{self.project.pk}/opportunity-assessment/"
+        row_id = OpportunityAssessment.objects.get().pk
+        self.assertEqual(self.client.post(f"{legacy}data/", {"uniqueData": [{"id": row_id}]}, format="json").status_code, 409)
+        self.assertEqual(self.client.delete(f"{legacy}data/delete/", {"removedIds": [row_id]}, format="json").status_code, 409)
+        upload = SimpleUploadedFile("test.xlsx", b"test")
+        with patch("api.views.opportunity_assessment.parse_opportunity_workbook", return_value={"rows": [{"migration_request_id": self.project.migration_request_id}], "errors": []}):
+            self.assertEqual(self.client.post(f"{legacy}upload/", {"file": upload}, format="multipart").status_code, 409)
+        self.assertEqual(OpportunityAssessment.objects.count(), 1)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        unlocked = self.client.post(self.url, {
+            "migration_request_id": self.project.migration_request_id, "revision": 2,
+            "action": "unlock", "reason": "Correction",
+        }, format="json")
+        self.assertEqual(unlocked.status_code, 200)
+        self.assertEqual(phase(), "in_progress")
+        self.assertEqual(OpportunityAssessment.objects.count(), 1)
+        self.assertEqual(unlocked.data["unlockHistory"][-1]["reason"], "Correction")
+
+    def test_catalogue_checks_every_country_group_and_empty_mode_cannot_lock(self):
+        empty = self.save({"mode": "task", "task": [], "cat": None, "seq": 1}, action="lock")
+        self.assertEqual(empty.status_code, 400)
+        self.assertIn("at least one", empty.data["blockers"][0]["message"])
+        groups = [
+            {"id": "g1", "label": "Singapore", "countries": ["Singapore"], "rows": [self.row(0, "g1_0")]},
+            {"id": "g2", "label": "Malaysia", "countries": ["Malaysia"], "rows": [self.row(1, "g2_1")]},
+        ]
+        groups[1]["rows"][0]["desc"] = ""
+        state = {"mode": "cat", "cat": groups[0]["rows"], "catGroups": groups,
+                 "activeCatGroup": "g1", "task": [], "seq": 1}
+        response = self.save(state, action="lock")
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(any("Malaysia - Row 1" in issue["message"] and "Task Description" in issue["message"] for issue in response.data["blockers"]))
+
+    def test_untouched_generated_catalogue_does_not_start_assessment(self):
+        item = _catalogue()[0]
+        row = {"ref": 0, "loc": "Manila", "task": item[8] or "", "tpu": item[7] or ""}
+        scope = OpportunityAssessmentScope(project=self.project, state={
+            "mode": "cat", "catGroups": [{"label": "Singapore", "rows": [row]}],
+        })
+        self.assertEqual(opportunity_status(scope), "not_started")
+        row["cx"] = "High"
+        self.assertEqual(opportunity_status(scope), "in_progress")
+        self.assertEqual(opportunity_status(None, has_legacy_rows=True), "in_progress")
