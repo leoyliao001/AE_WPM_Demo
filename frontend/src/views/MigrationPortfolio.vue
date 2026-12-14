@@ -84,6 +84,11 @@
                 <strong>{{ segment.count }}</strong>
               </div>
             </div>
+            <p class="health-definition" role="note">
+              RAG is mapped from the saved project status, not calculated from dates or progress.
+              <strong>At Risk</strong>: status contains “risk”; <strong>Off Track</strong>: “off_track”, “off track” or “delayed”;
+              all other statuses appear as <strong>On Track</strong>.
+            </p>
           </article>
 
           <article class="insight-card">
@@ -870,7 +875,7 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .insight-card__header h2, .project-section__title h2 { margin: 0; color: #0c2340; font-size: 17px; font-weight: 700; }
 .insight-card__header p { margin: 5px 0 0; color: #71859a; font-size: 11px; line-height: 1.4; }
 .insight-card__header > span { flex-shrink: 0; color: #71859a; font-size: 11px; }
-.health-stack { display: flex; width: 100%; height: 40px; overflow: hidden; border-radius: 6px; background: #eef3f6; }
+.health-stack { display: flex; width: 100%; height: 22px; overflow: hidden; border-radius: 6px; background: #eef3f6; }
 .health-segment { display: flex; justify-content: center; align-items: center; min-width: 0; color: #fff; font-size: 12px; font-weight: 700; transition: width .2s ease; }
 .health-segment--on-track { background: #13a889; }
 .health-segment--at-risk { background: #f4b740; color: #27394b; }
@@ -1069,7 +1074,34 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .manager-editor .portfolio-button:last-child:hover:not(:disabled) { border-color: var(--portfolio-brand-hover); background: #fff; color: var(--portfolio-brand-hover); }
 .portfolio-tabs button[aria-pressed="true"] { border-color: var(--portfolio-blue-400); color: var(--portfolio-brand); }
 .portfolio-tabs button:hover, .edit-managers { color: var(--portfolio-blue-700); }
-.portfolio-scope button[aria-pressed="true"] { background: var(--portfolio-brand); color: #fff; }
+.portfolio-scope {
+  width: fit-content;
+  gap: 6px;
+  margin: 4px 0 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.portfolio-scope button {
+  min-width: 118px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--portfolio-muted);
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.portfolio-scope button:hover:not([aria-pressed="true"]) {
+  background: #f2f8fb;
+  color: var(--portfolio-blue-700);
+}
+.portfolio-scope button[aria-pressed="true"] {
+  border-color: rgba(12, 160, 206, .24);
+  background: #eaf6fb;
+  color: var(--portfolio-brand);
+  box-shadow: inset 0 0 0 1px rgba(181, 224, 245, .3);
+}
 .portfolio-content :is(button, input, select):focus-visible { outline: none; box-shadow: 0 0 0 3px var(--portfolio-info-light); }
 .project-filters input, .project-filters select, .workload-toolbar input, .workload-toolbar select {
   border-color: var(--portfolio-border);
@@ -1087,6 +1119,11 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
   border-color: var(--portfolio-divider);
   background: #fff;
 }
+.metric {
+  border-color: #e0e8ed;
+  background: #fff;
+  box-shadow: 0 2px 5px rgba(0, 36, 61, .04), 0 8px 20px rgba(0, 36, 61, .06);
+}
 .metric-label, .metric-value, .insight-card__header h2, .project-section__title h2,
 .health-legend__item strong, .allocation-row__meta strong, .project-name,
 .manager-list__header h2, .manager-select__identity strong, .manager-detail__identity h2,
@@ -1102,6 +1139,15 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .health-dot--on-track { background: var(--portfolio-success); }
 .health-dot--at-risk { border: 1px solid #765600; background: var(--portfolio-warning); }
 .health-dot--off-track { background: var(--portfolio-danger); }
+.health-definition {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--portfolio-divider);
+  color: var(--portfolio-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.health-definition strong { color: var(--portfolio-brand); }
 .allocation-track span, .breakdown-track span { background: var(--portfolio-blue-600); }
 .breakdown-track--at-risk span { background: var(--portfolio-warning); }
 .breakdown-track--off-track span { background: var(--portfolio-danger); }
