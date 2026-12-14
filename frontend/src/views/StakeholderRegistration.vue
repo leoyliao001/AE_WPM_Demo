@@ -677,7 +677,7 @@ async function saveDraft() {
   success.value = ''
   try {
     const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, {
-      action: 'save', teamMembers: teamMembers.value, assignments: registration.value.assignments
+      action: 'save', revision: registration.value.revision, teamMembers: teamMembers.value, assignments: registration.value.assignments
     })
     applyRegistration(data)
     if (activeRole.value) roleDraft.value = clone(assignmentFor(activeRole.value.code))
@@ -696,7 +696,7 @@ async function runRoleAction(action, roleCode = '') {
   busy.value = action
   error.value = ''
   try {
-    const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, roleCode })
+    const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, roleCode, revision: registration.value.revision })
     applyRegistration(data)
     if (activeRole.value) roleDraft.value = clone(assignmentFor(activeRole.value.code))
     success.value = action === 'unlock' ? 'Role unlocked and logged.' : action === 'lock_page' ? 'Page locked.' : action === 'unlock_page' ? 'Page unlocked.' : 'Role locked and logged.'

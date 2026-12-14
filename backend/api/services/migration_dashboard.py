@@ -106,6 +106,66 @@ def serialize_project_overview(submission: MigrationIntakeSubmission) -> dict:
     }
 
 
+def serialize_assigned_managers(registration, manager_options) -> list[dict]:
+    assignments = registration.assignments or {} if registration else {}
+    assignment = assignments.get("migration_manager")
+    if not registration or "migration_manager" not in assignments:
+        person_ids = [person.get("id") for person in manager_options if isinstance(person, dict)]
+    else:
+        person_ids = assignment.get("personIds", []) if isinstance(assignment, dict) else []
+    if isinstance(assignment, dict) and assignment.get("notApplicable"):
+        return []
+    if not isinstance(person_ids, list):
+        return []
+
+    return _serialize_assigned_team_people(registration, manager_options, person_ids)
+
+
+def serialize_assigned_wpm_focals(registration, focal_options) -> list[dict]:
+    assignments = registration.assignments or {} if registration else {}
+    assignment = assignments.get("wpm_focals")
+    if not registration or "wpm_focals" not in assignments:
+        person_ids = [person.get("id") for person in focal_options if isinstance(person, dict)]
+    elif not isinstance(assignment, dict):
+        return []
+    elif assignment.get("notApplicable"):
+        return []
+    elif not assignment.get("personIds") and not assignment.get("lockedAt"):
+        person_ids = [person.get("id") for person in focal_options if isinstance(person, dict)]
+    else:
+        person_ids = assignment.get("personIds", [])
+    if not isinstance(person_ids, list):
+        return []
+
+    return _serialize_assigned_team_people(registration, focal_options, person_ids)
+
+
+def _serialize_assigned_team_people(registration, options, person_ids):
+    team_members_by_id = {
+        str(person.get("id") or ""): person
+        for person in (registration.team_members or [])
+        if isinstance(person, dict)
+    } if registration else {}
+    options_by_id = {
+        str(person.get("id") or ""): person
+        for person in options
+        if isinstance(person, dict)
+    }
+    results = []
+    seen_emails = set()
+    for person_id in person_ids:
+        person_id = str(person_id)
+        person = team_members_by_id.get(person_id) or options_by_id.get(person_id)
+        if not person:
+            continue
+        email = str(person.get("email") or "").strip().lower()
+        if not email or email in seen_emails:
+            continue
+        seen_emails.add(email)
+        results.append({"email": email, "name": person.get("fullName") or email})
+    return results
+
+
 def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
     from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
     online = BusinessCase.objects.filter(project=submission).first()

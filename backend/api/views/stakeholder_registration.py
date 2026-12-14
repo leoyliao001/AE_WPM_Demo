@@ -20,6 +20,7 @@ from api.permissions.attributes_access import (
     require_attributes_access,
 )
 from api.services.people_directory import search_people
+from api.services.migration_dashboard import serialize_assigned_managers, serialize_assigned_wpm_focals
 
 STAKEHOLDER_GROUPS = [
     {
@@ -214,7 +215,7 @@ def _serialize(project, registration, email):
         if not registration.migration_team_defaults_applied:
             team_members = _merge_default_team_members(team_members, member_defaults)
     else:
-        team_members = member_defaults
+        team_members = _merge_default_team_members(member_defaults, wpm_focal_options)
 
     for role_code in ROLE_DEFINITIONS:
         if role_code == "migration_manager" and role_code not in assignments:
@@ -437,6 +438,72 @@ def get_stakeholder_registration(request, project_id):
     return Response(_serialize(project, registration, email))
 
 
+@api_view(["POST"])
+def update_portfolio_managers(request, project_id):
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required. Missing SSO email."}, status=status.HTTP_401_UNAUTHORIZED)
+    payload = request.data if isinstance(request.data, dict) else {}
+    emails = payload.get("managerEmails")
+    revision = payload.get("revision")
+    if not isinstance(emails, list) or not all(isinstance(item, str) for item in emails) or type(revision) is not int:
+        return Response({"error": "Manager emails and revision are required."}, status=status.HTTP_400_BAD_REQUEST)
+    emails = list(dict.fromkeys(normalize_email(item) for item in emails))
+
+    with transaction.atomic():
+        project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+        if project is None:
+            return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
+        registration = StakeholderRegistration.objects.select_for_update().filter(project=project).first()
+        wpm_focal_options = _migration_team_people("Wpm_Focal")
+        focal_emails = {
+            person["email"]
+            for person in serialize_assigned_wpm_focals(registration, wpm_focal_options)
+        }
+        if not (is_super_admin(email) or email in focal_emails):
+            return Response({"error": "Only an assigned WPM Focal or Super Admin can change Migration Managers."}, status=status.HTTP_403_FORBIDDEN)
+        if revision != (registration.revision if registration else 0):
+            return Response({"error": "The stakeholder registration changed. Refresh the portfolio and try again."}, status=status.HTTP_409_CONFLICT)
+        manager_options = _migration_team_people("Manager")
+        options = {person["email"]: person for person in manager_options}
+        before = [
+            person["email"]
+            for person in serialize_assigned_managers(registration, manager_options)
+        ]
+        defaults = _serialize(project, None, email) if registration is None else None
+        members = copy.deepcopy(registration.team_members or []) if registration else copy.deepcopy(defaults["teamMembers"])
+        by_email = {normalize_email(person.get("email")): person for person in members if isinstance(person, dict)}
+        existing = {person["email"] for person in serialize_assigned_managers(registration, manager_options)}
+        if any(address not in options and address not in existing for address in emails):
+            return Response({"error": "Select Migration Managers from the Migration Team."}, status=status.HTTP_400_BAD_REQUEST)
+        for address in emails:
+            if address not in by_email:
+                person = copy.deepcopy(options[address])
+                members.append(person)
+                by_email[address] = person
+        try:
+            members = _normalize_team_members(members)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        assignments = copy.deepcopy(registration.assignments or {}) if registration else copy.deepcopy(defaults["assignments"])
+        assignment = assignments.setdefault("migration_manager", _empty_assignment("migration_manager"))
+        assignment["personIds"] = [by_email[address]["id"] for address in emails]
+        assignment["notApplicable"] = False
+        if registration is None:
+            registration = StakeholderRegistration.objects.create(
+                project=project,
+                team_members=members,
+                migration_team_defaults_applied=True,
+                assignments=assignments,
+            )
+        else:
+            registration.team_members = members
+            registration.assignments = assignments
+        _append_audit(registration, email, "portfolio_manager_update", "migration_manager",
+                      f"Migration Managers changed from {', '.join(before) or 'unassigned'} to {', '.join(emails) or 'unassigned'}; existing locks retained.")
+    return Response({"revision": registration.revision})
+
+
 @api_view(["GET"])
 def search_stakeholder_people(request, project_id):
     project = _get_project(project_id)
@@ -483,6 +550,8 @@ def save_stakeholder_registration(request, project_id):
         registration = StakeholderRegistration.objects.select_for_update().filter(project=project).first()
         if not _can_edit_registration(registration, email):
             return Response({"error": "Only an assigned Migration Manager or Super Admin can edit this registration."}, status=status.HTTP_403_FORBIDDEN)
+        if "revision" in payload and (type(payload["revision"]) is not int or payload["revision"] != (registration.revision if registration else 0)):
+            return Response({"error": "The stakeholder registration changed. Refresh the page and try again."}, status=status.HTTP_409_CONFLICT)
         if registration and registration.page_locked_at:
             is_required_unlock = (
                 action == "unlock"
@@ -511,8 +580,10 @@ def save_stakeholder_registration(request, project_id):
                 team_members = _normalize_team_members(
                     team_members_payload
                 )
-                manager_ids = {
-                    person["id"] for person in _migration_team_people("Manager")
+                managers = _migration_team_people("Manager")
+                manager_emails = {person["email"] for person in managers}
+                manager_ids = {person["id"] for person in managers} | {
+                    person["id"] for person in team_members if normalize_email(person.get("email")) in manager_emails
                 }
                 wpm_focal_ids = {
                     person["id"] for person in _migration_team_people("Wpm_Focal")

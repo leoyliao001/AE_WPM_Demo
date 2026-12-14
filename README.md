@@ -519,7 +519,8 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   approval remains blocked and Charter still requires current full approval.
 - Access Control Super Admins have all attribute-table permissions and can
   manage other requestors' Opportunity Assessments and stakeholder assignments.
-  Locked stakeholder roles must still be unlocked before editing. Submitted
+  Locked stakeholder roles must still be unlocked before editing in Stakeholder
+  Registration, except for the Portfolio Overview manager update described below. Submitted
   Scope Statements require an unlock reason; Business Cases require an authorised
   unlock with a reason. Business Case resubmission remains requestor-only and approval
   decisions remain restricted to configured approvers.
@@ -529,12 +530,22 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   assigner rules and the current user's assignment permissions are displayed
   from the API; the guides do not change permissions or project data.
 - Stakeholder Registration is viewable by signed-in users; only saved, assigned
-  Migration Managers and Super Admins can edit it. Existing restricted-role
+  Migration Managers, WPM Focals and Super Admins can edit it. Existing restricted-role
   assigner rules still apply. Lock each required role, then manually select
   **Lock Page** to mark the registration Secured in Project Phases and Gantt.
   Optional roles need not be locked, but the page must be unlocked before
   changing them. Unlocking a required role also clears page completion. Existing
   registrations require a manual Lock Page after deploying migration 0089.
+- Portfolio Overview shows the effective Migration Manager assignment from
+  Stakeholder Registration, including Migration Team defaults before the
+  registration is saved, and a manager summary by project count, phase, region,
+  RAG and migration-scope FTE. FTE is not a measure of manager effort; shared
+  projects count against every assigned manager. WPM Focals default to My Projects
+  (requestor, assigned focal or assigned manager), with an All Projects view.
+  An effective WPM Focal or Super Admin can change managers in the table;
+  changes update Stakeholder Registration, creating it from the displayed
+  defaults when needed, retain existing role and page locks, and are recorded
+  in its audit log. Stale edits are rejected.
 - Export uses the browser's Print / Save as PDF for the online view. No new
   package or Word/PPT export service is required. Apply backend migrations before
   opening the new pages.

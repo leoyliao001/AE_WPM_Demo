@@ -15,8 +15,13 @@
     <div class="portfolio-content">
       <div v-if="loadError" class="portfolio-error" role="alert">
         <span>{{ loadError }}</span>
-        <button class="portfolio-button" type="button" @click="loadProjects">Retry</button>
+        <button class="portfolio-button" type="button" @click="loadProjects()">Retry</button>
       </div>
+
+      <nav class="portfolio-tabs" aria-label="Portfolio view">
+        <button type="button" :aria-pressed="scope === 'mine'" @click="scope = 'mine'">My Projects</button>
+        <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'">All Projects</button>
+      </nav>
 
       <section class="metrics" aria-label="Portfolio metrics">
         <article class="metric">
@@ -44,6 +49,30 @@
           <div class="metric-value">{{ metrics.upcomingGoLives }}</div>
           <div class="metric-foot">Next 90 days · based on target end date</div>
         </article>
+      </section>
+
+      <section class="manager-card" aria-label="Migration Manager visibility">
+        <div class="table-head">
+          <h2>Migration Manager Focus &amp; Workload</h2>
+          <span class="record-count">{{ managerSummary.length }} managers</span>
+        </div>
+        <p>Based on the projects in this view. FTE is migration scope, not manager effort. Shared projects count for each manager.</p>
+        <div v-if="!managerSummary.length" class="empty-state">No assigned Migration Managers in this view.</div>
+        <div v-else class="table-scroll">
+          <table>
+            <thead><tr><th>Migration Manager</th><th>Projects</th><th>Migration scope FTE</th><th>Focus: phase</th><th>Focus: region</th><th>RAG status</th></tr></thead>
+            <tbody>
+              <tr v-for="manager in managerSummary" :key="manager.email">
+                <td><strong>{{ manager.name }}</strong></td>
+                <td>{{ manager.count }}</td>
+                <td>{{ formatNumber(manager.fte) }}</td>
+                <td>{{ formatBreakdown(manager.phases) }}</td>
+                <td>{{ formatBreakdown(manager.regions) }}</td>
+                <td>{{ formatBreakdown(manager.statuses) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section class="toolbar" aria-label="Project filters">
@@ -82,6 +111,7 @@
               <tr>
                 <th>Product</th>
                 <th>Project Name</th>
+                <th>Migration Manager</th>
                 <th>Region</th>
                 <th>Area</th>
                 <th>Migration Type</th>
@@ -102,6 +132,20 @@
               >
                 <td>{{ displayProducts(project) }}</td>
                 <td><strong class="project-name">{{ project.projectName || '—' }}</strong></td>
+                <td @click.stop @keydown.enter.stop>
+                  <div>{{ project.migrationManagers.length ? project.migrationManagers.map(manager => manager.name).join(', ') : 'Unassigned' }}</div>
+                  <button v-if="project.canEditManagers && editingId !== project.id" class="edit-managers" type="button" @click="startEditing(project)">Edit</button>
+                  <div v-if="editingId === project.id" class="manager-editor">
+                    <p>Select one or more managers. Existing locks remain in place.</p>
+                    <label v-for="manager in editOptions" :key="manager.email">
+                      <input v-model="selectedManagers" type="checkbox" :value="manager.email" /> {{ manager.name }}
+                    </label>
+                    <p v-if="!editOptions.length">No Migration Managers are available in Migration Team.</p>
+                    <p v-if="editError" role="alert">{{ editError }}</p>
+                    <button class="portfolio-button" type="button" :disabled="saving" @click="saveManagers(project)">{{ saving ? 'Saving…' : 'Save' }}</button>
+                    <button class="portfolio-button" type="button" :disabled="saving" @click="editingId = null">Cancel</button>
+                  </div>
+                </td>
                 <td>{{ project.region || '—' }}</td>
                 <td>{{ displayAreas(project) }}</td>
                 <td>{{ project.migrationType || '—' }}</td>
@@ -121,7 +165,7 @@
         </div>
         <footer class="table-footer">
           <span><strong>Open a project:</strong> click any row to view details and track progress.</span>
-          <span>Showing {{ filteredProjects.length }} of {{ projects.length }} projects</span>
+          <span>Showing {{ filteredProjects.length }} of {{ scopedProjects.length }} projects</span>
         </footer>
       </section>
     </div>
@@ -144,39 +188,76 @@ const search = ref('')
 const statusFilter = ref('')
 const phaseFilter = ref('')
 const regionFilter = ref('')
+const scope = ref('all')
+const managerOptions = ref([])
+const editingId = ref(null)
+const selectedManagers = ref([])
+const editError = ref('')
+const saving = ref(false)
 const phases = ['Initiate', 'Plan', 'Execute', 'Monitor & Control', 'Close & Realize Value']
 
-const regions = computed(() => [...new Set(projects.value.map(project => project.region).filter(Boolean))].sort())
+const scopedProjects = computed(() => scope.value === 'mine' ? projects.value.filter(project => project.isMine) : projects.value)
+const regions = computed(() => [...new Set(scopedProjects.value.map(project => project.region).filter(Boolean))].sort())
 const filteredProjects = computed(() => {
   const query = search.value.trim().toLowerCase()
-  return projects.value.filter(project => {
+  return scopedProjects.value.filter(project => {
     if (statusFilter.value && ragLabel(project) !== statusFilter.value) return false
     if (phaseFilter.value && phaseLabel(project) !== phaseFilter.value) return false
     if (regionFilter.value && project.region !== regionFilter.value) return false
-    return !query || `${project.projectName || ''} ${project.migrationRequestId || ''}`.toLowerCase().includes(query)
+    return !query || `${project.projectName || ''} ${project.migrationRequestId || ''} ${project.migrationManagers.map(manager => manager.name).join(' ')}`.toLowerCase().includes(query)
   })
 })
 
+const editOptions = computed(() => {
+  const project = projects.value.find(item => item.id === editingId.value)
+  const options = managerOptions.value.map(person => ({ email: person.email, name: person.fullName || person.email }))
+  for (const person of project?.migrationManagers || []) {
+    if (!options.some(option => option.email === person.email)) options.push(person)
+  }
+  return options
+})
+
+const managerSummary = computed(() => {
+  const managers = new Map()
+  for (const project of filteredProjects.value) {
+    for (const person of project.migrationManagers) {
+      if (!managers.has(person.email)) managers.set(person.email, { ...person, count: 0, fte: 0, phases: {}, regions: {}, statuses: {} })
+      const manager = managers.get(person.email)
+      manager.count++
+      manager.fte += projectFte(project)
+      for (const [bucket, value] of [[manager.phases, phaseLabel(project)], [manager.regions, project.region || 'Unknown'], [manager.statuses, ragLabel(project)]]) {
+        bucket[value] = (bucket[value] || 0) + 1
+      }
+    }
+  }
+  return [...managers.values()].sort((a, b) => a.name.localeCompare(b.name))
+})
+
+function formatBreakdown(bucket) {
+  return Object.entries(bucket).map(([name, count]) => `${name} (${count})`).join(', ')
+}
+
 const metrics = computed(() => {
-  const totalFte = projects.value.reduce((sum, project) => sum + projectFte(project), 0)
-  const onTrack = projects.value.filter(project => ragLabel(project) === 'On Track').length
+  const items = scopedProjects.value
+  const totalFte = items.reduce((sum, project) => sum + projectFte(project), 0)
+  const onTrack = items.filter(project => ragLabel(project) === 'On Track').length
   const now = new Date()
   const deadline = new Date(now)
   deadline.setDate(deadline.getDate() + 90)
-  const upcomingGoLives = projects.value.filter(project => {
+  const upcomingGoLives = items.filter(project => {
     const raw = project.targetEndDate
     if (!raw) return false
     const date = new Date(`${raw}T00:00:00`)
     return !Number.isNaN(date.getTime()) && date >= new Date(now.toDateString()) && date <= deadline
   }).length
   return {
-    projectCount: projects.value.length,
-    activeCount: projects.value.filter(project => project.status !== 'completed').length,
+    projectCount: items.length,
+    activeCount: items.filter(project => project.status !== 'completed').length,
     totalFte,
-    averageFte: projects.value.length ? totalFte / projects.value.length : 0,
+    averageFte: items.length ? totalFte / items.length : 0,
     onTrack,
-    onTrackPercent: projects.value.length ? Math.round(onTrack / projects.value.length * 100) : 0,
-    atRisk: projects.value.filter(project => ragLabel(project) === 'At Risk').length,
+    onTrackPercent: items.length ? Math.round(onTrack / items.length * 100) : 0,
+    atRisk: items.filter(project => ragLabel(project) === 'At Risk').length,
     upcomingGoLives
   }
 })
@@ -233,9 +314,9 @@ function openProject(id) {
 }
 
 function exportCsv() {
-  const columns = ['Request ID', 'Project Name', 'Region', 'Areas', 'Migration Type', 'RAG', 'Phase', 'Migration Ambition', 'Progress', 'Product']
+  const columns = ['Request ID', 'Project Name', 'Migration Manager', 'Region', 'Areas', 'Migration Type', 'RAG', 'Phase', 'Migration Ambition', 'Progress', 'Product']
   const rows = filteredProjects.value.map(project => [
-    project.migrationRequestId, project.projectName, project.region, displayAreas(project),
+    project.migrationRequestId, project.projectName, project.migrationManagers.map(manager => manager.name).join(', '), project.region, displayAreas(project),
     project.migrationType, ragLabel(project), phaseLabel(project), projectFte(project),
     `${projectProgress(project)}%`, displayProducts(project)
   ])
@@ -249,12 +330,37 @@ function exportCsv() {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
 }
 
-async function loadProjects() {
+function startEditing(project) {
+  editingId.value = project.id
+  selectedManagers.value = project.migrationManagers.map(manager => manager.email)
+  editError.value = ''
+}
+
+async function saveManagers(project) {
+  saving.value = true
+  editError.value = ''
+  try {
+    await axios.post(`/api/migration-dashboard/projects/${project.id}/stakeholder-registration/portfolio-managers/`, {
+      managerEmails: selectedManagers.value,
+      revision: project.stakeholderRevision
+    })
+    editingId.value = null
+    await loadProjects()
+  } catch (error) {
+    editError.value = error.response?.data?.error || 'Unable to update Migration Managers.'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function loadProjects(initial = false) {
   loading.value = true
   loadError.value = ''
   try {
-    const { data } = await axios.get('/api/migration-dashboard/projects/')
+    const { data } = await axios.get('/api/migration-dashboard/projects/', { params: { portfolio: 1 } })
     projects.value = data.rows || []
+    managerOptions.value = data.managerOptions || []
+    if (initial) scope.value = data.isWpmFocal ? 'mine' : 'all'
   } catch (error) {
     loadError.value = error.response?.data?.error || 'Unable to load project portfolio.'
   } finally {
@@ -262,7 +368,7 @@ async function loadProjects() {
   }
 }
 
-onMounted(loadProjects)
+onMounted(() => loadProjects(true))
 </script>
 
 <style scoped>
@@ -274,6 +380,17 @@ onMounted(loadProjects)
 .portfolio-button { height: 34px; padding: 0 14px; border: 1px solid #bfd0d8; border-radius: 6px; background: #fff; color: #20333f; font-weight: 700; cursor: pointer; }
 .portfolio-export { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; margin-bottom: 28px; }
 .portfolio-button:disabled { opacity: .5; cursor: not-allowed; }
+.portfolio-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+.portfolio-tabs button { padding: 9px 16px; border: 1px solid #bfd0d8; border-radius: 6px; background: white; cursor: pointer; }
+.portfolio-tabs button[aria-pressed="true"] { background: #003f61; color: white; }
+.manager-card { margin-bottom: 14px; border: 1px solid #dfe8ef; border-radius: 6px; background: white; }
+.manager-card p { margin: 0; padding: 0 16px 10px; color: #50646f; }
+.manager-card tbody tr { cursor: default; }
+.manager-editor { min-width: 240px; padding: 10px 0; white-space: normal; }
+.manager-editor label { display: block; margin: 6px 0; }
+.manager-editor p { margin: 4px 0; }
+.manager-editor .portfolio-button { margin: 4px 6px 0 0; }
+.edit-managers { padding: 3px 0; border: 0; background: none; color: #006a91; cursor: pointer; }
 .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
 .metric { min-width: 0; min-height: 132px; padding: 18px 20px; border: 1px solid #dfe8ef; border-radius: 6px; background: #fff; box-shadow: 0 1px 3px rgba(16, 49, 79, .04); }
 .metric-label { display: flex; align-items: center; gap: 14px; color: #30455d; font-size: 12px; font-weight: 600; }
