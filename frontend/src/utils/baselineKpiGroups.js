@@ -1,3 +1,15 @@
+export function nextGroupName(groups) {
+  let highest = 0n
+  for (const group of groups) {
+    const match = /^group(\d+)$/i.exec(group.name.trim())
+    if (match) {
+      const number = BigInt(match[1])
+      if (number > highest) highest = number
+    }
+  }
+  return `Group${highest + 1n}`
+}
+
 export function canEditGroupCohort(record, name) {
   if (record?.mode !== 'group') return true
   const group = record.groups.find(item => item.members.includes(name))

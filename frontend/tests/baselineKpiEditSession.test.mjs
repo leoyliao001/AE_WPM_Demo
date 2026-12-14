@@ -88,6 +88,12 @@ test('Baseline edit session gates source and countries and retains drafts after 
     assert.equal(vm.canEditCountry(), true)
     assert.equal(vm.canEditDefinitions(vm.record.cohorts[0]), true)
     assert.equal(vm.canEditDefinitions(vm.record.cohorts[1]), false)
+    vm.openGroup()
+    assert.equal(vm.groupDraft.name, 'Group1')
+    assert.equal(vm.dirty, false)
+    vm.openGroup(vm.record.groups[0])
+    assert.equal(vm.groupDraft.name, 'Group')
+    vm.groupDialogOpen = false
 
     vm.record.cohorts[0].kpis[0].kpi = 'Unsaved'
     vm.syncGroupDraft(vm.record, vm.record.cohorts[0], 'kpis')
