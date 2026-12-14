@@ -15,8 +15,9 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import FpoCatalogueRequest, ServiceCatalogue, StakeholderRegistration
+from api.models import FpoCatalogueRequest, MigrationIntakeSubmission, ServiceCatalogue, StakeholderRegistration
 from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
+from api.services.project_page_edit_lease import require_write
 from api.views.stakeholder_registration import (
     _assigned_role_emails,
     _authorize,
@@ -382,6 +383,9 @@ def submit_fpo_catalogue_request(request, project_id: int):
     approver_email = approver_emails[0]
     batch_id = uuid4()
     with transaction.atomic():
+        MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+        if blocked := require_write(request, project, "opportunity-assessment", email):
+            return blocked
         items = [
             FpoCatalogueRequest.objects.create(
                 project=project,
@@ -420,7 +424,7 @@ def acknowledge_fpo_catalogue_request(request, project_id: int, request_id: int)
     project = _get_project(project_id)
     if project is None:
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
-    _email, error = _authorize(request, project)
+    email, error = _authorize(request, project)
     if error:
         return error
     if not _request_table_available():
@@ -441,9 +445,13 @@ def acknowledge_fpo_catalogue_request(request, project_id: int, request_id: int)
     if values != expected:
         return Response({"error": "The selected Product and L1–L4 must match the approved request."}, status=status.HTTP_400_BAD_REQUEST)
 
-    if item.catalogue_updated_at is None:
-        item.catalogue_updated_at = timezone.now()
-        item.save(update_fields=["catalogue_updated_at", "updated_at"])
+    with transaction.atomic():
+        MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+        if blocked := require_write(request, project, "opportunity-assessment", email):
+            return blocked
+        FpoCatalogueRequest.objects.filter(pk=item.pk, status="approved", catalogue_updated_at__isnull=True).update(
+            catalogue_updated_at=timezone.now(), updated_at=timezone.now(),
+        )
     return Response({"status": "acknowledged", "id": item.pk})
 
 

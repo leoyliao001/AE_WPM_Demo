@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from api.models import (
     BaselineKpiRecord, MigrationIntakeSubmission, ProjectAttributesAccess,
-    ProjectPageEditLease, ProjectPageEditLeaseAudit, StakeholderRegistration,
+    ProjectPageEditLease, ProjectPageEditLeaseAudit, ScopeStatement, StakeholderRegistration,
 )
 
 
@@ -93,7 +93,83 @@ class ProjectPageEditLeaseTests(TestCase):
         outsider.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         self.assertEqual(outsider.get(self.lease_url).status_code, 200)
         self.assertEqual(outsider.post(self.lease_url, {"action": "acquire"}, format="json").status_code, 403)
-        self.assertEqual(self.a.post(self.lease_url.replace("baseline-kpis", "resources"), {"action": "acquire"}, format="json").status_code, 404)
+        for excluded in ("approvals", "lessons-learnt", "not-a-page"):
+            self.assertEqual(self.a.post(self.lease_url.replace("baseline-kpis", excluded), {"action": "acquire"}, format="json").status_code, 404)
+
+    def test_project_pages_have_independent_sessions_and_audited_super_admin_override(self):
+        prefix = f"/api/migration-dashboard/projects/{self.project.pk}"
+        owner, admin = APIClient(), APIClient()
+        owner.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        admin.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        for page in (
+            "stakeholder-registration", "opportunity-assessment", "scope-statement", "business-case",
+            "project-charter", "people-consultation-compliance", "resources", "access-enablement",
+            "business-impact-analysis", "gantt", "bau-controls",
+        ):
+            with self.subTest(page=page):
+                response = admin.post(f"{prefix}/edit-lease/{page}/", {"action": "acquire"}, format="json")
+                self.assertEqual(response.status_code, 200, response.data)
+        url = f"{prefix}/edit-lease/bau-controls/"
+        self.assertFalse(owner.get(url).data["canOverride"])
+        self.assertEqual(owner.get(f"{prefix}/bau-controls/").status_code, 200)
+        self.assertEqual(owner.post(url, {"action": "acquire"}, format="json").status_code, 423)
+        self.assertEqual(owner.post(url, {"action": "override", "reason": "Not authorised"}, format="json").status_code, 403)
+        self.assertEqual(admin.post(url, {"action": "override", "reason": " "}, format="json").status_code, 400)
+        self.assertEqual(admin.post(url, {"action": "override", "reason": "Release a stalled editor"}, format="json").status_code, 200)
+        audit = ProjectPageEditLeaseAudit.objects.get()
+        self.assertEqual((audit.page, audit.actor_email, audit.previous_owner_email, audit.reason),
+                         ("bau-controls", "admin@example.com", "admin@example.com", "Release a stalled editor"))
+        self.assertTrue(admin.get(f"{prefix}/edit-lease/business-case/").data["locked"])
+
+    def test_bau_write_rejects_missing_other_page_and_revoked_token(self):
+        prefix = f"/api/migration-dashboard/projects/{self.project.pk}"
+        owner = APIClient()
+        owner.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        url = f"{prefix}/edit-lease/bau-controls/"
+        bau_url = f"{prefix}/bau-controls/"
+        action = {"action": "acquire"}
+        token = owner.post(url, action, format="json").data["token"]
+        other_token = owner.post(f"{prefix}/edit-lease/gantt/", action, format="json").data["token"]
+        for candidate in ("", other_token):
+            rejected = owner.post(bau_url, {"action": "save"}, format="json", HTTP_X_PROJECT_EDIT_TOKEN=candidate)
+            self.assertEqual((rejected.status_code, rejected.data["code"]), (409, "edit_lease_lost"))
+        saved = owner.post(bau_url, {"migrationName": "Saved", "action": "save"}, format="json", HTTP_X_PROJECT_EDIT_TOKEN=token)
+        self.assertEqual(saved.status_code, 201, saved.data)
+        self.assertEqual(owner.post(url, {"action": "release", "token": token}, format="json").status_code, 200)
+        self.assertEqual(owner.post(bau_url, {"migrationName": "Stale"}, format="json", HTTP_X_PROJECT_EDIT_TOKEN=token).status_code, 409)
+        self.assertEqual(owner.get(bau_url).data["agreement"]["migrationName"], "Saved")
+
+    def test_scope_bulk_delete_reports_only_blocked_rows_for_override_retry(self):
+        project_two = MigrationIntakeSubmission.objects.create(
+            migration_request_id="LEASE-TEST-2", requested_date="2026-01-02",
+            requestor="owner@example.com", project_name="No active session",
+        )
+        busy_row = ScopeStatement.objects.create(project=self.project)
+        idle_row = ScopeStatement.objects.create(project=project_two)
+        admin, maintainer = APIClient(), APIClient()
+        admin.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        maintainer.credentials(HTTP_X_USER_EMAIL="maintainer@example.com")
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        ProjectAttributesAccess.objects.create(email="maintainer@example.com", scope_statement=True)
+        url = f"/api/migration-dashboard/projects/{self.project.pk}/edit-lease/scope-statement/"
+        self.assertEqual(admin.post(url, {"action": "acquire"}, format="json").status_code, 200)
+        endpoint = "/api/migration-dashboard/scope-statements/data/delete/"
+        rejected = maintainer.delete(endpoint, {"removedIds": [busy_row.pk], "overrideReason": "Not authorised"}, format="json")
+        self.assertEqual(rejected.status_code, 423, rejected.data)
+        self.assertFalse(rejected.data["errors"][0]["canOverride"])
+        partial = admin.delete(endpoint, {"removedIds": [idle_row.pk, busy_row.pk]}, format="json")
+        self.assertEqual(partial.status_code, 200, partial.data)
+        self.assertEqual(partial.data["deleted_ids"], [idle_row.pk])
+        blocked, = partial.data["errors"]
+        self.assertEqual((blocked["index"], blocked["id"], blocked["code"]), (1, busy_row.pk, "edit_lease_active"))
+        self.assertTrue(blocked["canOverride"])
+        self.assertFalse(ProjectPageEditLeaseAudit.objects.exists())
+        retried = admin.delete(endpoint, {"removedIds": [blocked["id"]], "overrideReason": "Remove duplicate record"}, format="json")
+        self.assertEqual(retried.status_code, 200, retried.data)
+        self.assertEqual(retried.data["deleted_ids"], [busy_row.pk])
+        self.assertFalse(admin.get(url).data["locked"])
+        self.assertEqual(ProjectPageEditLeaseAudit.objects.get().reason, "Remove duplicate record")
 
     def test_removed_edit_permission_releases_session(self):
         token = self.acquire(self.a)

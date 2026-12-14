@@ -11,11 +11,14 @@ from api.models import (
     OpportunityAssessmentScope,
     StakeholderRegistration,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 from api.views.opportunity_task_scope import _catalogue, opportunity_status
 from api.views.project_gantt import _phase_tracker_states
 
 
-class OpportunityTaskScopeTests(TestCase):
+class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
+    edit_page = "opportunity-assessment"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="OA-SCOPE-TEST", requested_date="2026-11-02", requestor="owner@example.com",
@@ -35,8 +38,10 @@ class OpportunityTaskScopeTests(TestCase):
                 "uom": "Cases", "vol": "400", "tpu": "2", "mgsc": "Yes", "exc": "Language Barrier"}
 
     def save(self, state, revision=0, **extra):
-        return self.client.post(self.url, {"migration_request_id": self.project.migration_request_id,
-                                         "state": state, "revision": revision, **extra}, format="json")
+        return self.edit_post(self.url, {
+            "migration_request_id": self.project.migration_request_id,
+            "state": state, "revision": revision, **extra,
+        })
 
     def test_first_load_has_unlocked_permissions_without_creating_a_record(self):
         response = self.client.get(self.url)
@@ -238,17 +243,17 @@ class OpportunityTaskScopeTests(TestCase):
         self.assertEqual(self.save(locked.data["state"], revision=2, action="lock").status_code, 409)
         legacy = f"/api/migration-dashboard/projects/{self.project.pk}/opportunity-assessment/"
         row_id = OpportunityAssessment.objects.get().pk
-        self.assertEqual(self.client.post(f"{legacy}data/", {"uniqueData": [{"id": row_id}]}, format="json").status_code, 409)
-        self.assertEqual(self.client.delete(f"{legacy}data/delete/", {"removedIds": [row_id]}, format="json").status_code, 409)
+        self.assertEqual(self.edit_post(f"{legacy}data/", {"uniqueData": [{"id": row_id}]}).status_code, 409)
+        self.assertEqual(self.edit_request("delete", f"{legacy}data/delete/", {"removedIds": [row_id]}).status_code, 409)
         upload = SimpleUploadedFile("test.xlsx", b"test")
         with patch("api.views.opportunity_assessment.parse_opportunity_workbook", return_value={"rows": [{"migration_request_id": self.project.migration_request_id}], "errors": []}):
-            self.assertEqual(self.client.post(f"{legacy}upload/", {"file": upload}, format="multipart").status_code, 409)
+            self.assertEqual(self.edit_post(f"{legacy}upload/", {"file": upload}, format="multipart").status_code, 409)
         self.assertEqual(OpportunityAssessment.objects.count(), 1)
         self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
-        unlocked = self.client.post(self.url, {
+        unlocked = self.edit_post(self.url, {
             "migration_request_id": self.project.migration_request_id, "revision": 2,
             "action": "unlock", "reason": "Correction",
-        }, format="json")
+        })
         self.assertEqual(unlocked.status_code, 200)
         self.assertEqual(phase(), "in_progress")
         self.assertEqual(OpportunityAssessment.objects.count(), 1)

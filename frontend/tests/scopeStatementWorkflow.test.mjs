@@ -9,13 +9,13 @@ const script = view.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^imp
 function workspace(initial, axios) {
   let notice
   const create = new Function(
-    'computed', 'ref', 'useRoute', 'axios', 'useUnsavedChanges', 'useTopbarNotice', 'watch',
+    'computed', 'ref', 'useRoute', 'axios', 'useUnsavedChanges', 'useTopbarNotice', 'watch', 'useArtefactEditSession',
     `${script}
      return { applyResponse, saveData, unlockScope, downloadEvidence, statement, lines, assumptions,
        migratableFte, migratableFteConfirmed, migratableFteTouched, revisionReason, error, statusLabel, loading };`,
   )
   const page = create(computed, ref, () => ({ params: { id: '66' } }), axios, () => {},
-    value => { notice = value }, () => {})
+    value => { notice = value }, () => {}, () => ({ canEdit: ref(true), write: (method, ...args) => axios[method](...args) }))
   page.applyResponse(initial)
   page.loading.value = false
   return { page, notice }

@@ -6,14 +6,15 @@
       <label class="bc-record-filter">Create / edit for project<select v-model="selectedProject" :disabled="blocked"><option value="">Select a project</option>
         <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.migrationRequestId }} · {{ project.projectName }}</option>
       </select></label>
-      <button type="button" :disabled="!selectedProject || blocked" @click="openRecord(selectedProject)">Create / edit record</button>
-      <button type="button" :disabled="blocked" @click="reload">Reload</button>
+      <button type="button" :disabled="!selectedProject || blocked || sessionToken" @click="openRecord(selectedProject)">Create / edit record</button>
+      <button type="button" :disabled="blocked || sessionToken" @click="reload">Reload</button>
     </div>
     <p v-if="error" class="bc-error" role="alert">{{ error }}</p>
     <p v-if="listError" class="bc-error" role="alert">{{ listError }}</p>
     <p v-if="success" class="bc-success" role="status">{{ success }}</p>
     <p v-if="blocked" role="status">Working…</p>
     <form v-if="record" class="bc-editor" aria-labelledby="bc-record-title" @submit.prevent="saveRecord('save')">
+      <ProjectEditSessionBar :session="session" />
       <h2 id="bc-record-title">{{ record.saved ? 'Edit' : 'Create' }} Business Case record</h2>
       <p><strong>{{ record.migrationRequestId }} · {{ record.projectName }}</strong> · Revision {{ record.revision }} · {{ record.status }}</p>
       <p class="bc-note">This is an inline database editor, not the presentation page. Only Business Case-owned narrative and financial inputs are edited here. Maintain Intake, Scope and Cost Rates in their source databases.</p>
@@ -24,20 +25,20 @@
         Existing narrative is retained.
       </p>
       <p v-if="!record.canEdit" class="bc-warning">Record locked or read-only. The server controls edit and revision permissions.</p>
-      <BusinessCaseDetails :details="details" :disabled="blocked || !record.canEdit" />
+      <BusinessCaseDetails :details="details" :disabled="blocked || !leaseCanEdit || !record.canEdit" />
       <h3>Financial inputs</h3>
-      <BusinessCaseFinancialInputs :inputs="financialInputs" :disabled="blocked || !record.canEdit" />
+      <BusinessCaseFinancialInputs :inputs="financialInputs" :disabled="blocked || !leaseCanEdit || !record.canEdit" />
       <BusinessCaseFinancials :financials="record.financials" :stale="dirty" />
       <BusinessCaseSavedSnapshot :snapshot="record.savedSnapshot" :history="record.financialHistory" />
       <p class="bc-note" aria-live="polite">{{ dirty ? 'Unsaved changes' : 'No pending changes' }}</p>
       <div class="bc-actions">
-        <button type="submit" class="bc-primary" :disabled="blocked || !record.canEdit">Save record</button>
-        <button type="button" :disabled="blocked || !record.canEdit" @click="saveRecord('refresh')">Save / refresh sources</button>
-        <button type="button" :disabled="blocked" @click="closeEditor">Close editor</button>
+        <button type="submit" class="bc-primary" :disabled="blocked || !leaseCanEdit || !record.canEdit">Save record</button>
+        <button type="button" :disabled="blocked || !leaseCanEdit || !record.canEdit" @click="saveRecord('refresh')">Save / refresh sources</button>
+        <button type="button" :disabled="blocked || sessionToken" @click="closeEditor">Close editor</button>
       </div>
       <div v-if="record.canUnlock">
-        <label>Unlock reason<textarea v-model="revisionReason" :disabled="blocked" rows="2" /></label>
-        <button type="button" :disabled="blocked || !revisionReason.trim()" @click="unlock">Unlock</button>
+        <label>Unlock reason<textarea v-model="revisionReason" :disabled="blocked || !leaseCanEdit" rows="2" /></label>
+        <button type="button" :disabled="blocked || !leaseCanEdit || !revisionReason.trim()" @click="unlock">Unlock</button>
       </div>
       <p v-if="record.legacyFile"><a :href="record.legacyFile.url" :download="record.legacyFile.name">Download historical file: {{ record.legacyFile.name }}</a></p>
     </form>
@@ -49,8 +50,8 @@
           <td>{{ row.migrationRequestId }}</td><td>{{ row.projectName }}</td><td>{{ row.status }}</td><td>{{ row.revision }}</td>
           <td class="bc-source-text">{{ row.details?.rationale || '—' }}</td><td>{{ row.financialInputs?.oneTimeCost || '—' }}</td><td>{{ row.financialInputs?.adjustment ?? '—' }}</td>
           <td>{{ row.updatedBy || '—' }}</td><td>{{ row.updatedAt ? new Date(row.updatedAt).toLocaleString() : '—' }}</td>
-          <td><div class="bc-actions"><button type="button" :disabled="blocked" @click="openRecord(row.projectId)">Edit record</button>
-            <button type="button" :disabled="blocked || !row.canDelete" @click="deleteRecord(row)">Delete</button></div></td>
+          <td><div class="bc-actions"><button type="button" :disabled="blocked || sessionToken" @click="openRecord(row.projectId)">Edit record</button>
+            <button type="button" :disabled="blocked || sessionToken || !row.canDelete" @click="deleteRecord(row)">Delete</button></div></td>
         </tr></tbody>
       </table>
     </div>
@@ -61,6 +62,9 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
+import { withEditSessionOverride } from '../utils/editSessionOverride.js'
 import BusinessCaseDetails from '../components/BusinessCaseDetails.vue'
 import BusinessCaseFinancialInputs from '../components/BusinessCaseFinancialInputs.vue'
 import BusinessCaseFinancials from '../components/BusinessCaseFinancials.vue'
@@ -69,7 +73,7 @@ import { useBusinessCase } from '../composables/useBusinessCase.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import '../styles/businessCase.css'
 
-const { record, details, financialInputs, loading, pending, error, success, dirty: recordDirty, load, save } = useBusinessCase()
+const { record, details, financialInputs, loading, pending, error, success, dirty: recordDirty, load, save } = useBusinessCase((...args) => session.write(...args))
 const rows = ref([])
 const projects = ref([])
 const query = ref('')
@@ -81,6 +85,9 @@ const revisionReason = ref('')
 const dirty = computed(() => recordDirty.value || !!revisionReason.value.trim())
 const blocked = computed(() => listing.value || deleting.value || loading.value || pending.value)
 const { canLeave } = useUnsavedChanges(dirty, blocked)
+const activeProject = computed(() => record.value?.projectId)
+const session = useArtefactEditSession('business-case', { reload: () => openRecord(activeProject.value, true), dirty, pending: blocked, project: activeProject })
+const { canEdit: leaseCanEdit, token: sessionToken } = session
 const filteredRows = computed(() => rows.value.filter(row => [row.projectName, row.migrationRequestId, row.status].some(value =>
   String(value || '').toLowerCase().includes(query.value.trim().toLowerCase()))))
 
@@ -100,43 +107,45 @@ async function loadData() {
     listing.value = false
   }
 }
-async function openRecord(projectId) {
-  if (!canLeave()) return
-  if (await load(projectId)) {
+async function openRecord(projectId, reloading = false) {
+  if (!reloading && (session.busy.value || sessionToken.value || !canLeave())) return false
+  if (await load(projectId, { preserve: reloading })) {
     revisionReason.value = ''
     await nextTick()
     document.getElementById('bc-record-title')?.scrollIntoView({ block: 'start' })
+    return true
   }
+  return false
 }
 function closeEditor() {
-  if (!canLeave()) return
+  if (session.busy.value || sessionToken.value || !canLeave()) return
   record.value = null
   revisionReason.value = ''
 }
 async function reload() {
-  if (!canLeave()) return
+  if (session.busy.value || sessionToken.value || !canLeave()) return
   record.value = null
   revisionReason.value = ''
   await loadData()
 }
 async function saveRecord(action) {
-  if (blocked.value || !record.value?.canEdit) return
+  if (!leaseCanEdit.value || blocked.value || !record.value?.canEdit) return
   if (await save(action)) await loadData()
 }
 async function unlock() {
-  if (blocked.value || !record.value?.canUnlock || !revisionReason.value.trim()) return
+  if (!leaseCanEdit.value || blocked.value || !record.value?.canUnlock || !revisionReason.value.trim()) return
   if (await save('unlock', { reason: revisionReason.value.trim() })) {
     revisionReason.value = ''
     await loadData()
   }
 }
 async function deleteRecord(row) {
-  if (!row.canDelete || !canLeave()) return
+  if (session.busy.value || sessionToken.value || !row.canDelete || !canLeave()) return
   if (!window.confirm(`Delete the Business Case draft for ${row.migrationRequestId}? Original Intake and Scope data are not deleted.`)) return
   deleting.value = true
   listError.value = ''
   try {
-    await axios.post(`/api/migration-dashboard/projects/${row.projectId}/business-case/delete/`, { revision: row.revision })
+    await withEditSessionOverride(extra => axios.post(`/api/migration-dashboard/projects/${row.projectId}/business-case/delete/`, { revision: row.revision, ...extra }))
     if (record.value?.projectId === row.projectId) {
       record.value = null
       revisionReason.value = ''

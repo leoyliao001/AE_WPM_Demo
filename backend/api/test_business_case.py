@@ -10,9 +10,12 @@ from api.models import (
     MigrationIntakeSubmission, MigrationTeam, ProjectAttributesAccess, ScopeStatement, ScopeStatementLine,
     StakeholderRegistration, UserNameList,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class OnlineBusinessCaseTests(TestCase):
+class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
+    edit_page = "business-case"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="BC-ONLINE-TEST", requested_date="27 Oct 2026",
@@ -55,7 +58,7 @@ class OnlineBusinessCaseTests(TestCase):
             "financialInputs": {"oneTimeCost": "1850000", "adjustment": "150000", "adjustmentReason": "Extra KT travel"},
         }
         data.update(overrides)
-        return self.client.post(self.url + "save/", data, format="json")
+        return self.edit_post(self.url + "save/", data)
 
     def test_get_is_read_only_and_missing_rates_are_not_sample_values(self):
         response = self.client.get(self.url)
@@ -272,7 +275,7 @@ class OnlineBusinessCaseTests(TestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.save(financialInputs={"oneTimeCost": value}).status_code, 400)
         for payload in ([], "bad"):
-            self.assertEqual(self.client.post(self.url + "save/", payload, format="json").status_code, 400)
+            self.assertEqual(self.edit_post(self.url + "save/", payload).status_code, 400)
         self.assertEqual(self.save(action=[]).status_code, 400)
         self.assertFalse(BusinessCase.objects.exists())
 
@@ -338,7 +341,7 @@ class OnlineBusinessCaseTests(TestCase):
         self.assertFalse(self.project.business_case_file)
         notify.assert_called_once()
         self.assertEqual(self.save().status_code, 409)
-        self.assertEqual(self.client.post(self.url + "submit/", {}, format="json").status_code, 409)
+        self.assertEqual(self.edit_post(self.url + "submit/", {}).status_code, 409)
 
     def test_cost_change_flags_review_and_blocks_approval(self):
         self.rates()
@@ -606,13 +609,15 @@ class OnlineBusinessCaseTests(TestCase):
         self.rates()
         self.save(action="submit")
         scope_url = f"/api/migration-dashboard/projects/{self.project.pk}/scope-statement/"
-        response = self.client.post(scope_url + "save/", {"action": "unlock", "reason": "Add wave detail"}, format="json")
+        response = self.edit_post(
+            scope_url + "save/", {"action": "unlock", "reason": "Add wave detail"}, page="scope-statement",
+        )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.client.get(self.url).data["status"], "needs_review")
-        response = self.client.post(scope_url + "save/", {
+        response = self.edit_post(scope_url + "save/", {
             "assumptions": "English only",
             "waves": [{"name": "Legacy wave", "date": "2027-02-01", "fte": 98}],
-        }, format="json")
+        }, page="scope-statement")
         self.assertEqual(response.status_code, 200, response.data)
         scope_data = self.client.get(self.url).data["scope"]
         self.assertEqual(scope_data["assumptions"], "English only")

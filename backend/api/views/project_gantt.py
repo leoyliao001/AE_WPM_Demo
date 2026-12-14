@@ -12,6 +12,7 @@ from typing import Optional
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
@@ -43,6 +44,8 @@ from api.services.business_impact_analysis import (
     effective_questionnaire,
 )
 from api.services.project_artefacts import access_summary, resource_ready, scope_source
+from api.permissions.attributes_access import get_request_email, normalize_email
+from api.services.project_page_edit_lease import require_write
 from api.views.stakeholder_registration import stakeholder_status
 from api.views.opportunity_task_scope import opportunity_status
 from api.views.opportunity_assessment import _build_setup_context
@@ -875,6 +878,17 @@ def project_gantt(request, project_id: int):
         plan = ProjectGanttPlan.objects.filter(project=project).first()
         return Response(_serialize_plan(plan, project))
 
+    return _save_project_gantt(request, project_id)
+
+
+@transaction.atomic
+def _save_project_gantt(request, project_id):
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required."}, status=401)
+    project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+    if not project:
+        return Response({"error": "Project not found."}, status=404)
     try:
         phase_states = _phase_tracker_states(project)
         if phase_states.get("phase-resources", {}).get("status") != "secured":
@@ -882,6 +896,8 @@ def project_gantt(request, project_id: int):
                 {"error": "Confirm and lock Resources before saving the Gantt."},
                 status=status.HTTP_409_CONFLICT,
             )
+        if blocked := require_write(request, project, "gantt", email):
+            return blocked
         tasks = _normalize_tasks(
             request.data.get("tasks"),
             cohort_names=_resource_cohort_names(project),

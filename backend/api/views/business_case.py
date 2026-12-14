@@ -18,6 +18,7 @@ from api.services.migration_dashboard import serialize_business_case_file
 from api.services.intake_options import INTAKE_OPTIONS, validate_intake_selections
 from api.services.people_directory import search_people
 from api.services.project_artefacts import migration_manager_emails
+from api.services.project_page_edit_lease import check_external_write, require_write
 
 
 def _text(value, label, limit=10000):
@@ -198,6 +199,8 @@ def save_business_case(request, project_id):
                 return Response({"error": "The project source has changed. Reload before saving."}, status=409)
             if action == "submit" and not owner:
                 return Response({"error": "Only the project requestor can submit the Business Case."}, status=403)
+            if blocked := require_write(request, project, "business-case", email):
+                return blocked
             if not record:
                 record = BusinessCase(project=project)
             before = {"details": record.details, "financialInputs": record.financial_inputs, "status": record.status}
@@ -334,6 +337,8 @@ def delete_business_case(request, project_id):
             return Response({"error": "Record changed. Reload before deleting."}, status=409)
         if item.status != "draft" or any(entry.get("action") == "submit" for entry in (item.audit_log or [])):
             return Response({"error": "A submitted Business Case and its approval history cannot be deleted."}, status=409)
+        if blocked := check_external_write(request, project, "business-case", request.attributes_email, "admin_delete"):
+            return blocked
         item.delete()
     return Response({"deleted": True})
 

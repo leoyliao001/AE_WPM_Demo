@@ -8,6 +8,7 @@
       </div>
 
       <template v-else-if="registration">
+        <ProjectEditSessionBar :session="session" />
         <header class="project-header">
           <div class="project-heading">
             <div class="title-line">
@@ -86,7 +87,7 @@
               <strong>{{ filledCount }} of {{ requiredCount }} roles filled</strong>
               <span v-if="unassignedCount" class="summary-badge summary-badge--red">{{ unassignedCount }} to assign</span>
               <span v-if="unlockedCount" class="summary-badge summary-badge--amber">{{ unlockedCount }} to lock</span>
-              <mc-button appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock Page' : 'Lock Page'" :disabled="Boolean(busy) || !registration.permissions?.edit || (!pageLocked && !canLockPage)" @click="togglePageLock" />
+              <mc-button appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock Page' : 'Lock Page'" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (!pageLocked && !canLockPage)" @click="togglePageLock" />
               <mc-button appearance="primary" fit="small" label="+ Add person" :disabled="Boolean(busy) || !canEditPage" @click="teamPanelOpen = true" />
             </div>
           </div>
@@ -254,7 +255,7 @@
           </div>
           <footer class="drawer-footer">
             <button class="button button--outline" type="button" :disabled="Boolean(busy)" @click="closeRole">Cancel</button>
-            <button v-if="isLocked(activeRole.code)" class="button button--outline" type="button" :disabled="Boolean(busy) || !registration.permissions?.edit || (pageLocked && !activeRole.required)" @click="unlockRole">Unlock</button>
+            <button v-if="isLocked(activeRole.code)" class="button button--outline" type="button" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (pageLocked && !activeRole.required)" @click="unlockRole">Unlock</button>
             <button class="button button--outline" type="button" :disabled="Boolean(busy) || isLocked(activeRole.code) || !canEditActiveRole" @click="saveDraft">Save draft</button>
             <button v-if="!isLocked(activeRole.code)" class="button button--primary" type="button" :disabled="Boolean(busy) || !canEditActiveRole || !isRoleFilled(activeRole, activeAssignment)" @click="saveAndLock">Save and lock</button>
           </footer>
@@ -316,6 +317,9 @@ import axios from 'axios'
 import { writeFile } from 'xlsx'
 import { buildStakeholderWorkbook } from '../utils/stakeholderRegistrationExport.js'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import PermissionsRulesHelp from '../components/PermissionsRulesHelp.vue'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { useDirectorySearch } from '../composables/useDirectorySearch.js'
@@ -362,7 +366,7 @@ const progressPercent = computed(() => requiredCount.value ? Math.round((filledC
 const unassignedCount = computed(() => requiredCount.value - filledCount.value)
 const unlockedCount = computed(() => allRoles.value.filter((role) => isRoleFilled(role) && !isLocked(role.code)).length)
 const pageLocked = computed(() => Boolean(registration.value?.pageLockedAt))
-const canEditPage = computed(() => Boolean(registration.value?.permissions?.edit) && !pageLocked.value)
+const canEditPage = computed(() => leaseCanEdit.value && Boolean(registration.value?.permissions?.edit) && !pageLocked.value)
 const canLockPage = computed(() => requiredCount.value > 0 && lockedRequiredCount.value === requiredCount.value)
 const mspRows = computed(() => registration.value?.assignments?.msp_focals?.mspRows || [])
 const assignmentCandidates = computed(() =>
@@ -643,6 +647,18 @@ function selectDirectoryPerson(person) {
   success.value = `${person.displayName} selected. Complete any optional details, then add them to the Project Team.`
 }
 
+const savedRegistration = ref('')
+const registrationDraft = () => JSON.stringify([teamMembers.value, registration.value?.assignments])
+const registrationDirty = computed(() => Boolean(registration.value) && (
+  savedRegistration.value !== registrationDraft() ||
+  Object.values(newMember.value).some(value => value.trim()) ||
+  (roleDraft.value && activeRole.value && JSON.stringify(roleDraft.value) !== JSON.stringify(assignmentFor(activeRole.value.code)))
+))
+const sessionPending = computed(() => loading.value || Boolean(busy.value))
+useUnsavedChanges(registrationDirty, sessionPending)
+const session = useArtefactEditSession('stakeholder-registration', { reload: loadData, dirty: registrationDirty, pending: sessionPending })
+const leaseCanEdit = session.canEdit
+
 function applyRegistration(data) {
   registration.value = {
     ...data,
@@ -652,6 +668,7 @@ function applyRegistration(data) {
     assignments: data.assignments || {},
     auditLog: data.auditLog || []
   }
+  savedRegistration.value = registrationDraft()
 }
 
 async function loadData() {
@@ -661,9 +678,15 @@ async function loadData() {
   try {
     const { data } = await axios.get(`/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/`)
     applyRegistration(data)
+    activeRole.value = null
+    roleDraft.value = null
+    teamPanelOpen.value = false
+    newMember.value = emptyMember()
+    return true
   } catch (caught) {
     registration.value = null
     error.value = caught?.response?.data?.error || caught?.response?.data?.detail || caught.message || 'Unable to load stakeholder registration.'
+    return false
   } finally {
     loading.value = false
   }
@@ -676,7 +699,7 @@ async function saveDraft() {
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, {
+    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, {
       action: 'save', revision: registration.value.revision, teamMembers: teamMembers.value, assignments: registration.value.assignments
     })
     applyRegistration(data)
@@ -692,11 +715,12 @@ async function saveDraft() {
 }
 
 async function runRoleAction(action, roleCode = '') {
+  if (!leaseCanEdit.value || busy.value) return
   if ((action === 'lock' || action === 'lock_page') && !(await saveDraft())) return
   busy.value = action
   error.value = ''
   try {
-    const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, roleCode, revision: registration.value.revision })
+    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, roleCode, revision: registration.value.revision })
     applyRegistration(data)
     if (activeRole.value) roleDraft.value = clone(assignmentFor(activeRole.value.code))
     success.value = action === 'unlock' ? 'Role unlocked and logged.' : action === 'lock_page' ? 'Page locked.' : action === 'unlock_page' ? 'Page unlocked.' : 'Role locked and logged.'

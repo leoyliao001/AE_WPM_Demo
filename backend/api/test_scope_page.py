@@ -15,9 +15,12 @@ from api.models import (
     ScopeStatementLine,
     StakeholderRegistration,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class ScopePageTests(TestCase):
+class ScopePageTests(PageEditTestMixin, TestCase):
+    edit_page = "scope-statement"
+
     def setUp(self):
         self.media = tempfile.TemporaryDirectory()
         self.addCleanup(self.media.cleanup)
@@ -59,7 +62,7 @@ class ScopePageTests(TestCase):
         }
 
     def save(self, payload):
-        return self.client.post(self.url + "save/", payload, format="json")
+        return self.edit_post(self.url + "save/", payload)
 
     def test_save_draft_with_live_four_level_values(self):
         payload = {
@@ -324,7 +327,7 @@ class ScopePageTests(TestCase):
         self.assertEqual(self.save({"assumptions": "Unlocked role assignment."}).status_code, 403)
 
     def upload(self, suffix="attachments/"):
-        return self.client.post(self.url + suffix, {
+        return self.edit_post(self.url + suffix, {
             "file": SimpleUploadedFile("agreement.pdf", b"%PDF-1.4 test", content_type="application/pdf")
         }, format="multipart")
 
@@ -566,7 +569,7 @@ class ScopePageTests(TestCase):
         payload["lines"][2]["finalFte"] = -1
         self.assertEqual(self.save(payload).status_code, 400)
         self.assertTrue(all(line.final_fte is None for line in self.statement.lines.all()))
-        self.assertEqual(self.client.post(self.url + "attachments/", {
+        self.assertEqual(self.edit_post(self.url + "attachments/", {
             "revision": "0", "file": SimpleUploadedFile("stale.pdf", b"pdf"),
         }, format="multipart").status_code, 409)
         self.assertEqual(ScopeStatementEvidence.objects.count(), 1)

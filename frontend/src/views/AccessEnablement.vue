@@ -5,13 +5,14 @@
       <div v-if="error" class="pa-feedback pa-feedback--error" role="alert">{{ error }} <button v-if="!record" class="pa-text-button" @click="load">Retry</button></div>
       <div v-if="success" class="pa-feedback pa-feedback--success" role="status">{{ success }}</div>
       <template v-if="record && !loading">
+        <ProjectEditSessionBar :session="session" />
         <header class="pa-hero">
           <div class="pa-heading">
             <div><p class="pa-eyebrow">Initiate / Operational readiness</p><h1>Access &amp; Enablement</h1><span class="pa-status" :class="`pa-status--${record.status}`">{{ record.status.replaceAll('_', ' ') }}</span></div>
             <div class="pa-actions">
               <mc-button appearance="neutral" variant="outlined" label="Export" :disabled="!!busy" @click="exportData" />
-              <mc-button v-if="!record.frozen" appearance="neutral" variant="outlined" label="Save draft" :disabled="!!busy || (!record.permissions.edit && !record.permissions.it)" @click="save()" />
-              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Submit for confirmation" :disabled="!!busy || !ready" @click="save('submit')" />
+              <mc-button v-if="!record.frozen" appearance="neutral" variant="outlined" label="Save draft" :disabled="!editable || (!record.permissions.edit && !record.permissions.it)" @click="save()" />
+              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Submit for confirmation" :disabled="!editable || !ready" @click="save('submit')" />
             </div>
           </div>
           <div class="pa-project-meta"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span><span>{{ dirty ? 'Unsaved changes' : record.updatedAt ? `Last saved ${dateTime(record.updatedAt)}` : 'Not yet saved' }}</span></div>
@@ -65,11 +66,11 @@
           <label class="pa-field">IT confirmation comment<textarea v-model="confirmationComment" rows="2" maxlength="2000" :disabled="!editable || !record.permissions.it" /></label>
           <div class="pa-section-heading">
             <p v-if="record.itConfirmation.at">Confirmer: <strong>{{ record.itConfirmation.by }}</strong> · {{ dateTime(record.itConfirmation.at) }}<br />{{ record.itConfirmation.comment }}</p><p v-else>No IT readiness confirmation recorded.</p>
-            <div class="pa-actions"><a v-if="record.itContacts.length" class="pa-link" :href="itUpdateLink">Request IT update (email draft)</a><span v-else class="pa-note">Assign and lock GSC leaders in Stakeholder Registration to request an IT update.</span><mc-button v-if="record.permissions.it && !record.frozen" appearance="primary" label="Confirm IT readiness" :disabled="!!busy || population === null || itComplete !== 5" @click="save('confirm_it', { confirmationComment })" /></div>
+            <div class="pa-actions"><a v-if="record.itContacts.length" class="pa-link" :href="itUpdateLink">Request IT update (email draft)</a><span v-else class="pa-note">Assign and lock GSC leaders in Stakeholder Registration to request an IT update.</span><mc-button v-if="record.permissions.it && !record.frozen" appearance="primary" label="Confirm IT readiness" :disabled="!editable || population === null || itComplete !== 5" @click="confirmIt" /></div>
           </div>
         </section>
         <section v-if="record.frozen && record.permissions.edit" class="pa-panel">
-          <h2>Reopen for revision</h2><label class="pa-field">Reason<textarea v-model="reason" maxlength="2000" rows="2" /></label><mc-button appearance="neutral" variant="outlined" label="Reopen" :disabled="!!busy || !reason.trim()" @click="reopen" />
+          <h2>Reopen for revision</h2><label class="pa-field">Reason<textarea v-model="reason" maxlength="2000" rows="2" :disabled="!leaseCanEdit || !!busy" /></label><mc-button appearance="neutral" variant="outlined" label="Reopen" :disabled="!leaseCanEdit || !!busy || !reason.trim()" @click="reopen" />
         </section>
         <details class="pa-audit"><summary>Audit history · {{ record.auditLog.length }} events</summary><div class="pa-scroll"><table class="pa-table"><thead><tr><th>Revision</th><th>Action</th><th>User</th><th>Timestamp</th><th>Reason</th></tr></thead><tbody><tr v-for="entry in [...record.auditLog].reverse()" :key="entry.revision"><td>{{ entry.revision }}</td><td>{{ entry.action }}</td><td>{{ entry.by }}</td><td>{{ dateTime(entry.at) }}</td><td>{{ entry.reason }}</td></tr></tbody></table></div></details>
       </template>
@@ -80,15 +81,20 @@
 <script setup>
 import { computed, ref } from 'vue'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 import { useProjectArtefact } from '../composables/useProjectArtefact.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { exportArtefact } from '../utils/projectArtefactExport.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '../styles/projectArtefacts.css'
 
-const { record, projectId, backTo, loading, busy, error, success, dirty, editable, load, save } = useProjectArtefact('access-enablement')
 const reason = ref('')
 const confirmationComment = ref('')
+const { record, projectId, backTo, loading, busy, error, success, dirty, editable, load, save, session } = useProjectArtefact('access-enablement', {
+  extraDirty: () => Boolean(reason.value.trim() || confirmationComment.value.trim()),
+  resetLocal: () => { reason.value = ''; confirmationComment.value = '' },
+})
+const leaseCanEdit = session.canEdit
 const population = computed(() => record.value?.source.population ?? null)
 const canEdit = computed(() => editable.value && record.value.permissions.edit)
 const secured = computed(() => record.value?.systems.filter(line => line.isSecured).length || 0)
@@ -148,6 +154,9 @@ function reminderLink(barrier) {
 }
 async function reopen() {
   if (await save('reopen', { reason: reason.value })) reason.value = ''
+}
+async function confirmIt() {
+  if (await save('confirm_it', { confirmationComment: confirmationComment.value })) confirmationComment.value = ''
 }
 function exportData() {
   error.value = ''

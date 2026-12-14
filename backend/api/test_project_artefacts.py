@@ -15,9 +15,10 @@ from api.models import (
 )
 from api.services.business_case import build_business_case
 from api.services.project_artefacts import IT_ITEMS
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class ProjectArtefactTests(TestCase):
+class ProjectArtefactTests(PageEditTestMixin, TestCase):
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="ARTEFACT-TEST", requestor="owner@example.com",
@@ -62,7 +63,7 @@ class ProjectArtefactTests(TestCase):
             if key in data:
                 payload[key] = deepcopy(data[key])
         payload.update(changes)
-        return self.client.post(self.base + kind + "/", payload, format="json")
+        return self.edit_post(self.base + kind + "/", payload, page=kind)
 
     def resource(self, efficiency=False):
         return {
@@ -436,11 +437,11 @@ class ProjectArtefactTests(TestCase):
     def test_stale_revision_and_scope_versions_are_rejected(self):
         for kind in ("resources", "access-enablement"):
             data = self.get(kind).data
-            response = self.client.post(self.base + kind + "/", {
+            response = self.edit_post(self.base + kind + "/", {
                 "revision": 99, "sourceVersion": data["source"]["version"],
-            }, format="json")
+            }, page=kind)
             self.assertEqual(response.status_code, 409)
-            response = self.client.post(self.base + kind + "/", {"revision": 0, "sourceVersion": "stale"}, format="json")
+            response = self.edit_post(self.base + kind + "/", {"revision": 0, "sourceVersion": "stale"}, page=kind)
             self.assertEqual(response.status_code, 409)
         self.assertFalse(ProjectResources.objects.exists())
         self.assertFalse(AccessEnablement.objects.exists())

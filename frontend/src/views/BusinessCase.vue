@@ -20,7 +20,7 @@
             </details>
             <mc-button appearance="neutral" variant="outlined" fit="medium" label="Save draft" :loading="pending" :disabled="!editable || blocked" @click="persist('save')" />
             <mc-button appearance="primary" fit="medium" label="Complete / submit" :disabled="!record.canSubmit || !editable || blocked || dirty || record.reviewRequired || record.sourceChanged" @click="persist('submit')" />
-            <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="medium" label="Unlock" :disabled="blocked" @click="showUnlock = !showUnlock" />
+            <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="medium" label="Unlock" :disabled="blocked || !leaseCanEdit" @click="showUnlock = !showUnlock" />
           </div>
         </div>
         <div class="bc-hero-meta">
@@ -30,10 +30,11 @@
           <span aria-live="polite">Revision {{ record.revision }} · {{ dirty ? 'Unsaved changes' : record.saved ? 'Saved' : 'Not yet saved' }}</span>
           <span v-if="record.updatedAt" class="bc-updated">Updated {{ date(record.updatedAt) }} · {{ record.updatedBy || '—' }}</span>
         </div>
+        <ProjectEditSessionBar :session="session" />
         <form v-if="record.canUnlock && showUnlock" class="bc-no-print" @submit.prevent="unlock">
           <p class="bc-note">Unlocking resets the current approval. Previous decisions remain in the history.</p>
-          <label>Unlock reason<textarea v-model="unlockReason" :disabled="blocked" required rows="2" /></label>
-          <mc-button type="submit" appearance="neutral" variant="outlined" fit="medium" label="Confirm unlock" :disabled="blocked || !unlockReason.trim()" />
+          <label>Unlock reason<textarea v-model="unlockReason" :disabled="blocked || !leaseCanEdit" required rows="2" /></label>
+          <mc-button type="submit" appearance="neutral" variant="outlined" fit="medium" label="Confirm unlock" :disabled="blocked || !leaseCanEdit || !unlockReason.trim()" />
           <mc-button type="button" appearance="neutral" variant="plain" fit="medium" label="Cancel" :disabled="blocked" @click="cancelUnlock" />
         </form>
       </header>
@@ -44,7 +45,7 @@
         <a href="#bc-decision"><span><mc-icon icon="mi-clipboard-check" size="20" /></span> Justification &amp; approval</a>
       </nav>
       <p v-if="record.locked" class="bc-note">This record is locked. An assigned Migration Manager or Super Admin can unlock it with a reason.</p>
-      <p v-else-if="!editable" class="bc-note">This record is read-only for your role.</p>
+      <p v-else-if="!record.canEdit" class="bc-note">This record is read-only for your role.</p>
       <p v-if="dirty" class="bc-note bc-no-print">Save / refresh your changes before Complete / submit. The displayed financial result is the last server calculation.</p>
 
       <section class="bc-section" :class="{ 'bc-section--editing': editIntake }" aria-labelledby="bc-overview">
@@ -181,6 +182,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import BusinessCaseDetails from '../components/BusinessCaseDetails.vue'
 import BusinessCaseFinancialInputs from '../components/BusinessCaseFinancialInputs.vue'
 import BusinessCaseFinancials from '../components/BusinessCaseFinancials.vue'
@@ -207,7 +210,7 @@ import { functions, getProductsForFunction } from '../data/functionProductMappin
 import { customLocationStrategyOptions, getDefaultLocationStrategiesForAreas } from '../data/areaLocationStrategyMapping'
 
 const route = useRoute()
-const { record, details, financialInputs, loading, pending, error, success, dirty: ownedDirty, load, save } = useBusinessCase()
+const { record, details, financialInputs, loading, pending, error, success, dirty: ownedDirty, load, save } = useBusinessCase((...args) => session.write(...args))
 const editIntake = ref(false)
 const intakeDraft = ref({})
 const intakeBaseline = ref('')
@@ -221,9 +224,11 @@ const showUnlock = ref(false)
 const canManageCostRates = ref(false)
 const costRatesAccessChecked = ref(false)
 const blocked = computed(() => loading.value || pending.value)
-const editable = computed(() => !!record.value?.canEdit)
+const editable = computed(() => leaseCanEdit.value && !!record.value?.canEdit)
 const dirty = computed(() => ownedDirty.value || (editIntake.value && JSON.stringify(intakeDraft.value) !== intakeBaseline.value) || !!unlockReason.value.trim())
 const { canLeave } = useUnsavedChanges(dirty, blocked)
+const session = useArtefactEditSession('business-case', { reload: loadProject, dirty, pending: blocked })
+const leaseCanEdit = session.canEdit
 const backTo = computed(() => `/toll-gates?project=${route.query.project || route.params.id}`)
 const readOnlySubmitted = computed(() => !!record.value?.locked)
 const approvalLabel = computed(() => {
@@ -255,7 +260,7 @@ const submissionBlockers = computed(() => {
   if (readOnlySubmitted.value) {
     return blockers
   }
-  if (!editable.value) blockers.push('You do not have permission to submit this Business Case.')
+  if (!current.canSubmit) blockers.push('You do not have permission to submit this Business Case.')
   if (scope.reviewRequired) {
     blockers.push('The Scope Statement is out of date because the Intake source data changed. Review the updated information and lock Scope again before submitting the Business Case.')
   } else if (current.sourceChanged || current.reviewRequired) {
@@ -418,7 +423,9 @@ async function loadProject() {
     editIntake.value = false
     cancelUnlock()
     resetIntake()
+    return true
   }
+  return false
 }
 async function reload() {
   if (canLeave()) await loadProject()
@@ -439,7 +446,7 @@ function cancelUnlock() {
   unlockReason.value = ''
 }
 async function unlock() {
-  if (!record.value?.canUnlock || !unlockReason.value.trim() || blocked.value) return
+  if (!leaseCanEdit.value || !record.value?.canUnlock || !unlockReason.value.trim() || blocked.value) return
   if (await save('unlock', { reason: unlockReason.value.trim() })) cancelUnlock()
 }
 function sourceValue(value) {

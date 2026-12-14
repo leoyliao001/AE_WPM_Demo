@@ -12,6 +12,7 @@ from api.services.business_impact_analysis import (
     effective_questionnaire, empty_questionnaire, normalize_questionnaire,
 )
 from api.services.project_artefacts import text
+from api.services.project_page_edit_lease import require_write
 
 
 def stored_comments(project, processes):
@@ -73,6 +74,8 @@ def business_impact_analysis(request, project_id):
         process = next((item for item in source["processes"] if item["id"] == payload.get("processId")), None)
         if process is None:
             return Response({"error": "Select an active process."}, status=400)
+        if blocked := require_write(request, project, "business-impact-analysis", email):
+            return blocked
         if action == "save_comment":
             # Anyone who can view the questionnaire may leave a free-text comment, in any status.
             role = payload.get("commentRole", "general")

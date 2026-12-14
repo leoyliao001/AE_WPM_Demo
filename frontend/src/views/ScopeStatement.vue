@@ -14,6 +14,7 @@
       </div>
 
       <template v-else>
+        <ProjectEditSessionBar :session="session" />
         <header class="scope-hero">
           <div class="scope-hero__top">
             <div class="scope-heading">
@@ -32,7 +33,7 @@
                 {{ busy ? 'Saving changes...' : dirty ? 'Unsaved changes' : statement.saved ? 'All changes saved' : 'Not yet saved' }}
               </span>
               <div class="hero-actions__buttons">
-                <mc-button v-if="canManage" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock' : 'Lock'" :disabled="isBusy" @click="pageLocked ? openUnlockDialog() : saveData('lock')" />
+                <mc-button v-if="canManage" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock' : 'Lock'" :disabled="isBusy || !leaseCanEdit" @click="pageLocked ? openUnlockDialog() : saveData('lock')" />
                 <PermissionsRulesHelp title="Scope Statement">
                   <section>
                     <h3>Who can view and edit?</h3>
@@ -317,12 +318,12 @@
           <p>Enter a reason to unlock this Scope Statement. Existing values and attachments are preserved.</p>
           <label class="scope-reopen-dialog__field">
             <span>Unlock reason <span aria-hidden="true">*</span></span>
-            <textarea v-model="revisionReason" :disabled="isBusy" maxlength="2000" rows="4" required />
+            <textarea v-model="revisionReason" :disabled="isBusy || !leaseCanEdit" maxlength="2000" rows="4" required />
           </label>
           <p v-if="reopenError" class="scope-reopen-dialog__error" role="alert">{{ reopenError }}</p>
           <div class="scope-reopen-dialog__actions">
             <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="isBusy" @click="closeReopenDialog" />
-            <mc-button type="button" appearance="primary" label="Unlock" :disabled="!canManage || isBusy || !revisionReason.trim()" :loading="busy === 'unlock'" @click="unlockScope" />
+            <mc-button type="button" appearance="primary" label="Unlock" :disabled="!leaseCanEdit || !canManage || isBusy || !revisionReason.trim()" :loading="busy === 'unlock'" @click="unlockScope" />
           </div>
         </mc-dialog>
       </template>
@@ -335,6 +336,8 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import PermissionsRulesHelp from '../components/PermissionsRulesHelp.vue'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
@@ -364,8 +367,8 @@ const savedSnapshot = ref('')
 const isBusy = computed(() => Boolean(busy.value))
 const canManage = computed(() => Boolean(statement.value?.canEdit))
 const pageLocked = computed(() => Boolean(statement.value?.pageLocked))
-const canEdit = computed(() => canManage.value && !pageLocked.value)
-const canEditMigratableFte = computed(() => Boolean(statement.value?.canEditMigratableFte) && !pageLocked.value)
+const canEdit = computed(() => leaseCanEdit.value && canManage.value && !pageLocked.value)
+const canEditMigratableFte = computed(() => leaseCanEdit.value && Boolean(statement.value?.canEditMigratableFte) && !pageLocked.value)
 const canSave = computed(() => canEdit.value || canEditMigratableFte.value)
 const ambition = computed(() => Number(statement.value?.ambitionFte || 0))
 const opportunityAssessmentFte = computed(() => {
@@ -433,7 +436,10 @@ const submissionReminder = computed(() => {
   }
   return { title: 'Before locking Scope', messages }
 })
-useUnsavedChanges(dirty, computed(() => isBusy.value || loading.value))
+const sessionPending = computed(() => isBusy.value || loading.value)
+useUnsavedChanges(dirty, sessionPending)
+const session = useArtefactEditSession('scope-statement', { reload: loadData, dirty, pending: sessionPending })
+const leaseCanEdit = session.canEdit
 
 function validNumber(value, whole = false) {
   return value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value)) &&
@@ -543,13 +549,13 @@ function errorMessage(caught, fallback) {
 }
 
 async function unlockScope() {
-  if (!canManage.value || !pageLocked.value || isBusy.value || !revisionReason.value.trim()) return
+  if (!leaseCanEdit.value || !canManage.value || !pageLocked.value || isBusy.value || !revisionReason.value.trim()) return
   busy.value = 'unlock'
   error.value = ''
   reopenError.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/scope-statement/save/`, {
+    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/scope-statement/save/`, {
       action: 'unlock', revision: statement.value.revision, reason: revisionReason.value.trim()
     })
     applyResponse(data)
@@ -587,14 +593,17 @@ async function loadData() {
   try {
     const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/scope-statement/`)
     if (id === projectId.value) applyResponse(data)
+    return id === projectId.value
   } catch (caught) {
     if (id === projectId.value) error.value = errorMessage(caught, 'Unable to load Scope Statement. Please try again.')
+    return false
   } finally {
     if (id === projectId.value) loading.value = false
   }
 }
 
 async function persist(action, extra = {}) {
+  if (!leaseCanEdit.value) return false
   if (migratableFte.value !== '' && !validNumber(migratableFte.value, true)) {
     error.value = 'Migratable FTE must be a non-negative whole number.'
     return false
@@ -632,7 +641,7 @@ async function persist(action, extra = {}) {
       })),
     })
   }
-  const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/scope-statement/save/`, payload)
+  const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/scope-statement/save/`, payload)
   applyResponse(data)
   return true
 }
@@ -674,7 +683,7 @@ async function uploadEvidence(event) {
     const form = new FormData()
     form.append('file', file)
     form.append('revision', String(statement.value.revision))
-    const { data } = await axios.post(`/api/migration-dashboard/projects/${projectId.value}/scope-statement/attachments/`, form)
+    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/scope-statement/attachments/`, form)
     applyResponse(data)
     success.value = 'Attachement uploaded for the whole headcount agreement.'
   } catch (caught) {

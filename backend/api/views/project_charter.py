@@ -7,6 +7,7 @@ from api.models import MigrationIntakeSubmission, ProjectCharter, ProjectCharter
 from api.permissions.attributes_access import can_access_table, get_request_email, is_super_admin, normalize_email, require_attributes_access
 from api.services.project_artefacts import migration_manager_emails
 from api.services.project_charter import DELIVERABLES, SIGNOFF_ROLES, build_charter_sources
+from api.services.project_page_edit_lease import check_external_write, require_write
 
 
 def _permissions(project, email):
@@ -116,6 +117,8 @@ def save_project_charter(request, project_id):
                     raise ValueError("An unlock reason is required.")
             except ValueError as exc:
                 return Response({"error": str(exc)}, status=400)
+            if blocked := require_write(request, project, "project-charter", email):
+                return blocked
             charter.locked_at = None
             charter.locked_by = ""
             charter.locked_snapshot = {}
@@ -133,6 +136,8 @@ def save_project_charter(request, project_id):
             return Response({"error": "You do not have permission to edit this charter."}, status=403)
         if action == "submit" and not permissions["submit"]:
             return Response({"error": "Only the original requestor can submit this charter."}, status=403)
+        if blocked := require_write(request, project, "project-charter", email):
+            return blocked
         sources, fingerprint = build_charter_sources(project)
         if request.data.get("sourceVersion") != fingerprint:
             return Response({"error": "Source data has changed. Reload and review it before saving or submitting."}, status=409)
@@ -230,6 +235,8 @@ def delete_project_charter(request, project_id):
             return Response({"error": "This charter has changed. Reload before deleting."}, status=409)
         if charter.locked_at:
             return Response({"error": "Unlock this charter before deleting it."}, status=409)
+        if blocked := check_external_write(request, project, "project-charter", request.attributes_email, "admin_delete"):
+            return blocked
         ProjectCharterAuditArchive.objects.update_or_create(
             project=project,
             defaults={"audit_log": charter.audit_log, "last_revision": charter.revision},

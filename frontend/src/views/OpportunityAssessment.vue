@@ -1,12 +1,13 @@
 <template>
   <section class="oa-page">
+    <ProjectEditSessionBar v-if="documentSource" :session="session" />
     <div v-if="loading || saving" class="oa-status" role="status">{{ saving ? 'Saving assessment…' : 'Loading opportunity assessment…' }}</div>
     <div v-if="lockFeedback" class="oa-error" role="alert">{{ lockFeedback }}</div>
     <div v-if="error" class="oa-error" role="alert">
       <p>{{ error }}</p>
       <button type="button" @click="loadAssessment().catch(() => {})">Retry</button>
     </div>
-    <iframe v-if="documentSource" ref="scopeFrame" :key="frameKey" :srcdoc="documentSource" title="Opportunity Assessment task-level scoping" class="oa-frame" />
+    <iframe v-if="documentSource" ref="scopeFrame" :key="frameKey" :srcdoc="documentSource" title="Opportunity Assessment task-level scoping" class="oa-frame" @load="syncFrameSession" />
     <mc-dialog
       :open="deleteGroupOpen"
       heading="Delete country group?"
@@ -33,6 +34,7 @@
         variant="filled"
         fit="medium"
         label="Delete group"
+        :disabled="!leaseCanEdit"
         @click="closeDeleteGroup(true)"
       />
     </mc-dialog>
@@ -66,6 +68,7 @@
         variant="filled"
         fit="medium"
         label="Continue"
+        :disabled="!leaseCanEdit"
         @click="closeModeSwitch(true)"
       />
     </mc-dialog>
@@ -96,6 +99,7 @@
         variant="filled"
         fit="medium"
         label="Restore defaults"
+        :disabled="!leaseCanEdit"
         @click="closeRestoreCatalogue(true)"
       />
     </mc-dialog>
@@ -111,7 +115,7 @@
         <p>Explain why this submitted Opportunity Assessment needs to be reopened.</p>
         <label class="oa-dialog-label">
           Unlock reason
-          <textarea v-model="unlockReason" rows="4" maxlength="2000" placeholder="Enter the reason for reopening..." />
+          <textarea v-model="unlockReason" rows="4" maxlength="2000" placeholder="Enter the reason for reopening..." :disabled="!leaseCanEdit" />
         </label>
       </div>
       <mc-button
@@ -128,7 +132,7 @@
         variant="filled"
         fit="medium"
         label="Unlock"
-        :disabled="!unlockReason.trim()"
+        :disabled="!leaseCanEdit || !unlockReason.trim()"
         @click="closeUnlockReason(true)"
       />
     </mc-dialog>
@@ -137,7 +141,9 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
@@ -264,6 +270,7 @@ ${oaCsvSource}
 function requestParent(action,payload){return new Promise((resolve,reject)=>{const id=++requestSeq;requests.set(id,{resolve,reject});parent.postMessage({type:"oa-scope-request",id,action,payload},HOST_ORIGIN)})}
 addEventListener("message",event=>{if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-scope-response")return;const pending=requests.get(event.data.id);if(!pending)return;requests.delete(event.data.id);event.data.error?pending.reject(new Error(event.data.error)):pending.resolve(event.data.data)});
 const OA_LOCKED=Boolean(window.OA_CONFIG.lockedAt);
+let sessionEditable=false;
 const oaLockButton=$("lock");
 if(oaLockButton){
   const permissions=window.OA_CONFIG.permissions||{};
@@ -277,15 +284,22 @@ addEventListener("message",event=>{
   if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-state-request")return;
   parent.postMessage({type:"oa-state-response",id:event.data.id,state:S},HOST_ORIGIN);
 });
+const viewingControls="#reload,#visibleRows,#tplBtn,#expBtn,#csvFeedbackClose,.gfilters button,.gfilters input,.gfilters select,.ctab";
 function enforceAssessmentLock(){
-  if(!OA_LOCKED)return;
-  document.querySelectorAll("button,input,select,textarea").forEach(control=>{
-    if(["reload","lock","visibleRows","tplBtn","expBtn","csvFeedbackClose"].includes(control.id))return;
-    control.disabled=true;
-    control.setAttribute("aria-disabled","true");
+  const readOnly=OA_LOCKED||!sessionEditable||!window.OA_CONFIG.permissions?.edit;
+  document.querySelectorAll("button,input,select,textarea,.mcard,.ctabx").forEach(control=>{
+    const blocked=control.id==="lock"?!sessionEditable:readOnly&&!control.matches(viewingControls);
+    control.toggleAttribute("inert",blocked);
+    if(blocked)control.setAttribute("aria-disabled","true");
+    else control.removeAttribute("aria-disabled");
   });
-  document.querySelectorAll(".mcard,.ctab,.ctabx").forEach(control=>control.setAttribute("aria-disabled","true"));
 }
+addEventListener("message",event=>{
+  if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-edit-session")return;
+  sessionEditable=event.data.editable===true;
+  enforceAssessmentLock();
+});
+new MutationObserver(enforceAssessmentLock).observe(document.body,{childList:true,subtree:true});
 const CATALOGUE_COUNTRIES=[...(window.OA_CONFIG.intake.catalogue_countries?.length?window.OA_CONFIG.intake.catalogue_countries:INTAKE.countries||[])];
 const SELECTED_CATALOGUE_PRODUCTS=new Set((INTAKE.catalogue_products?.length?INTAKE.catalogue_products:INTAKE.products?.length?INTAKE.products:[INTAKE.product]).map(product=>String(product||"").replace(/^General\s+/i,"").trim()).filter(Boolean));
 const baseRender=render;
@@ -485,10 +499,11 @@ $("tplBtn").onclick=()=>{
 };
 $("file").onchange=event=>{
   const file=event.target.files[0];if(!file)return;
-  if(OA_LOCKED){event.target.value="";return toast("Unlock the assessment before uploading")}
+  if(OA_LOCKED||!sessionEditable){event.target.value="";return toast("Start an edit session and unlock the assessment before uploading")}
   const reader=new FileReader();
   reader.onload=()=>{
     try{
+      if(OA_LOCKED||!sessionEditable)return;
       const result=OACsv.prepareUpload(String(reader.result),{mode,migrationId:MIGRATION_ID,catalogue:CAT,groups:catalogueGroups(),tasks:S.task,countries:COUNTRIES,locations:LOCATIONS,columns:COLS,editFields:EDIT,rowFromCat,seq:S.seq});
       result.updates.forEach(({target,values})=>Object.assign(target,values));
       S.task.push(...result.additions);S.seq=result.nextSeq;
@@ -606,7 +621,7 @@ function openUnlockReason() {
 }
 
 async function submitLockAction(action, reason = '') {
-  if (saving.value) return
+  if (!session.canEdit.value || saving.value) return
   saving.value = true
   error.value = ''
   lockFeedback.value = ''
@@ -618,7 +633,7 @@ async function submitLockAction(action, reason = '') {
     }
     if (action === 'unlock') payload.reason = reason
     if (action === 'lock') payload.state = await getFrameState()
-    const { data } = await axios.post(endpoint.value, payload)
+    const { data } = await session.write('post', endpoint.value, payload)
     revision = data.revision
     assessmentLocked.value = Boolean(data.lockedAt)
     assessmentLockedBy.value = data.lockedBy || ''
@@ -671,7 +686,11 @@ async function loadAssessment() {
   lockFeedback.value = ''
   try {
     const { data } = await axios.get(endpoint.value)
-    if (sequence !== loadSequence) return
+    if (sequence !== loadSequence) return false
+    closeDeleteGroup(false)
+    closeModeSwitch(false)
+    closeRestoreCatalogue(false)
+    closeUnlockReason(false)
     revision = data.revision
     assessmentMigrationRequestId.value = data.migration_request_id || ''
     assessmentLocked.value = Boolean(data.lockedAt)
@@ -682,9 +701,10 @@ async function loadAssessment() {
     dirty.value = false
     documentSource.value = buildDocument(data)
     frameKey.value += 1
+    return true
   } catch (failure) {
     if (sequence === loadSequence) error.value = failure.response?.data?.error || 'Unable to load opportunity assessment.'
-    throw failure
+    return false
   } finally {
     if (sequence === loadSequence) loading.value = false
   }
@@ -694,6 +714,7 @@ async function onMessage(event) {
   if (event.source !== scopeFrame.value?.contentWindow || event.origin !== location.origin) return
   const message = event.data
   if (message?.type === 'oa-lock-click') {
+    if (!leaseCanEdit.value) return
     if (assessmentLocked.value) openUnlockReason()
     else void submitLockAction('lock')
     return
@@ -704,6 +725,11 @@ async function onMessage(event) {
   }
   if (message?.type !== 'oa-scope-request') return
   const target = event.source
+  const readOnly = ['fpo-catalogue-refresh', 'reload', 'back'].includes(message.action)
+  if (!readOnly && (!session.canEdit.value || assessmentLocked.value || !assessmentLockPermissions.value.edit || saving.value)) {
+    target.postMessage({ type: 'oa-scope-response', id: message.id, error: 'Start an edit session before changing the assessment.' }, location.origin)
+    return
+  }
   if (message.action === 'confirm-delete-catalogue-group') {
     openDeleteGroup({ ...message, target })
     return
@@ -716,18 +742,17 @@ async function onMessage(event) {
     openRestoreCatalogue({ ...message, target })
     return
   }
+  if (!readOnly) saving.value = true
   try {
     let data
     if (message.action === 'save') {
-      if (saving.value) throw new Error('A save is already in progress.')
-      saving.value = true
-      const response = await axios.post(endpoint.value, { ...message.payload, revision })
+      const response = await session.write('post', endpoint.value, { ...message.payload, revision })
       revision = response.data.revision
       data = response.data
       assessmentBlockers.value = data.blockers || []
       lockFeedback.value = ''
     } else if (message.action === 'fpo-catalogue-request') {
-      const response = await axios.post(
+      const response = await session.write('post',
         `/api/migration-dashboard/projects/${route.params.id}/opportunity-assessment/catalogue-requests/`,
         message.payload
       )
@@ -737,13 +762,13 @@ async function onMessage(event) {
       data = { catalogue_requests: response.data.catalogue_requests || [], catalogue_additions: response.data.catalogue_additions || [] }
     } else if (message.action === 'fpo-catalogue-acknowledge') {
       const { request_id, ...payload } = message.payload
-      const response = await axios.post(
+      const response = await session.write('post',
         `/api/migration-dashboard/projects/${route.params.id}/opportunity-assessment/catalogue-requests/${request_id}/acknowledge/`,
         payload
       )
       data = response.data
     } else if (message.action === 'reload') {
-      await loadAssessment()
+      if (saving.value || !await loadAssessment()) throw new Error('Unable to reload the assessment.')
     } else if (message.action === 'back') {
       await router.push(backTo.value)
     } else {
@@ -753,7 +778,7 @@ async function onMessage(event) {
   } catch (failure) {
     target.postMessage({ type: 'oa-scope-response', id: message.id, error: failure.response?.data?.error || failure.message || 'Unable to save. Your changes have been kept.' }, location.origin)
   } finally {
-    saving.value = false
+    if (!readOnly) saving.value = false
   }
 }
 
@@ -765,6 +790,17 @@ function beforeUnload(event) {
 }
 
 onBeforeRouteLeave(() => !saving.value && (!dirty.value || window.confirm('Discard unsaved assessment changes?')))
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || (!saving.value && (!dirty.value || window.confirm('Discard unsaved assessment changes?'))))
+const session = useArtefactEditSession('opportunity-assessment', {
+  reload: loadAssessment,
+  dirty: computed(() => dirty.value || Boolean(unlockReason.value.trim())),
+  pending: computed(() => saving.value || loading.value),
+})
+const leaseCanEdit = session.canEdit
+function syncFrameSession() {
+  scopeFrame.value?.contentWindow?.postMessage({ type: 'oa-edit-session', editable: session.canEdit.value }, location.origin)
+}
+watch(session.canEdit, syncFrameSession)
 onMounted(() => {
   window.addEventListener('message', onMessage)
   window.addEventListener('beforeunload', beforeUnload)

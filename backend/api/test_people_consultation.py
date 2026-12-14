@@ -12,9 +12,12 @@ from api.models import (
     StakeholderRegistration,
     UserNameList,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class PeopleConsultationTests(TestCase):
+class PeopleConsultationTests(PageEditTestMixin, TestCase):
+    edit_page = "people-consultation-compliance"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="PEOPLE-TEST",
@@ -41,7 +44,7 @@ class PeopleConsultationTests(TestCase):
         return response.data
 
     def post_checklist(self, data):
-        return self.client.post(self.url, data, format="json")
+        return self.edit_post(self.url, data)
 
     def test_initial_catalogue_and_project_access(self):
         data = self.get_checklist()
@@ -206,7 +209,7 @@ class PeopleConsultationTests(TestCase):
         self.addCleanup(settings_override.disable)
         item = self.get_checklist()["items"][0]
         upload_url = f"{self.url}evidence/{item['pk']}/"
-        response = self.client.post(
+        response = self.edit_post(
             upload_url,
             {"file": SimpleUploadedFile(
                 "notice.pdf", b"%PDF-1.4 evidence", content_type="application/pdf"
@@ -233,7 +236,7 @@ class PeopleConsultationTests(TestCase):
             result = self.post_checklist({"revision": revision, "action": action, "items": data["items"]})
             self.assertEqual(result.status_code, 409, action)
         item = response.data["items"][0]
-        result = self.client.post(
+        result = self.edit_post(
             f"{self.url}evidence/{item['pk']}/",
             {"revision": revision, "file": SimpleUploadedFile("file.pdf", b"evidence")},
             format="multipart",

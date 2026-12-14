@@ -122,10 +122,13 @@ test('both buttons export all rows regardless of filtering or selection and rema
   ]
   const tasks = [row(0, 'one'), row(2, 'two')]
   const controls = ['tplBtn', 'expBtn', 'upBtn', 'save'].map(id => ({
-    id, disabled: false, setAttribute() {},
+    id, inert: false, setAttribute() {}, removeAttribute() {},
+    matches(selector) { return selector.split(',').includes(`#${id}`) },
+    toggleAttribute(name, value) { this[name] = value },
   }))
   const context = vm.createContext({
-    OACsv: csv, mode: 'task', OA_LOCKED: true, CAT: catalogue, S: { task: tasks, seq: 1 },
+    OACsv: csv, mode: 'task', OA_LOCKED: true, sessionEditable: false, CAT: catalogue, S: { task: tasks, seq: 1 },
+    window: { OA_CONFIG: { permissions: { edit: true } } },
     MIGRATION_ID: 'PROJECT', PRODUCTIVE_HRS: 140, COLS: columns, EDIT: editFields,
     COUNTRIES: ['China', 'Japan'], LOCATIONS: locations, dirty: false,
     $: id => elements[id] ||= { hidden: true },
@@ -144,11 +147,19 @@ test('both buttons export all rows regardless of filtering or selection and rema
     }
   }
   const lock = view.match(/function enforceAssessmentLock\(\)\{[\s\S]*?\n\}/)[0]
-  vm.runInContext(`${lock}\nenforceAssessmentLock()`, context)
-  assert.equal(controls[0].disabled, false)
-  assert.equal(controls[1].disabled, false)
-  assert.equal(controls[2].disabled, true)
-  assert.equal(controls[3].disabled, true)
+  const viewing = view.match(/const viewingControls=.*;/)[0]
+  vm.runInContext(`${viewing}\n${lock}\nenforceAssessmentLock()`, context)
+  assert.deepEqual(controls.map(control => control.inert), [false, false, true, true])
+  context.OA_LOCKED = false
+  vm.runInContext('enforceAssessmentLock()', context)
+  assert.deepEqual(controls.map(control => control.inert), [false, false, true, true])
+  context.sessionEditable = true
+  vm.runInContext('enforceAssessmentLock()', context)
+  assert.deepEqual(controls.map(control => control.inert), [false, false, false, false])
+  context.sessionEditable = false
+  vm.runInContext('enforceAssessmentLock()', context)
+  assert.equal(controls[3].inert, true)
+  assert.equal(context.S.task, tasks)
 })
 
 test('the generated iframe document contains a valid integrated script and feedback panel', () => {

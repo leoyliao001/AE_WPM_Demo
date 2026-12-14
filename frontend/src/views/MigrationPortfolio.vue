@@ -387,6 +387,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
+import { withEditSessionOverride } from '../utils/editSessionOverride.js'
 import '@maersk-global/mds-components-core/mc-icon'
 import PageShell from '../components/PageShell.vue'
 import { overallProgress } from '../utils/migrationDashboardProgress.js'
@@ -705,10 +706,11 @@ async function saveManagers(project) {
   saving.value = true
   editError.value = ''
   try {
-    await axios.post(`/api/migration-dashboard/projects/${project.id}/stakeholder-registration/portfolio-managers/`, {
+    await withEditSessionOverride(extra => axios.post(`/api/migration-dashboard/projects/${project.id}/stakeholder-registration/portfolio-managers/`, {
       managerEmails: selectedManagers.value,
-      revision: project.stakeholderRevision
-    })
+      revision: project.stakeholderRevision,
+      ...extra,
+    }))
     editingId.value = null
     await loadProjects()
   } catch (error) {

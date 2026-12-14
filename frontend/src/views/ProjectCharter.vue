@@ -5,6 +5,7 @@
     <p v-if="error" class="charter-error" role="alert">{{ error }}</p>
     <p v-if="success" class="charter-success" role="status">{{ success }}</p>
     <template v-if="charter && !loading">
+      <ProjectEditSessionBar :session="session" />
       <header class="charter-toolbar">
         <div>
           <strong>{{ charter.projectName }}</strong>
@@ -14,14 +15,14 @@
         </div>
         <div class="charter-toolbar-actions">
           <button type="button" :disabled="busy" @click="reload">Reload latest</button>
-          <button v-if="charter.canEdit" type="button" :disabled="busy" @click="save('save')">Save draft</button>
-          <button v-if="charter.canSubmit" type="button" class="charter-primary" :disabled="busy" @click="submit">Submit</button>
-          <button v-if="charter.canUnlock" type="button" :disabled="busy" @click="showUnlock = !showUnlock">Unlock</button>
+          <button v-if="charter.canEdit" type="button" :disabled="busy || !leaseCanEdit" @click="save('save')">Save draft</button>
+          <button v-if="charter.canSubmit" type="button" class="charter-primary" :disabled="busy || !leaseCanEdit" @click="submit">Submit</button>
+          <button v-if="charter.canUnlock" type="button" :disabled="busy || !leaseCanEdit" @click="showUnlock = !showUnlock">Unlock</button>
         </div>
       </header>
       <form v-if="charter.canUnlock && showUnlock" class="charter-panel" @submit.prevent="unlock">
-        <label>Unlock reason<textarea v-model="unlockReason" rows="2" maxlength="2000" required :disabled="busy" /></label>
-        <button type="submit" :disabled="busy || !unlockReason.trim()">Confirm unlock</button>
+        <label>Unlock reason<textarea v-model="unlockReason" rows="2" maxlength="2000" required :disabled="busy || !leaseCanEdit" /></label>
+        <button type="submit" :disabled="busy || !leaseCanEdit || !unlockReason.trim()">Confirm unlock</button>
         <button type="button" :disabled="busy" @click="cancelUnlock">Cancel</button>
       </form>
       <aside class="charter-warning" aria-label="Draft storage information">
@@ -49,11 +50,11 @@
           <h2 id="charter-vision"><span class="charter-number">2</span>Desired outcome / vision</h2>
           <span class="charter-source charter-source--editable">Charter-owned · auto-drafted</span>
           <div class="charter-actions">
-            <button v-if="charter.canEdit" type="button" :disabled="busy" @click="regenerate">Regenerate draft</button>
-            <button v-if="charter.canEdit" type="button" @click="editingVision = !editingVision">{{ editingVision ? 'Done editing' : 'Edit' }}</button>
+            <button v-if="charter.canEdit" type="button" :disabled="busy || !leaseCanEdit" @click="regenerate">Regenerate draft</button>
+            <button v-if="charter.canEdit" type="button" :disabled="busy || !leaseCanEdit" @click="editingVision = !editingVision">{{ editingVision ? 'Done editing' : 'Edit' }}</button>
           </div>
         </div>
-        <textarea v-if="editingVision" v-model="vision" rows="4" maxlength="10000" aria-label="Desired outcome / vision" :disabled="busy" />
+        <textarea v-if="editingVision" v-model="vision" rows="4" maxlength="10000" aria-label="Desired outcome / vision" :disabled="busy || !leaseCanEdit" />
         <p v-else class="charter-vision">{{ vision || 'No vision wording saved.' }}</p>
       </section>
 
@@ -95,7 +96,7 @@
               <th scope="row">{{ item.phase }}</th><td>{{ item.description }}</td>
               <td>{{ item.timeline || 'Source not provided' }}</td>
               <td><span :class="`charter-status--${item.status}`">{{ statusLabels[item.status] }}</span></td>
-              <td><textarea v-model="notes[item.id]" rows="2" maxlength="2000" :aria-label="`${item.phase} note`" :disabled="busy || !charter.canEdit" placeholder="Add note" /></td>
+              <td><textarea v-model="notes[item.id]" rows="2" maxlength="2000" :aria-label="`${item.phase} note`" :disabled="busy || !canEditContent" placeholder="Add note" /></td>
             </tr></tbody>
           </table>
         </div>
@@ -113,14 +114,14 @@
           <span class="charter-source charter-source--editable">Automatic + additional</span>
           <ul><li v-for="criterion in charter.sources.autoCriteria" :key="criterion">{{ criterion }} <small>(automatic)</small></li>
             <li v-for="(criterion, index) in criteria" :key="index">
-              <template v-if="charter.canEdit"><input v-model="criteria[index]" :aria-label="`Additional success criterion ${index + 1}`" maxlength="1000" :disabled="busy" /><button type="button" :disabled="busy" @click="criteria.splice(index, 1)">Remove</button></template>
+              <template v-if="canEditContent"><input v-model="criteria[index]" :aria-label="`Additional success criterion ${index + 1}`" maxlength="1000" :disabled="busy" /><button type="button" :disabled="busy" @click="criteria.splice(index, 1)">Remove</button></template>
               <template v-else>{{ criterion }}</template>
             </li></ul>
           <p v-if="!charter.sources.autoCriteria.length" class="charter-muted">Automatic criteria will appear when final FTE is locked. Benefit and target-date criteria await structured source data.</p>
-          <label v-if="charter.canEdit" class="charter-new-criterion">Additional success criterion
+          <label v-if="canEditContent" class="charter-new-criterion">Additional success criterion
             <input v-model="newCriterion" maxlength="1000" :disabled="busy" @keydown.enter.prevent="addCriterion" />
           </label>
-          <button v-if="charter.canEdit" type="button" :disabled="busy || !newCriterion.trim()" @click="addCriterion">+ Add criterion</button>
+          <button v-if="canEditContent" type="button" :disabled="busy || !newCriterion.trim()" @click="addCriterion">+ Add criterion</button>
           <h3>Completeness checks</h3>
           <ul class="charter-checks"><li v-for="check in charter.sources.completeness" :key="check.source" :class="{ 'charter-missing': !check.complete }">
             {{ check.complete ? 'Ready: ' : 'Missing: ' }}<RouterLink :to="sourceLink(check.source)">{{ check.label }}</RouterLink>
@@ -142,6 +143,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 
 const route = useRoute()
@@ -234,7 +237,7 @@ async function save(action) {
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post(`${endpoint.value}save/`, {
+    const { data } = await session.write('post', `${endpoint.value}save/`, {
       action, revision: charter.value.revision, vision: vision.value,
       deliverableNotes: notes.value, extraSuccessCriteria: criteria.value,
       sourceVersion: charter.value.sourceVersion
@@ -250,7 +253,7 @@ async function save(action) {
 }
 
 function regenerate() {
-  if (!charter.value?.canEdit || busy.value) return
+  if (!canEditContent.value || busy.value) return
   if (window.confirm('Replace the vision with a new draft from current sources? Save to keep the change.')) {
     vision.value = charter.value.sources.draftVision
     editingVision.value = true
@@ -258,7 +261,7 @@ function regenerate() {
 }
 
 async function submit() {
-  if (!charter.value?.canSubmit || busy.value) return
+  if (!leaseCanEdit.value || !charter.value?.canSubmit || busy.value) return
   if (missingItems.value.length) {
     error.value = `Complete the missing information: ${missingItems.value.join('; ')}.`
     return
@@ -280,12 +283,12 @@ function cancelUnlock() {
 }
 
 async function unlock() {
-  if (!charter.value?.canUnlock || !unlockReason.value.trim() || busy.value) return
+  if (!leaseCanEdit.value || !charter.value?.canUnlock || !unlockReason.value.trim() || busy.value) return
   busy.value = true
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post(`${endpoint.value}save/`, {
+    const { data } = await session.write('post', `${endpoint.value}save/`, {
       action: 'unlock', revision: charter.value.revision, reason: unlockReason.value.trim(),
     })
     applyData(data)
@@ -309,6 +312,9 @@ function reload() {
 }
 onBeforeRouteLeave(() => !busy.value && (!dirty.value || window.confirm('Leave without saving your Project Charter changes?')))
 onBeforeRouteUpdate((to) => to.params.id === route.params.id || (!busy.value && (!dirty.value || window.confirm('Leave without saving your Project Charter changes?'))))
+const session = useArtefactEditSession('project-charter', { reload: loadData, dirty, pending: computed(() => loading.value || busy.value) })
+const leaseCanEdit = session.canEdit
+const canEditContent = computed(() => leaseCanEdit.value && charter.value?.canEdit)
 async function loadData() {
   const projectId = route.params.id
   loading.value = true
@@ -321,8 +327,10 @@ async function loadData() {
   try {
     const { data } = await axios.get(endpoint.value)
     if (route.params.id === projectId) applyData(data)
+    return route.params.id === projectId
   } catch (failure) {
     if (route.params.id === projectId) error.value = failure.response?.data?.error || failure.message
+    return false
   } finally {
     if (route.params.id === projectId) loading.value = false
   }

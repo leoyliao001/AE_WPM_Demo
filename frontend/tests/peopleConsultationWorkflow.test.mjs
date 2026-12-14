@@ -19,12 +19,13 @@ function workspace(confirm) {
   } }
   const create = new Function(
     'computed', 'ref', 'useRoute', 'axios', 'useTopbarNotice', 'onBeforeRouteLeave',
-    'onBeforeRouteUpdate', 'watch', 'onBeforeUnmount', 'window',
+    'onBeforeRouteUpdate', 'watch', 'onBeforeUnmount', 'window', 'useArtefactEditSession',
     `${script}\nreturn { record, baseline, content, save, reopen, addConsideration, newLabel, error, isFrozen };`,
   )
   const page = create(computed, ref, () => ({ params: { id: '1' } }), axios,
     () => {}, () => {}, () => {}, () => {}, () => {},
-    { confirm, prompt: () => { throw new Error('Should not prompt while dirty') }, addEventListener: () => {} })
+    { confirm, prompt: () => { throw new Error('Should not prompt while dirty') }, addEventListener: () => {} },
+    () => ({ canEdit: ref(true), write: (method, ...args) => axios[method](...args) }))
   page.record.value = data
   page.baseline.value = page.content(data)
   return { page, calls }

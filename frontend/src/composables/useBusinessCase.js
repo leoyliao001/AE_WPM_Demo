@@ -9,7 +9,7 @@ export const businessCaseDetailFields = [
   { key: 'recommendation', label: 'Recommendation', required: true }
 ]
 
-export function useBusinessCase() {
+export function useBusinessCase(write = (method, url, data) => axios[method](url, data)) {
   const record = ref(null)
   const details = ref({})
   const financialInputs = ref({})
@@ -65,7 +65,7 @@ export function useBusinessCase() {
     error.value = ''
     success.value = ''
     try {
-      const { data } = await axios.post(`/api/migration-dashboard/projects/${record.value.projectId}/business-case/save/`, {
+      const { data } = await write('post', `/api/migration-dashboard/projects/${record.value.projectId}/business-case/save/`, {
         revision: record.value.revision,
         intakeVersion: record.value.intakeVersion,
         sourceVersion: record.value.sourceVersion,

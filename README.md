@@ -232,7 +232,12 @@ comments.
 
 ### Reusable project page edit sessions
 
-Baseline & KPIs uses a project-and-page edit lease. Opening the page is read-only;
+Project Phases uses one edit lease per project and page, shared across every
+phase that links to that page. It covers Baseline & KPIs and Knowledge Transfer,
+plus Stakeholder Registration, Opportunity Assessment, Scope Statement, Business
+Case, Project Charter, People Consultation & Compliance, Resources, Access &
+Enablement, Safety & Resilience, Gantt, and Decisions & Agreements (BAU Controls).
+Approvals and Lessons Learnt are not covered. Opening a covered page is read-only;
 an eligible editor chooses **Edit**, and **Finish editing** releases the lease.
 The existing setup locks, Group source rules, role permissions, and revision
 checks still apply. The page shows the current editor's email and remaining time.
@@ -257,10 +262,14 @@ passes, a new editor can acquire the lease and stale tokens cannot save or
 release it. Server time and transactional validation are authoritative; the
 displayed countdown is informational.
 
-The lease endpoint is
-`/api/migration-dashboard/projects/<project_id>/edit-lease/baseline-kpis/`.
-It provides status plus acquire, heartbeat and release actions. Each Baseline
-write sends its token and checks it inside the same transaction as the write;
+The lease endpoint is `/api/migration-dashboard/projects/<project_id>/edit-lease/<page>/`.
+It provides status plus acquire, heartbeat and release actions. For pages other
+than Baseline, a Super Admin can end another session by supplying an audited
+reason; this does not bypass page permissions or business locks. In-page writes
+(including evidence uploads, comments, reviews, and sign-off) require the token.
+The eleven added pages use `X-Project-Edit-Token`; Baseline and Knowledge Transfer
+retain their original token transport. The server checks the token inside the
+same transaction as the write;
 project row locking serializes acquisition, writes and administrator overrides.
 Database administration of Baseline records normally works as before; if an
 active session exists, create, update or delete requires an override reason.
@@ -268,13 +277,14 @@ The operation and session revocation are atomic, and
 `ProjectPageEditLeaseAudit` records the administrator, previous editor, action,
 reason and time even if the Baseline record is deleted.
 
-To adopt this mechanism for another page, explicitly add the page to the lease
-endpoint with its own view/edit permission checks, use
-`useProjectPageEditLease` in the UI, and enforce the token in **every** backend
-write path inside the relevant transaction. Administrative bypasses must use
-the same project lock and audited override policy. Keep page-level validation,
-business locks and optimistic revision checks; the lease does not lock data
-owned by other pages, such as Resources or Opportunity Assessment.
+Admin forms for Business Case and Project Charter acquire the same lease as
+their phase pages. Other maintenance saves and deletes that do not acquire a
+lease wait for an active session to end, or require an audited Super Admin
+override. The edit lease is separate from business locks, submission states,
+permissions, and optimistic revision checks. Reads, downloads, exports and the
+independent Approvals workflow remain available under their existing permissions.
+Resources cannot be confirmed or reopened while a Gantt edit session is active,
+because these actions change the availability of the saved cohort plan.
 
 Deploy frontend and backend together and apply migration
 `0088_projectpageeditleaseaudit_projectpageeditlease` before enabling the

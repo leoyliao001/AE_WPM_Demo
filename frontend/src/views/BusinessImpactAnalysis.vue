@@ -5,6 +5,7 @@
       <div v-if="error" class="pa-feedback pa-feedback--error" role="alert">{{ error }} <button v-if="!record" class="pa-text-button" @click="load">Retry</button></div>
       <div v-if="success" class="pa-feedback pa-feedback--success" role="status">{{ success }}</div>
       <template v-if="record && !loading">
+        <ProjectEditSessionBar :session="session" />
         <header class="pa-hero bia-hero">
           <div class="pa-heading">
             <div><p class="pa-eyebrow">Initiate / Safety &amp; resilience</p><h1>Safety &amp; Resilience</h1><p class="pa-subtitle">BCP questionnaire · Understand the impact. Build continuity into the move.</p></div>
@@ -144,9 +145,10 @@
               </article>
               <h3 class="bia-mitigation-heading">Joint review <span class="bia-source-tag">From Stakeholder Registration</span></h3>
               <p class="pa-note">Assign and lock review roles in <router-link class="pa-link" :to="`/migration-dashboard/${projectId}/stakeholder-registration`">Stakeholder Registration</router-link>. Only assigned Business Resilience members can mark this questionnaire Reviewed.</p>
+              <fieldset :disabled="!leaseCanEdit" class="bia-review-controls">
               <label class="pa-field">Comments<textarea v-model="reviewComment" rows="3" maxlength="2000" :disabled="!!busy" placeholder="Add free-text review comments for this process (saved in any status)." /></label>
               <div class="bia-comment-meta">
-                <mc-button appearance="neutral" variant="outlined" label="Save comment" :disabled="!!busy || !reviewComment.trim()" @click="act('save_comment', { commentRole: 'general', comment: reviewComment })" />
+                <mc-button appearance="neutral" variant="outlined" label="Save comment" :disabled="!leaseCanEdit || !!busy || !reviewComment.trim()" @click="act('save_comment', { commentRole: 'general', comment: reviewComment })" />
                 <span v-if="storedComment" class="pa-note">Last saved by {{ storedComment.by }} · {{ dateTime(storedComment.updatedAt) }}</span>
               </div>
               <div class="bia-review-grid">
@@ -159,15 +161,16 @@
               </div>
               <div class="bia-footer">
                 <span class="pa-note">Four joint reviews, including Area and Execution, are required for sign-off.</span>
-                <mc-button appearance="primary" :label="questionnaire.reviews.resilience ? 'Reviewed' : 'Review'" :disabled="!!questionnaire.reviews.resilience || !!busy || dirty || !canReviewResilience || questionnaire.status !== 'submitted' || !record.source.reviewers.resilience.length" :title="!canReviewResilience ? 'Only a locked Business Resilience member can mark this Reviewed.' : questionnaire.status !== 'submitted' ? 'Submit the questionnaire for review before marking it Reviewed.' : undefined" @click="act('review', { reviewRole: 'resilience', comment: reviewComment })" />
+                <mc-button appearance="primary" :label="questionnaire.reviews.resilience ? 'Reviewed' : 'Review'" :disabled="!leaseCanEdit || !!questionnaire.reviews.resilience || !!busy || dirty || !canReviewResilience || questionnaire.status !== 'submitted' || !record.source.reviewers.resilience.length" :title="!canReviewResilience ? 'Only a locked Business Resilience member can mark this Reviewed.' : questionnaire.status !== 'submitted' ? 'Submit the questionnaire for review before marking it Reviewed.' : undefined" @click="act('review', { reviewRole: 'resilience', comment: reviewComment })" />
                 <span v-if="questionnaire.reviews.resilience" class="pa-note">Reviewed by {{ questionnaire.reviews.resilience.by }} · {{ dateTime(questionnaire.reviews.resilience.at) }}</span>
-                <mc-button v-if="questionnaire.status === 'submitted' && (record.permissions.admin || record.permissions.reviewRoles.some(role => ['area', 'execution'].includes(role)))" appearance="primary" label="Sign off" :disabled="!!busy || dirty || Object.keys(questionnaire.reviews).length !== 4" @click="act('sign_off')" />
+                <mc-button v-if="questionnaire.status === 'submitted' && (record.permissions.admin || record.permissions.reviewRoles.some(role => ['area', 'execution'].includes(role)))" appearance="primary" label="Sign off" :disabled="!leaseCanEdit || !!busy || dirty || Object.keys(questionnaire.reviews).length !== 4" @click="act('sign_off')" />
               </div>
               <div v-if="questionnaire.status === 'signed_off'" class="pa-feedback pa-feedback--success">Signed off by {{ questionnaire.signedOffBy }} · {{ dateTime(questionnaire.signedOffAt) }}. This process is secured for the current source version.</div>
               <div v-if="record.permissions.edit && ['submitted', 'signed_off', 'needs_review'].includes(questionnaire.status)" class="bia-reopen">
                 <label>Reason to reopen<textarea v-model="reopenReason" maxlength="2000" rows="2" placeholder="Explain why answers or reviews must be revised." :disabled="!!busy" /></label>
-                <mc-button appearance="neutral" variant="outlined" label="Reopen questionnaire" :disabled="!!busy || !reopenReason.trim()" @click="act('reopen', { reason: reopenReason })" />
+                <mc-button appearance="neutral" variant="outlined" label="Reopen questionnaire" :disabled="!leaseCanEdit || !!busy || !reopenReason.trim()" @click="act('reopen', { reason: reopenReason })" />
               </div>
+              </fieldset>
             </section>
             <details class="pa-audit"><summary>Change history · {{ record.auditLog.length }} events</summary><p v-if="!record.auditLog.length">No saved changes yet.</p><p v-for="entry in [...record.auditLog].reverse()" :key="entry.revision">Revision {{ entry.revision }} · {{ label(entry.action) }} · {{ entry.by }} · {{ dateTime(entry.at) }}<span v-if="entry.reason"> · {{ entry.reason }}</span></p><p>Excel includes complete source snapshots and answer changes.</p></details>
           </main>
@@ -180,23 +183,28 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 import { useProjectArtefact } from '../composables/useProjectArtefact.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { exportArtefact } from '../utils/projectArtefactExport.js'
 import { biaExportSections, questionnaireProgress } from '../utils/businessImpactAnalysis.js'
 import '../styles/projectArtefacts.css'
 
-const { record, projectId, backTo, loading, busy, error, success, dirty, load, save } = useProjectArtefact('business-impact-analysis')
 const selectedId = ref('')
 const processSearch = ref('')
 const applicationSearch = ref('')
 const reviewComment = ref('')
 const reopenReason = ref('')
+const { record, projectId, backTo, loading, busy, error, success, dirty, load, save, session } = useProjectArtefact('business-impact-analysis', {
+  extraDirty: () => reviewComment.value !== (storedComment.value?.comment || '') || Boolean(reopenReason.value.trim()),
+  resetLocal: () => { applicationSearch.value = ''; reopenReason.value = '' },
+})
+const leaseCanEdit = session.canEdit
 const questionnaire = computed(() => record.value?.questionnaires.find(item => item.id === selectedId.value))
 const answers = computed(() => questionnaire.value?.answers || {})
 const applications = computed(() => answers.value.applications || [])
 const operatingDays = computed({ get: () => answers.value.operatingDays || [], set: value => { answers.value.operatingDays = value } })
-const canEdit = computed(() => record.value?.permissions.edit && ['draft', 'needs_review'].includes(questionnaire.value?.status) && !busy.value)
+const canEdit = computed(() => leaseCanEdit.value && record.value?.permissions.edit && ['draft', 'needs_review'].includes(questionnaire.value?.status) && !busy.value)
 const storedComment = computed(() => record.value?.comments?.[selectedId.value]?.general)
 const canReviewResilience = computed(() => record.value?.permissions.reviewRoles.includes('resilience'))
 const filteredProcesses = computed(() => record.value.questionnaires.filter(item => item.process.path.toLowerCase().includes(processSearch.value.toLowerCase())))
@@ -208,7 +216,7 @@ useTopbarNotice(computed(() => {
   const blockers = []
   const warnings = []
   if (!current.source.ready) blockers.push({ key: 'scope', message: 'Draft preparation is available. Submission requires a fully locked Scope Statement.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope Statement' })
-  if (canEdit.value && progress.value.blockers.length) {
+  if (current.permissions.edit && ['draft', 'needs_review'].includes(questionnaire.value?.status) && progress.value.blockers.length) {
     blockers.push(...progress.value.blockers.map((message, index) => ({ key: `questionnaire-${index}`, message: `${questionnaire.value.process.name}: ${message}` })))
   }
   if (current.sourceChanged) warnings.push({ key: 'source-changed', message: 'Source information has changed. Pre-filled values are current; previous reviews no longer count. Review and save / resubmit each affected questionnaire. Source changes are captured in the audit log on the next save.' })
@@ -273,6 +281,7 @@ function exportData() {
 </script>
 
 <style scoped>
+.bia-review-controls { border: 0; margin: 0; min-width: 0; padding: 0; }
 .bia-page { width: 100%; max-width: none; margin: 0; }
 .bia-hero { padding: 28px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .bia-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 26px; border-top: 1px solid #dfe7ec; padding-top: 22px; gap: 20px; }

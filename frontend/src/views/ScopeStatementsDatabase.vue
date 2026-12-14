@@ -118,6 +118,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import axios from 'axios'
+import { askEditSessionOverride } from '../utils/editSessionOverride.js'
 import PageShell from '../components/PageShell.vue'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import '@maersk-global/mds-components-core/mc-button'
@@ -234,18 +235,41 @@ function apiErrorMessage(caught, fallback) {
   return response?.error || response?.detail || caught?.message || fallback
 }
 
+async function writeRows(rows, write) {
+  const result = async (rowsToWrite, extra) => {
+    try {
+      return (await write(rowsToWrite, extra)).data
+    } catch (caught) {
+      if (!Array.isArray(caught.response?.data?.errors)) throw caught
+      return caught.response.data
+    }
+  }
+  const first = await result(rows, {})
+  const blocked = first.errors.filter(row => row.code === 'edit_lease_active' && row.canOverride)
+  if (!blocked.length) return first
+  const reason = askEditSessionOverride(blocked.length === 1 ? blocked[0] : {})
+  if (!reason) return first
+  const retry = await result(blocked.map(row => rows[row.index]), { overrideReason: reason })
+  const errors = [...first.errors.filter(row => !blocked.includes(row)), ...retry.errors]
+  return {
+    created_count: (first.created_count || 0) + (retry.created_count || 0),
+    updated_count: (first.updated_count || 0) + (retry.updated_count || 0),
+    deleted_count: (first.deleted_count || 0) + (retry.deleted_count || 0),
+    error_count: errors.length, errors,
+  }
+}
+
 async function saveData() {
   if (!pendingRows.value.length || busy.value || loading.value) return
   busy.value = true
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post('/api/migration-dashboard/scope-statements/data/', {
-      uniqueData: pendingRows.value.map(buildSavePayload)
-    })
+    const data = await writeRows(pendingRows.value.map(buildSavePayload), (uniqueData, extra) =>
+      axios.post('/api/migration-dashboard/scope-statements/data/', { uniqueData, ...extra }))
     success.value = `Created ${data.created_count}; updated ${data.updated_count}.`
     const saveErrors = data.error_count ? data.errors.map((item) => item.error).join(' ') : ''
-    await loadData()
+    if (data.created_count || data.updated_count) await loadData()
     if (saveErrors) error.value = saveErrors
   } catch (caught) {
     error.value = apiErrorMessage(caught, 'Unable to save Scope Statement records.')
@@ -265,13 +289,11 @@ async function deleteSelected() {
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.delete('/api/migration-dashboard/scope-statements/data/delete/', {
-      data: { removedIds: selectedIds.value }
-    })
+    const data = await writeRows([...selectedIds.value], (removedIds, extra) =>
+      axios.delete('/api/migration-dashboard/scope-statements/data/delete/', { data: { removedIds, ...extra } }))
     success.value = `Deleted ${data.deleted_count} Scope Statement record(s).`
     const deleteErrors = data.error_count ? data.errors.map((item) => item.error).join(' ') : ''
-    selectedIds.value = []
-    await loadData()
+    if (data.deleted_count) await loadData()
     if (deleteErrors) error.value = deleteErrors
   } catch (caught) {
     error.value = apiErrorMessage(caught, 'Unable to delete Scope Statement records.')

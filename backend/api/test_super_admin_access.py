@@ -3,9 +3,10 @@ from rest_framework.test import APIClient
 
 from api.models import MigrationIntakeSubmission, ProjectAttributesAccess
 from api.permissions.attributes_access import TABLE_KEYS, build_access_snapshot
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class SuperAdminAccessTests(TestCase):
+class SuperAdminAccessTests(PageEditTestMixin, TestCase):
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="SUPER-ADMIN-ACCESS-TEST",
@@ -34,9 +35,9 @@ class SuperAdminAccessTests(TestCase):
                 self.assertEqual(response.status_code, 200, response.data)
 
     def test_super_admin_can_save_another_requestors_opportunity_assessment(self):
-        response = self.client.post(
+        response = self.edit_post(
             f"{self.base}opportunity-assessment/data/",
-            {"uniqueData": [{"task_name": "Admin task"}]}, format="json",
+            {"uniqueData": [{"task_name": "Admin task"}]}, page="opportunity-assessment",
         )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["created_count"], 1)
@@ -115,17 +116,17 @@ class SuperAdminAccessTests(TestCase):
                 for code in ("project_sponsor", "area_sme", "gsc_sme")
             },
         }
-        response = self.client.post(url, payload, format="json")
+        response = self.edit_post(url, payload, page="stakeholder-registration")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(all(response.data["assignmentPermissions"].values()))
-        response = self.client.post(url, {"action": "lock", "roleCode": "project_sponsor"}, format="json")
+        response = self.edit_post(url, {"action": "lock", "roleCode": "project_sponsor"}, page="stakeholder-registration")
         self.assertEqual(response.status_code, 200, response.data)
         payload["assignments"]["project_sponsor"]["personIds"] = []
-        response = self.client.post(url, payload, format="json")
+        response = self.edit_post(url, payload, page="stakeholder-registration")
         self.assertEqual(response.status_code, 409, response.data)
-        response = self.client.post(url, {"action": "unlock", "roleCode": "project_sponsor"}, format="json")
+        response = self.edit_post(url, {"action": "unlock", "roleCode": "project_sponsor"}, page="stakeholder-registration")
         self.assertEqual(response.status_code, 200, response.data)
-        response = self.client.post(url, payload, format="json")
+        response = self.edit_post(url, payload, page="stakeholder-registration")
         self.assertEqual(response.status_code, 200, response.data)
 
     def test_non_super_admin_still_needs_designated_stakeholder_assigner(self):

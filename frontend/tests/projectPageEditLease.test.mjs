@@ -3,7 +3,84 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import axios from 'axios'
 import { createRenderer, h, nextTick, ref } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { createServer } from 'vite'
+
+test('phase edit session reloads before enabling fields, sends the token, and keeps drafts after lease loss', async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false,
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom',
+  })
+  const original = { window: globalThis.window, get: axios.get, post: axios.post }
+  const now = Date.now()
+  const calls = []
+  let releaseReload
+  let invalid = false
+  let app
+  let session
+  const dirty = ref(false)
+  let discard = false
+  try {
+    globalThis.window = {
+      setInterval: () => 1, clearInterval() {},
+      addEventListener() {}, removeEventListener() {},
+      confirm: () => discard,
+    }
+    axios.get = async () => ({ data: { locked: false, canEdit: true, serverTime: new Date(now).toISOString() } })
+    axios.post = async (url, body, config) => {
+      calls.push({ url, body, config })
+      if (body.action === 'acquire') return { data: {
+        locked: true, token: 'phase-token', ownerEmail: 'owner@example.test',
+        serverTime: new Date(now).toISOString(), expiresAt: new Date(now + 600000).toISOString(),
+        heartbeatExpiresAt: new Date(now + 75000).toISOString(),
+      } }
+      if (invalid) throw Object.assign(new Error('Lost'), { response: { status: 409, data: { code: 'edit_lease_lost', error: 'Session revoked.' } } })
+      return { data: { saved: true } }
+    }
+    const { useArtefactEditSession } = await server.ssrLoadModule('/src/composables/useArtefactEditSession.js')
+    const view = { setup() {
+      session = useArtefactEditSession('scope-statement', {
+        dirty, pending: ref(false), reload: () => new Promise(resolve => { releaseReload = resolve }),
+      })
+      return () => h('div')
+    } }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id', component: view }] })
+    const renderer = createRenderer({
+      createElement: type => ({ type, children: [] }), insert: (node, parent) => parent.children.push(node),
+      remove: () => {}, createText: text => ({ text }), createComment: text => ({ text }),
+      setText: () => {}, setElementText: () => {}, parentNode: () => null,
+      nextSibling: () => null, patchProp: () => {},
+    })
+    await router.push('/projects/66')
+    app = renderer.createApp({ render: () => h(RouterView) }).use(router)
+    app.mount({ children: [] })
+    await new Promise(resolve => setImmediate(resolve))
+    await assert.rejects(() => session.write('post', '/save', {}), /Start an edit session/)
+    const starting = session.start()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(session.canEdit.value, false)
+    releaseReload(true)
+    await starting
+    assert.equal(session.canEdit.value, true)
+    assert.deepEqual((await session.write('post', '/save', { assumptions: 'Draft' })).data, { saved: true })
+    assert.equal(calls.at(-1).config.headers['X-Project-Edit-Token'], 'phase-token')
+    dirty.value = true
+    invalid = true
+    await assert.rejects(() => session.write('post', '/save', {}), /Lost/)
+    assert.equal(session.canEdit.value, false)
+    assert.equal(session.error.value, 'Session revoked.')
+    assert.equal(dirty.value, true)
+    const before = calls.length
+    await session.start()
+    assert.equal(calls.length, before, 'reacquisition must not discard the retained draft without confirmation')
+  } finally {
+    app?.unmount()
+    globalThis.window = original.window
+    axios.get = original.get
+    axios.post = original.post
+    await server.close()
+  }
+})
 
 test('viewer refresh defaults to 45 seconds, supports manual reset and 10-second mode', async () => {
   const server = await createServer({

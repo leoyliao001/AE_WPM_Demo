@@ -8,10 +8,11 @@ from django.http import FileResponse
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import LearningCapabilityRecord, MigrationIntakeSubmission, MigrationTeam, StakeholderRegistration
+from api.models import LearningCapabilityRecord, MigrationIntakeSubmission, MigrationTeam, ProjectPageEditLease, StakeholderRegistration
 from api.permissions.attributes_access import build_access_snapshot, get_request_email, normalize_email
 from api.services.learning_capability import validate_learning_state
 from api.services.project_artefacts import project_permissions
+from api.services import project_page_edit_lease as edit_leases
 
 
 MAX_EVIDENCE_SIZE = 5 * 1024 * 1024
@@ -119,11 +120,16 @@ def learning_capability(request, project_id):
         permissions = _record_permissions(project, email)
         if not permissions["edit"]:
             return Response({"error": "Only the assigned Project Migration Manager or a Platform Super Admin can save L&D data."}, status=403)
+        lease = ProjectPageEditLease.objects.filter(project=project, page="learning-capability").first()
+        if not edit_leases.verify(lease, email, payload.get("editToken")):
+            return Response({"error": "Your edit session is not active. Reload and start editing again.", "code": "edit_lease_lost"}, status=409)
         record = LearningCapabilityRecord.objects.select_for_update().filter(project=project).first()
         current_revision = record.revision if record else 0
         if revision != current_revision:
             return Response({"error": "L&D data changed since it was loaded. Reload before saving; your inputs have been retained."}, status=409)
 
+        if not edit_leases.verify(lease, email, payload.get("editToken")):
+            return Response({"error": "Your edit session is not active. Reload and start editing again.", "code": "edit_lease_lost"}, status=409)
         if record is None:
             record = LearningCapabilityRecord(project=project)
         old_file_name = record.evidence.name if record.evidence else ""

@@ -8,9 +8,12 @@ from api.models import (
     BusinessImpactAnalysis, BusinessImpactAnalysisComment, MigrationIntakeSubmission, OpportunityAssessment,
     ProjectAttributesAccess, ScopeStatement, ScopeStatementLine, StakeholderRegistration,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class BusinessImpactAnalysisTests(TestCase):
+class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
+    edit_page = "business-impact-analysis"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="BIA-TEST", project_name="BCP migration", requestor="owner@example.com",
@@ -61,10 +64,10 @@ class BusinessImpactAnalysisTests(TestCase):
     def post(self, action="save", questionnaire=None, index=0, **extra):
         data = self.get()
         q = deepcopy(questionnaire or data["questionnaires"][index])
-        return self.client.post(self.url, {
+        return self.edit_post(self.url, {
             "revision": data["revision"], "sourceVersion": data["source"]["version"],
             "action": action, "processId": q["id"], "questionnaire": q, **extra,
-        }, format="json")
+        })
 
     def submitted(self):
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
@@ -216,12 +219,12 @@ class BusinessImpactAnalysisTests(TestCase):
         self.assertEqual(self.post().status_code, 200)
         payload = {"revision": data["revision"], "sourceVersion": data["source"]["version"],
                    "processId": "intake-scope", "questionnaire": data["questionnaires"][0]}
-        self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 409)
+        self.assertEqual(self.edit_post(self.url, payload).status_code, 409)
         current = self.get()
         self.project.default_location_strategies = ["Chengdu"]
         self.project.save()
         payload["revision"] = current["revision"]
-        self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 409)
+        self.assertEqual(self.edit_post(self.url, payload).status_code, 409)
         self.assertEqual(BusinessImpactAnalysis.objects.get().revision, 1)
 
     def test_source_prefills_update_invalidate_reviews_and_log_old_new(self):
@@ -319,7 +322,7 @@ class BusinessImpactAnalysisTests(TestCase):
         self.assertIn(ids[0], BusinessImpactAnalysis.objects.get().questionnaires)
 
     def test_malformed_payload_and_unknown_action_do_not_crash(self):
-        self.assertEqual(self.client.post(self.url, [], format="json").status_code, 400)
+        self.assertEqual(self.edit_post(self.url, []).status_code, 400)
         for action in ([], "unsupported"):
             self.assertEqual(self.post(action).status_code, 400)
         self.assertEqual(self.post(processId="not-a-process").status_code, 400)

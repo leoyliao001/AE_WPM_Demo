@@ -20,6 +20,7 @@ from api.permissions.attributes_access import (
     require_attributes_access,
 )
 from api.services.people_directory import search_people
+from api.services.project_page_edit_lease import check_external_write, require_write
 from api.services.migration_dashboard import serialize_assigned_managers, serialize_assigned_wpm_focals
 
 STAKEHOLDER_GROUPS = [
@@ -485,6 +486,11 @@ def update_portfolio_managers(request, project_id):
             members = _normalize_team_members(members)
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if blocked := check_external_write(
+            request, project, "stakeholder-registration", email, "portfolio_manager_update",
+            can_override=is_super_admin(email),
+        ):
+            return blocked
         assignments = copy.deepcopy(registration.assignments or {}) if registration else copy.deepcopy(defaults["assignments"])
         assignment = assignments.setdefault("migration_manager", _empty_assignment("migration_manager"))
         assignment["personIds"] = [by_email[address]["id"] for address in emails]
@@ -550,6 +556,8 @@ def save_stakeholder_registration(request, project_id):
         registration = StakeholderRegistration.objects.select_for_update().filter(project=project).first()
         if not _can_edit_registration(registration, email):
             return Response({"error": "Only an assigned Migration Manager or Super Admin can edit this registration."}, status=status.HTTP_403_FORBIDDEN)
+        if blocked := require_write(request, project, "stakeholder-registration", email):
+            return blocked
         if "revision" in payload and (type(payload["revision"]) is not int or payload["revision"] != (registration.revision if registration else 0)):
             return Response({"error": "The stakeholder registration changed. Refresh the page and try again."}, status=status.HTTP_409_CONFLICT)
         if registration and registration.page_locked_at:

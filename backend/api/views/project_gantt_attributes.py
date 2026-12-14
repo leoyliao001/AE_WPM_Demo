@@ -7,12 +7,14 @@ POST /api/project-gantt-attributes/data/
 
 from __future__ import annotations
 
+from django.db import transaction
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from api.models import MigrationIntakeSubmission, ProjectGanttPlan
 from api.permissions.attributes_access import require_attributes_access
+from api.services.project_page_edit_lease import check_external_write
 from api.views.project_gantt import (
     BAR_TYPE_META,
     META_NUMBER_KEYS,
@@ -218,6 +220,7 @@ def get_project_gantt_attributes(request):
 
 @api_view(["POST"])
 @require_attributes_access("project_gantt")
+@transaction.atomic
 def save_project_gantt_attributes(request):
     migration_request_id = str(request.data.get("migration_request_id") or "").strip()
     if not migration_request_id:
@@ -226,7 +229,7 @@ def save_project_gantt_attributes(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    project = MigrationIntakeSubmission.objects.filter(
+    project = MigrationIntakeSubmission.objects.select_for_update().filter(
         migration_request_id__iexact=migration_request_id
     ).first()
     if not project:
@@ -257,6 +260,8 @@ def save_project_gantt_attributes(request):
     except ValueError as exc:
         return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+    if blocked := check_external_write(request, project, "gantt", request.attributes_email, "admin_save"):
+        return blocked
     plan, created = ProjectGanttPlan.objects.update_or_create(
         project=project,
         defaults={

@@ -13,6 +13,7 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from django.http import FileResponse, Http404
+from django.db import transaction
 from django.utils import timezone
 
 from api.models import ApprovalWorkflow, MigrationIntakeSubmission
@@ -26,6 +27,7 @@ from api.services.migration_dashboard import (
     serialize_project_overview,
 )
 from api.services.approval_notifications import send_next_stage_notification
+from api.services.project_page_edit_lease import require_write
 
 logger = logging.getLogger(__name__)
 
@@ -129,13 +131,12 @@ def project_detail(request, project_id: int):
 
 @api_view(["POST"])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
+@transaction.atomic
 def submit_business_case(request, project_id: int):
     """Record final Business Case submission and begin the approval timeline."""
     from api.models import BusinessCase
-    if BusinessCase.objects.filter(project_id=project_id).exists():
-        return Response({"error": "This project uses online Business Case submission. Complete and submit the online record instead."}, status=409)
     try:
-        submission = MigrationIntakeSubmission.objects.get(pk=project_id)
+        submission = MigrationIntakeSubmission.objects.select_for_update().get(pk=project_id)
     except MigrationIntakeSubmission.DoesNotExist:
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -144,6 +145,10 @@ def submit_business_case(request, project_id: int):
         return Response({"error": "Sign in required. Missing SSO email."}, status=status.HTTP_401_UNAUTHORIZED)
     if email != normalize_email(submission.requestor):
         return Response({"error": "Only the project requestor can submit the final Business Case."}, status=status.HTTP_403_FORBIDDEN)
+    if BusinessCase.objects.filter(project_id=project_id).exists():
+        return Response({"error": "This project uses online Business Case submission. Complete and submit the online record instead."}, status=409)
+    if blocked := require_write(request, submission, "business-case", email):
+        return blocked
 
     submitted_at = timezone.now()
     upload = request.FILES.get("file")
@@ -189,7 +194,7 @@ def submit_business_case(request, project_id: int):
         except Exception:
             logger.exception("Failed to notify Area Head for %s", submission.migration_request_id)
 
-    threading.Thread(target=notify_area_head, daemon=True).start()
+    transaction.on_commit(lambda: threading.Thread(target=notify_area_head, daemon=True).start())
     return Response(
         {
             "status": "success",

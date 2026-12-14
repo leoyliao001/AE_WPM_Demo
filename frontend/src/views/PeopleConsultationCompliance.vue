@@ -32,6 +32,7 @@
       />
 
       <template v-if="record && !loading">
+        <ProjectEditSessionBar :session="session" />
         <header class="page-hero">
           <div class="hero-row">
             <div>
@@ -54,7 +55,7 @@
                 fit="small"
                 :label="busy === 'save' ? 'Saving…' : 'Save draft'"
                 :loading="busy === 'save'"
-                :disabled="Boolean(busy) || !dirtyItems"
+                :disabled="!leaseCanEdit || Boolean(busy) || !dirtyItems"
                 @click="save('save')"
               />
               <mc-button
@@ -63,11 +64,11 @@
                 fit="small"
                 :label="busy === 'confirm' ? 'Confirming…' : 'Confirm checklist'"
                 :loading="busy === 'confirm'"
-                :disabled="Boolean(busy)"
+                :disabled="!leaseCanEdit || Boolean(busy)"
                 @click="save('confirm')"
               />
               <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="small"
-                label="Unlock" :disabled="Boolean(busy)" @click="unlockChecklist" />
+                label="Unlock" :disabled="!leaseCanEdit || Boolean(busy)" @click="unlockChecklist" />
             </div>
           </div>
         </header>
@@ -129,7 +130,7 @@
                   variant="outlined"
                   fit="small"
                   label="Reopen"
-                  :disabled="busy"
+                  :disabled="!leaseCanEdit || Boolean(busy)"
                   @click="reopen(item)"
                 />
                 <button
@@ -341,7 +342,7 @@
                     variant="outlined"
                     fit="small"
                     label="Assign owner"
-                    :disabled="!record.canManageOwners"
+                    :disabled="isFrozen(item) || !record.canManageOwners"
                     @click="focusField(`consultation-owner-${item.id}`)"
                   />
                 </div>
@@ -366,12 +367,13 @@
               placeholder="New consideration name"
               fit="small"
               width="full-width"
+              :disabled="!leaseCanEdit || Boolean(busy)"
               @input="newLabel = $event.target.value"
             />
-            <mc-button type="button" appearance="primary" fit="small" label="Add" :disabled="Boolean(busy) || !newLabel.trim()" @click="addConsideration" />
+            <mc-button type="button" appearance="primary" fit="small" label="Add" :disabled="!leaseCanEdit || Boolean(busy) || !newLabel.trim()" @click="addConsideration" />
             <mc-button type="button" appearance="neutral" variant="outlined" fit="small" label="Cancel" :disabled="Boolean(busy)" @click="adding = false; newLabel = ''" />
           </div>
-          <mc-button v-else-if="!record.locked" type="button" class="add-link" appearance="primary" variant="outlined" fit="small" label="+ Add consideration" :disabled="busy" @click="adding = true" />
+          <mc-button v-else-if="!record.locked" type="button" class="add-link" appearance="primary" variant="outlined" fit="small" label="+ Add consideration" :disabled="!leaseCanEdit || Boolean(busy)" @click="adding = true" />
           <p class="footnote">Confirmed items are frozen as tollgate evidence. Reopening an item or unlocking the checklist requires a reason.</p>
         </section>
 
@@ -400,6 +402,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-input'
@@ -458,7 +462,7 @@ useTopbarNotice(computed(() => {
 
 async function load() {
   const id = projectId.value
-  if (!id) return
+  if (!id) return false
   loading.value = true
   error.value = ''
   success.value = ''
@@ -471,15 +475,17 @@ async function load() {
       record.value = data
       baseline.value = content(data)
     }
+    return id === projectId.value
   } catch (caught) {
     if (id === projectId.value) error.value = caught.response?.data?.error || 'Unable to load the checklist.'
+    return false
   } finally {
     if (id === projectId.value) loading.value = false
   }
 }
 
 async function save(action) {
-  if (!record.value || record.value.locked || busy.value) return
+  if (!leaseCanEdit.value || !record.value || record.value.locked || busy.value) return
   if (action === 'confirm' && newLabel.value.trim()) {
     error.value = 'Add or cancel the pending consideration before confirming.'
     return
@@ -496,7 +502,7 @@ async function save(action) {
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post(
+    const { data } = await session.write('post',
       `/api/migration-dashboard/projects/${projectId.value}/people-consultation-compliance/`,
       { revision: record.value.revision, action, items: record.value.items, openItemsAcknowledged: action === 'confirm' && openCount.value > 0 }
     )
@@ -550,6 +556,7 @@ function updateItemField(item, field, event) {
 }
 
 async function addConsideration() {
+  if (!leaseCanEdit.value) return
   const label = newLabel.value.trim()
   if (!label || busy.value || record.value?.locked) return
   if (dirtyItems.value) {
@@ -559,7 +566,7 @@ async function addConsideration() {
   busy.value = 'add'
   error.value = ''
   try {
-    const { data } = await axios.post(
+    const { data } = await session.write('post',
       `/api/migration-dashboard/projects/${projectId.value}/people-consultation-compliance/`,
       { revision: record.value.revision, action: 'add_item', id: crypto.randomUUID(), label }
     )
@@ -576,6 +583,7 @@ async function addConsideration() {
 }
 
 async function reopen(item) {
+  if (!leaseCanEdit.value) return
   if (record.value?.locked || busy.value) return
   if (dirty.value) {
     error.value = 'Save your changes before reopening a consideration.'
@@ -587,7 +595,7 @@ async function reopen(item) {
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post(
+    const { data } = await session.write('post',
       `/api/migration-dashboard/projects/${projectId.value}/people-consultation-compliance/`,
       { revision: record.value.revision, action: 'reopen', id: item.id, reason: reason.trim() }
     )
@@ -602,14 +610,14 @@ async function reopen(item) {
 }
 
 async function unlockChecklist() {
-  if (!record.value?.canUnlock || busy.value) return
+  if (!leaseCanEdit.value || !record.value?.canUnlock || busy.value) return
   const reason = window.prompt('Why are you unlocking the checklist?')
   if (!reason?.trim()) return
   busy.value = 'unlock'
   error.value = ''
   success.value = ''
   try {
-    const { data } = await axios.post(
+    const { data } = await session.write('post',
       `/api/migration-dashboard/projects/${projectId.value}/people-consultation-compliance/`,
       { revision: record.value.revision, action: 'unlock', reason: reason.trim() }
     )
@@ -626,7 +634,7 @@ async function unlockChecklist() {
 async function uploadFile(item, event) {
   const file = event.target.files?.[0]
   event.target.value = ''
-  if (!file) return
+  if (!file || isFrozen(item) || busy.value) return
   busy.value = `upload-${item.id}`
   error.value = ''
   success.value = ''
@@ -635,7 +643,7 @@ async function uploadFile(item, event) {
   form.append('revision', String(record.value.revision))
   const localItems = record.value.items.map(existing => ({ ...existing }))
   try {
-    const { data } = await axios.post(
+    const { data } = await session.write('post',
       `/api/migration-dashboard/projects/${projectId.value}/people-consultation-compliance/evidence/${item.pk}/`,
       form
     )
@@ -716,6 +724,7 @@ function selectPerson(item, person) {
 }
 
 function isFrozen(item) {
+  if (!leaseCanEdit.value) return true
   return Boolean(record.value?.locked || item.confirmedAt || busy.value)
 }
 
@@ -764,6 +773,8 @@ function beforeUnload(event) {
 }
 onBeforeRouteLeave(canLeave)
 onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || canLeave())
+const session = useArtefactEditSession('people-consultation-compliance', { reload: load, dirty, pending: computed(() => loading.value || Boolean(busy.value)) })
+const leaseCanEdit = session.canEdit
 window.addEventListener('beforeunload', beforeUnload)
 watch(projectId, load, { immediate: true })
 onBeforeUnmount(() => {

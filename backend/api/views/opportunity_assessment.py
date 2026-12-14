@@ -389,11 +389,13 @@ def _deny_unless_requestor(request, project):
     return None
 
 
-def _deny_locked_assessment(project):
+def _deny_locked_assessment(request, project):
+    from api.services.project_page_edit_lease import require_write
+
     MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
     if OpportunityAssessmentScope.objects.filter(project=project, locked_at__isnull=False).exists():
         return Response({"error": "Opportunity Assessment is locked. Unlock it before editing."}, status=status.HTTP_409_CONFLICT)
-    return None
+    return require_write(request, project, "opportunity-assessment", normalize_email(get_request_email(request)))
 
 
 def _build_l1_l4_cascade() -> dict:
@@ -454,7 +456,7 @@ def save_opportunity_assessment(request, project_id: int):
     denied = _deny_unless_requestor(request, project)
     if denied:
         return denied
-    denied = _deny_locked_assessment(project)
+    denied = _deny_locked_assessment(request, project)
     if denied:
         return denied
 
@@ -546,7 +548,7 @@ def delete_opportunity_assessment(request, project_id: int):
     denied = _deny_unless_requestor(request, project)
     if denied:
         return denied
-    denied = _deny_locked_assessment(project)
+    denied = _deny_locked_assessment(request, project)
     if denied:
         return denied
 
@@ -709,7 +711,7 @@ def upload_opportunity_excel(request, project_id: int):
         payload = _apply_service_catalogue_link(dict(row), sc_lookup)
         payload = _apply_fte_calculation(payload, fte["mode"], hours_lookup, fte_defaults)
         objs.append(OpportunityAssessment(**payload))
-    denied = _deny_locked_assessment(project)
+    denied = _deny_locked_assessment(request, project)
     if denied:
         return denied
     created = OpportunityAssessment.objects.bulk_create(objs, batch_size=200)

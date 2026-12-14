@@ -21,6 +21,7 @@ from api.services.project_artefacts import (
 from api.views.gsc_site_requests import project_gsc_site_requests
 from api.services.intake_options import all_location_strategy_options
 from api.services.learning_capability import learning_progress_summary
+from api.services.project_page_edit_lease import check_external_write, require_write
 
 
 def _resource_audit_history(audit_log):
@@ -368,6 +369,11 @@ def project_artefact(request, project_id, kind):
             return Response({"error": "You do not have permission for this action."}, status=403)
         if record and record.status == "confirmed" and action != "reopen":
             return Response({"error": "Confirmed records are frozen. Reopen with a reason before editing."}, status=409)
+        if blocked := require_write(request, project, kind.replace("_", "-"), email):
+            return blocked
+        if kind == "resources" and action in {"submit", "reopen"}:
+            if blocked := check_external_write(request, project, "gantt", email, "resources_change", can_override=False):
+                return blocked
         previous = {"status": record.status, "sourceVersion": record.source_version} if record else {}
         if record:
             fields = ("rows",) if kind == "resources" else ("systems", "barriers", "it_items", "it_confirmation")

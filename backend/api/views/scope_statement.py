@@ -21,6 +21,7 @@ from api.models import (
     StakeholderRegistration,
 )
 from api.services.opportunity_assessment_fte import calculate_migratable_fte
+from api.services.project_page_edit_lease import check_external_write, require_write
 from api.services.scope_status import JOB_LEVELS, scope_status
 from api.permissions.attributes_access import (
     can_access_table,
@@ -374,11 +375,13 @@ def save_scope_statement_database(request):
             errors.append({"index": index, "error": "Row must be an object."})
             continue
         record_id = item.get("statement_id")
+        identity = {"index": index, "id": record_id}
         try:
             with transaction.atomic():
                 if record_id not in (None, ""):
+                    project_id = ScopeStatement.objects.values_list("project_id", flat=True).get(pk=int(record_id))
+                    project = MigrationIntakeSubmission.objects.select_for_update().get(pk=project_id)
                     statement = ScopeStatement.objects.select_for_update().get(pk=int(record_id))
-                    project = statement.project
                     is_new = False
                 else:
                     migration_request_id = str(item.get("migration_request_id") or "").strip()
@@ -389,15 +392,20 @@ def save_scope_statement_database(request):
                     ).first()
                     if project is None:
                         raise ValueError(f"Migration Request ID '{migration_request_id}' was not found.")
-                    statement, is_new = ScopeStatement.objects.get_or_create(
-                        project=project,
-                        defaults={"ambition_fte": _number(project.fte_number, "Intake FTE", allow_none=True)},
-                    )
+                    statement = ScopeStatement.objects.filter(project=project).first()
+                    is_new = statement is None
 
                 if not _can_edit_scope_details(project, email):
                     raise ValueError("Only assigned GSC Leaders or the Area POC can edit Scope details.")
-                if statement.lines.filter(locked_at__isnull=False).exists():
+                if statement and statement.lines.filter(locked_at__isnull=False).exists():
                     raise ValueError("Scope Statement is locked. Unlock the page before editing.")
+                if blocked := check_external_write(request, project, "scope-statement", email, "admin_save"):
+                    errors.append({**identity, **blocked.data})
+                    continue
+                if is_new:
+                    statement = ScopeStatement.objects.create(
+                        project=project, ambition_fte=_number(project.fte_number, "Intake FTE", allow_none=True),
+                    )
 
                 _apply_scope_extensions(statement, item)
 
@@ -444,15 +452,15 @@ def save_scope_statement_database(request):
                 statement.save()
                 (created_ids if is_new else updated_ids).append(statement.id)
         except ScopeStatement.DoesNotExist:
-            errors.append({"id": record_id, "error": "Scope Statement not found."})
+            errors.append({**identity, "error": "Scope Statement not found."})
         except (TypeError, ValueError, InvalidOperation) as exc:
-            errors.append({"id": record_id, "error": str(exc)})
+            errors.append({**identity, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001
-            errors.append({"id": record_id, "error": str(exc)})
+            errors.append({**identity, "error": str(exc)})
 
     success_count = len(created_ids) + len(updated_ids)
     result_status = "success" if not errors else ("partial_success" if success_count else "error")
-    http_status = status.HTTP_200_OK if success_count else status.HTTP_400_BAD_REQUEST
+    http_status = _bulk_status(success_count, errors)
     return Response({
         "status": result_status,
         "created_count": len(created_ids),
@@ -473,16 +481,24 @@ def delete_scope_statement_database(request):
 
     deleted_ids = []
     errors = []
-    for record_id in removed_ids:
+    email = request.attributes_email
+    for index, record_id in enumerate(removed_ids):
         try:
-            statement = ScopeStatement.objects.get(pk=int(record_id))
-            evidence = list(statement.attachments.all())
-            statement.delete()
-            for item in evidence:
-                if item.file and item.file.name:
-                    storage = item.file.storage
-                    file_name = item.file.name
-                    transaction.on_commit(lambda storage=storage, file_name=file_name: storage.delete(file_name))
+            with transaction.atomic():
+                pk = int(record_id)
+                project_id = ScopeStatement.objects.values_list("project_id", flat=True).get(pk=pk)
+                project = MigrationIntakeSubmission.objects.select_for_update().get(pk=project_id)
+                statement = ScopeStatement.objects.select_for_update().get(pk=pk)
+                if blocked := check_external_write(request, project, "scope-statement", email, "admin_delete"):
+                    errors.append({"id": record_id, "index": index, **blocked.data})
+                    continue
+                evidence = list(statement.attachments.all())
+                statement.delete()
+                for item in evidence:
+                    if item.file and item.file.name:
+                        storage = item.file.storage
+                        file_name = item.file.name
+                        transaction.on_commit(lambda storage=storage, file_name=file_name: storage.delete(file_name))
             deleted_ids.append(int(record_id))
         except (TypeError, ValueError) as exc:
             errors.append({"id": record_id, "error": f"Invalid id: {exc}"})
@@ -493,7 +509,7 @@ def delete_scope_statement_database(request):
 
     success_count = len(deleted_ids)
     result_status = "success" if not errors else ("partial_success" if success_count else "error")
-    http_status = status.HTTP_200_OK if success_count else status.HTTP_400_BAD_REQUEST
+    http_status = _bulk_status(success_count, errors)
     return Response({
         "status": result_status,
         "deleted_count": success_count,
@@ -501,6 +517,14 @@ def delete_scope_statement_database(request):
         "error_count": len(errors),
         "errors": errors,
     }, status=http_status)
+
+
+def _bulk_status(success_count, errors):
+    if success_count:
+        return status.HTTP_200_OK
+    if errors and all(error.get("code") == "edit_lease_active" for error in errors):
+        return status.HTTP_423_LOCKED
+    return status.HTTP_400_BAD_REQUEST
 
 
 @api_view(["GET"])
@@ -562,6 +586,8 @@ def save_scope_statement(request, project_id):
             return Response({"error": message}, status=code)
 
         MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+        if blocked := require_write(request, project, "scope-statement", email):
+            return blocked
         statement = _statement_for_project(project, for_update=True)
         if statement is None:
             if action == "unlock":
@@ -735,6 +761,8 @@ def upload_scope_evidence(request, project_id, job_level=None):
 
     with transaction.atomic():
         MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+        if blocked := require_write(request, project, "scope-statement", email):
+            return blocked
         statement = _statement_for_project(project, for_update=True)
         if statement is None:
             statement = ScopeStatement.objects.create(project=project)

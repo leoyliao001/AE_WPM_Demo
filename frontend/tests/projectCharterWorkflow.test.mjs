@@ -22,12 +22,12 @@ function workspace(initial, confirm = () => true) {
   }
   const create = new Function(
     'computed', 'ref', 'useRoute', 'axios', 'useTopbarNotice', 'onBeforeRouteLeave',
-    'onBeforeRouteUpdate', 'watch', 'onMounted', 'onBeforeUnmount', 'window',
+    'onBeforeRouteUpdate', 'watch', 'onMounted', 'onBeforeUnmount', 'window', 'useArtefactEditSession',
     `${script}\nreturn { applyData, save, submit, regenerate, reload, vision, notes, criteria, error, success, charter, loading };`,
   )
   const page = create(computed, ref, () => ({ params: { id: '66' }, query: {} }), axios,
     value => { notice = value }, () => {}, () => {}, () => {}, () => {}, () => {},
-    { confirm })
+    { confirm }, () => ({ canEdit: ref(true), write: (method, ...args) => axios[method](...args) }))
   page.applyData(initial)
   page.loading.value = false
   return { page, calls, notice, reloads: () => reloads }

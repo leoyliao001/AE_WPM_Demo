@@ -12,6 +12,7 @@ test('project phase reminders follow page state and clear on navigation', async 
     root: fileURLToPath(new URL('..', import.meta.url)), configFile: false,
     plugins: [vue()], server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',
   })
+
   const original = { window: globalThis.window, localStorage: globalThis.localStorage, get: axios.get }
   const renderer = createRenderer({
     createElement: type => ({ type, children: [] }),

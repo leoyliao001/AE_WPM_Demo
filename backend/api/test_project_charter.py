@@ -17,9 +17,12 @@ from api.models import (
     ScopeStatementLine,
     StakeholderRegistration,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class ProjectCharterTests(TestCase):
+class ProjectCharterTests(PageEditTestMixin, TestCase):
+    edit_page = "project-charter"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="CHARTER_TEST",
@@ -45,7 +48,7 @@ class ProjectCharterTests(TestCase):
             "sourceVersion": self.client.get(self.url).data.get("sourceVersion"),
         }
         payload.update(overrides)
-        return self.client.post(self.url + "save/", payload, format="json")
+        return self.edit_post(self.url + "save/", payload)
 
     def test_get_is_read_only_and_marks_missing_sources(self):
         response = self.client.get(self.url)
@@ -147,7 +150,7 @@ class ProjectCharterTests(TestCase):
         self.assertFalse(ProjectCharter.objects.exists())
 
     def test_non_object_request_bodies_return_validation_errors(self):
-        self.assertEqual(self.client.post(self.url + "save/", [], format="json").status_code, 400)
+        self.assertEqual(self.edit_post(self.url + "save/", []).status_code, 400)
         self.save()
         self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
         self.assertEqual(self.client.post(self.url + "delete/", [], format="json").status_code, 400)

@@ -11,6 +11,7 @@ from api.permissions.attributes_access import (
     require_attributes_access,
 )
 from api.services.project_artefacts import project_permissions
+from api.services.project_page_edit_lease import check_external_write, require_write
 
 
 FIELD_MAP = {
@@ -181,6 +182,8 @@ def project_bau_controls(request, project_id):
             locked_project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project.pk).first()
             if locked_project is None:
                 return Response({"error": "Project not found."}, status=404)
+            if blocked := require_write(request, locked_project, "bau-controls", email):
+                return blocked
             agreement = BauControlAgreement.objects.select_for_update().filter(project=locked_project).first()
             is_new = agreement is None
             agreement = _save_agreement(locked_project, values, action, email, agreement)
@@ -254,6 +257,8 @@ def maintain_bau_controls(request):
                 return Response({"error": "Project not found."}, status=404)
             if BauControlAgreement.objects.filter(project=project).exists():
                 return Response({"error": "A BAU Controls record already exists for this project."}, status=409)
+            if blocked := check_external_write(request, project, "bau-controls", request.attributes_email, "admin_create"):
+                return blocked
             agreement = _save_agreement(project, values, action, request.attributes_email)
     except ValueError as error:
         return Response({"error": str(error)}, status=400)
@@ -269,7 +274,14 @@ def maintain_bau_control(request, agreement_id):
     if agreement is None:
         return Response({"error": "BAU Controls record not found."}, status=404)
     if request.method == "DELETE":
-        agreement.delete()
+        with transaction.atomic():
+            project = MigrationIntakeSubmission.objects.select_for_update().get(pk=agreement.project_id)
+            agreement = BauControlAgreement.objects.filter(pk=agreement_id, project=project).first()
+            if agreement is None:
+                return Response({"error": "BAU Controls record changed. Reload before deleting."}, status=409)
+            if blocked := check_external_write(request, project, "bau-controls", request.attributes_email, "admin_delete"):
+                return blocked
+            agreement.delete()
         return Response({"deleted": True})
 
     if not isinstance(request.data, dict):
@@ -287,9 +299,17 @@ def maintain_bau_control(request, agreement_id):
         return Response({"error": "A BAU Controls record already exists for this project."}, status=409)
     try:
         with transaction.atomic():
-            agreement = BauControlAgreement.objects.select_for_update().filter(pk=agreement_id).first()
+            original_project_id = agreement.project_id
+            projects = list(MigrationIntakeSubmission.objects.select_for_update().filter(
+                pk__in={original_project_id, project_id},
+            ).order_by("pk"))
+            agreement = BauControlAgreement.objects.select_for_update().filter(pk=agreement_id, project_id=original_project_id).first()
             if agreement is None:
-                return Response({"error": "BAU Controls record not found."}, status=404)
+                return Response({"error": "BAU Controls record changed. Reload before saving."}, status=409)
+            for locked_project in projects:
+                if blocked := check_external_write(request, locked_project, "bau-controls", request.attributes_email, "admin_update"):
+                    transaction.set_rollback(True)
+                    return blocked
             agreement.project = project
             agreement = _save_agreement(project, values, action, request.attributes_email, agreement)
     except ValueError as error:

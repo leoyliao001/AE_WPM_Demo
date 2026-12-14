@@ -28,6 +28,7 @@ from api.permissions.attributes_access import (
 )
 from api.services.project_artefacts import migration_manager_emails
 from api.services.people_consultation import DEFAULT_ITEMS, checklist_started
+from api.services.project_page_edit_lease import require_write
 EDITABLE_FIELDS = (
     "label",
     "owner_role",
@@ -362,6 +363,9 @@ def people_consultation_checklist(request, project_id):
 
     with transaction.atomic():
         project = MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+        if request.method == "POST":
+            if blocked := require_write(request, project, "people-consultation-compliance", email):
+                return blocked
         checklist = _get_checklist(project)
         if request.method == "GET":
             return Response(_serialize(checklist, email))
@@ -536,6 +540,8 @@ def upload_consultation_evidence(request, project_id, item_id):
             return Response({"error": "Reopen this consideration before replacing evidence."}, status=409)
         if str(request.data.get("revision", "")) != str(checklist.revision):
             return Response({"error": "This checklist changed. Reload before uploading evidence."}, status=409)
+        if blocked := require_write(request, project, "people-consultation-compliance", email):
+            return blocked
         old_name = Path(item.evidence_file.name).name if item.evidence_file else ""
         item.evidence_file = upload
         item.save(update_fields=["evidence_file", "updated_at"])

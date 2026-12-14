@@ -13,6 +13,7 @@ from api.models import MigrationIntakeSubmission, OpportunityAssessment, Opportu
 from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
 from api.services.opportunity_assessment_fte import FREQUENCIES, calculate_task_fte
 from api.services.intake_options import INTAKE_OPTIONS
+from api.services.project_page_edit_lease import require_write
 from api.views.opportunity_assessment import _build_setup_context, _deny_unless_requestor, _get_project, _parse_number
 from api.views.fpo_catalogue_requests import catalogue_request_reminders
 from api.views.stakeholder_registration import _assigned_role_emails
@@ -338,6 +339,8 @@ def opportunity_task_scope(request, project_id):
                     return Response({"error": "Complete the missing information before locking.", "blockers": blockers}, status=400)
         with transaction.atomic():
             MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+            if blocked := require_write(request, project, "opportunity-assessment", email):
+                return blocked
             scope, _created = OpportunityAssessmentScope.objects.get_or_create(project=project)
             if request.data.get("revision") != scope.revision:
                 return Response({"error": "This assessment was changed by another user. Reload before saving."}, status=409)
