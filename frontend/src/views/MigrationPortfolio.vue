@@ -1031,4 +1031,107 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
   .health-legend { grid-template-columns: 1fr; }
   .allocation-row { grid-template-columns: 1fr; gap: 6px; }
 }
+
+.portfolio-page {
+  --portfolio-brand: #00243d;
+  --portfolio-brand-hover: #003d6d;
+  --portfolio-blue-700: #005487;
+  --portfolio-blue-600: #0073ab;
+  --portfolio-blue-400: #0ca0ce;
+  --portfolio-blue-300: #42b0d5;
+  --portfolio-info-light: #b5e0f5;
+  --portfolio-text: #141414;
+  --portfolio-muted: #666;
+  --portfolio-grey-600: #878787;
+  --portfolio-border: #cfcfcf;
+  --portfolio-divider: #ededed;
+  --portfolio-success: #40ab35;
+  --portfolio-warning: #ffd029;
+  --portfolio-danger: #b80012;
+  background: #f7fafc;
+}
+.portfolio-content { color: var(--portfolio-text); }
+.portfolio-page :deep(.page-title), .insight-card__header h2, .project-section__title h2,
+.manager-list__header h2, .manager-detail__identity h2, .focus-section > h3,
+.manager-projects-head h3 { color: var(--portfolio-brand); }
+.portfolio-page :deep(.page-subtitle), .metric-foot, .insight-card__header p,
+.insight-card__header > span, .table-footer, .project-cell small, .cell-secondary,
+.manager-select__identity small, .manager-detail__identity p, .manager-detail__count span,
+.manager-detail__metrics span, .workload-metric > small { color: var(--portfolio-muted); }
+.portfolio-button { border-color: var(--portfolio-brand); background: var(--portfolio-brand); color: #fff; }
+.portfolio-button:hover:not(:disabled) { border-color: var(--portfolio-brand-hover); background: var(--portfolio-brand-hover); color: #fff; }
+.portfolio-button:disabled { background: rgba(0, 36, 61, .5); color: #fff; }
+.portfolio-export { border-color: var(--portfolio-brand); background: var(--portfolio-brand); color: #fff; }
+.portfolio-export mc-icon { color: inherit; }
+.project-filters .portfolio-button, .workload-toolbar .portfolio-button,
+.manager-editor .portfolio-button:last-child { border-color: var(--portfolio-border); background: #fff; color: var(--portfolio-brand); }
+.project-filters .portfolio-button:hover:not(:disabled), .workload-toolbar .portfolio-button:hover:not(:disabled),
+.manager-editor .portfolio-button:last-child:hover:not(:disabled) { border-color: var(--portfolio-brand-hover); background: #fff; color: var(--portfolio-brand-hover); }
+.portfolio-tabs button[aria-pressed="true"] { border-color: var(--portfolio-blue-400); color: var(--portfolio-brand); }
+.portfolio-tabs button:hover, .edit-managers { color: var(--portfolio-blue-700); }
+.portfolio-scope button[aria-pressed="true"] { background: var(--portfolio-brand); color: #fff; }
+.portfolio-content :is(button, input, select):focus-visible { outline: none; box-shadow: 0 0 0 3px var(--portfolio-info-light); }
+.project-filters input, .project-filters select, .workload-toolbar input, .workload-toolbar select {
+  border-color: var(--portfolio-border);
+  color: var(--portfolio-text);
+}
+.project-filters input:hover, .project-filters select:hover, .workload-toolbar input:hover, .workload-toolbar select:hover {
+  border-color: var(--portfolio-grey-600);
+}
+.project-filters input:focus, .project-filters select:focus, .workload-toolbar input:focus, .workload-toolbar select:focus {
+  border-color: var(--portfolio-blue-400);
+  box-shadow: 0 0 0 3px var(--portfolio-info-light);
+  outline: none;
+}
+.metric, .insight-card, .project-section, .table-card, .workload-metric {
+  border-color: var(--portfolio-divider);
+  background: #fff;
+}
+.metric-label, .metric-value, .insight-card__header h2, .project-section__title h2,
+.health-legend__item strong, .allocation-row__meta strong, .project-name,
+.manager-list__header h2, .manager-select__identity strong, .manager-detail__identity h2,
+.manager-detail__count strong, .manager-detail__metrics strong, .focus-section > h3,
+.focus-breakdown h4, .breakdown-row > strong, .upcoming-count, .manager-projects-head h3 {
+  color: var(--portfolio-brand);
+}
+.metric-label mc-icon { color: var(--portfolio-blue-600); }
+.metric--amber .metric-label mc-icon, .workload-metric--risk > strong { color: var(--portfolio-danger); }
+.health-segment--on-track { background: var(--portfolio-success); color: var(--portfolio-text); }
+.health-segment--at-risk { background: var(--portfolio-warning); color: var(--portfolio-text); }
+.health-segment--off-track { background: var(--portfolio-danger); color: #fff; }
+.health-dot--on-track { background: var(--portfolio-success); }
+.health-dot--at-risk { border: 1px solid #765600; background: var(--portfolio-warning); }
+.health-dot--off-track { background: var(--portfolio-danger); }
+.allocation-track span, .breakdown-track span { background: var(--portfolio-blue-600); }
+.breakdown-track--at-risk span { background: var(--portfolio-warning); }
+.breakdown-track--off-track span { background: var(--portfolio-danger); }
+.portfolio-table th { border-color: var(--portfolio-divider); background: #f7fafc; color: var(--portfolio-muted); }
+.portfolio-table td { border-color: var(--portfolio-divider); color: var(--portfolio-text); }
+.portfolio-table tbody tr:hover, .portfolio-table tbody tr:focus-visible { background: #f2f9fc; }
+.project-cell .project-name { color: var(--portfolio-brand); }
+.rag-pill { color: var(--portfolio-text); }
+.rag-pill::before { background: var(--portfolio-brand); }
+.rag-pill.on-track { background: rgba(64, 171, 53, .14); }
+.rag-pill.on-track::before { background: var(--portfolio-success); }
+.rag-pill.at-risk { background: rgba(255, 208, 41, .24); }
+.rag-pill.at-risk::before { border: 1px solid #765600; background: var(--portfolio-warning); }
+.rag-pill.off-track { background: rgba(184, 0, 18, .1); }
+.rag-pill.off-track::before { background: var(--portfolio-danger); }
+.progress-track { background: var(--portfolio-divider); }
+.progress-track span { background: var(--portfolio-blue-300); }
+.record-count { background: var(--portfolio-divider); color: var(--portfolio-text); }
+.scope-note { border-color: var(--portfolio-info-light); border-left-color: var(--portfolio-blue-400); background: #f3fafe; color: var(--portfolio-brand); }
+.scope-note mc-icon { color: var(--portfolio-blue-600); }
+.manager-list__columns { border-color: var(--portfolio-divider); background: #f7fafc; color: var(--portfolio-muted); }
+.manager-select { border-color: var(--portfolio-divider); color: var(--portfolio-text); }
+.manager-select:hover, .manager-select--active { background: #f0f8fc; }
+.manager-select--active { box-shadow: inset 3px 0 var(--portfolio-blue-400); }
+.manager-avatar { background: var(--portfolio-info-light); color: var(--portfolio-brand); }
+.manager-select__projects, .manager-select__risk { color: var(--portfolio-text); }
+.manager-select__risk { border: 1px solid rgba(118, 86, 0, .35); background: rgba(255, 208, 41, .24); }
+.manager-detail__header, .manager-detail__metrics, .focus-section { border-color: var(--portfolio-divider); }
+.manager-detail__metrics > div, .focus-breakdown { border-color: var(--portfolio-divider); background: #fff; }
+.breakdown-row { color: var(--portfolio-muted); }
+.portfolio-error { border-color: rgba(184, 0, 18, .4); color: var(--portfolio-danger); }
+.empty-state, .insight-empty { color: var(--portfolio-muted); }
 </style>
