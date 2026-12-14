@@ -283,6 +283,7 @@
                   }}
                 </span>
                 <span v-if="task.phaseTracked && task.phaseNeedsReview" class="gantt-phase-review">Needs review</span>
+                <span v-if="task.phaseTracked && task.phaseOpenItems" class="gantt-phase-review">{{ task.phaseOpenItems }} open items</span>
                 <div
                   v-if="editable || taskCommentCount(task) > 0"
                   class="gantt-label__actions"

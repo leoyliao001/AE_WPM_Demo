@@ -182,6 +182,7 @@
                     <span class="artefact-item__label">{{ item.label }}</span>
                     <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
                     <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
+                    <span v-if="item.openItems" class="artefact-item__review">{{ item.openItems }} open items</span>
                   </span>
                   <span class="artefact-item__link-arrow" aria-hidden="true">›</span>
                 </button>
@@ -193,6 +194,7 @@
                     <span class="artefact-item__label">{{ item.label }}</span>
                     <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
                     <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
+                    <span v-if="item.openItems" class="artefact-item__review">{{ item.openItems }} open items</span>
                   </span>
                 </template>
               </li>
@@ -254,6 +256,7 @@ const businessImpactState = ref('pending')
 const lessonsLearntState = ref('pending')
 const bauControlsState = ref('pending')
 const peopleConsultationState = ref('pending')
+const peopleConsultationOpenItems = ref(0)
 const loadingProject = ref(false)
 const projectError = ref('')
 
@@ -523,6 +526,7 @@ const artefactStages = computed(() =>
       status: artefactStatus(item.source),
       needsReview: (item.source === 'business_case' && !!project.value?.businessCaseNeedsReview)
         || (item.source === 'project_charter' && !!project.value?.projectCharterNeedsReview),
+      openItems: item.source === 'people_consultation' ? peopleConsultationOpenItems.value : 0,
     }))
     const secured = items.filter((item) => item.status === 'secured').length
     const pct = items.length ? Math.round((secured / items.length) * 100) : 0
@@ -567,6 +571,7 @@ const loadProjectData = async (id) => {
   lessonsLearntState.value = 'pending'
   bauControlsState.value = 'pending'
   peopleConsultationState.value = 'pending'
+  peopleConsultationOpenItems.value = 0
   projectError.value = ''
   if (!id) return
   loadingProject.value = true
@@ -581,7 +586,9 @@ const loadProjectData = async (id) => {
         if (endpoint === 'lessons-learnt') {
           state.value = data.saved ? 'complete' : 'pending'
         } else if (endpoint === 'people-consultation-compliance') {
-          state.value = data.checklistConfirmed ? 'complete' : data.revision ? 'active' : 'pending'
+          state.value = data.checklistConfirmed ? 'complete' : data.started ? 'active' : 'pending'
+          peopleConsultationOpenItems.value = data.locked
+            ? data.items.filter(item => item.applicable && item.status !== 'confirmed').length : 0
         } else if (endpoint === 'bau-controls') {
           state.value = data.agreement?.status === 'confirmed'
             ? 'complete'

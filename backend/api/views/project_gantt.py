@@ -220,13 +220,16 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
             charter.source_fingerprint != build_charter_sources(project)[1]
         )
 
-    checklist = PeopleConsultationChecklist.objects.filter(project=project).first()
+    from api.services.people_consultation import checklist_started
+    checklist = PeopleConsultationChecklist.objects.filter(project=project).prefetch_related("items").first()
     set_state(
         "phase-people-consultation",
-        complete=bool(checklist and checklist.version and checklist.confirmed_revision == checklist.revision),
-        started=bool(checklist),
-        completed_at=checklist.updated_at if checklist else None,
+        complete=bool(checklist and checklist.locked_at),
+        started=checklist_started(checklist),
+        completed_at=checklist.locked_at if checklist else None,
     )
+    if checklist and checklist.locked_at:
+        states["phase-people-consultation"]["openItems"] = checklist.items.filter(applicable=True).exclude(status="confirmed").count()
 
     resources = ProjectResources.objects.filter(project=project).first()
     scope_data = scope_source(project)
@@ -531,6 +534,7 @@ def build_template_tasks(
                 "phaseTracked": True,
                 "phaseStatus": phase_status,
                 "phaseNeedsReview": bool(phase_state.get("needsReview")),
+                "phaseOpenItems": phase_state.get("openItems", 0),
             })
         if stage in COHORT_LIFECYCLE_STAGES:
             for cohort_name in cohort_names:

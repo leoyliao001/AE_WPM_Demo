@@ -23,20 +23,11 @@ from api.models import (
 from api.permissions.attributes_access import (
     can_access_table,
     get_request_email,
+    is_super_admin,
     normalize_email,
 )
 from api.services.project_artefacts import migration_manager_emails
-
-DEFAULT_ITEMS = [
-    ("hr_team_informed", "HR team informed"),
-    ("people_impact_assessment", "People impact assessment"),
-    ("employee_relations_engaged", "Employee Relations engaged"),
-    ("works_council_consultation", "Works council / union consultation"),
-    ("local_labour_law_check", "Local labour law check"),
-    ("data_privacy", "Data privacy (cross-border work)"),
-    ("employee_communication_plan", "Employee communication plan"),
-    ("retention_of_key_talent", "Retention of key talent"),
-]
+from api.services.people_consultation import DEFAULT_ITEMS, checklist_started
 EDITABLE_FIELDS = (
     "label",
     "owner_role",
@@ -95,6 +86,13 @@ def _can_manage_owners(project, email, registration=None):
         or email == normalize_email(project.requestor)
         or can_access_table(email, "stakeholder_registration")
     )
+
+
+def _can_unlock(project, email, registration=None):
+    assignment = (registration.assignments or {}).get("migration_manager") if registration else None
+    assigned = (isinstance(assignment, dict) and not assignment.get("notApplicable")
+                and isinstance(assignment.get("personIds"), list) and bool(assignment["personIds"]))
+    return is_super_admin(email) or bool(assigned and email in migration_manager_emails(project, registration))
 
 
 def _get_checklist(project):
@@ -162,6 +160,20 @@ def _serialize(checklist, viewer_email=""):
                 for entry in item.audit_entries.all()
             ],
         })
+    item_audit = [
+        {
+            "item": entry.item.label,
+            "field": entry.field,
+            "old": entry.old_value,
+            "new": entry.new_value,
+            "user": entry.user,
+            "reason": entry.reason,
+            "at": entry.created_at.isoformat(),
+        }
+        for entry in PeopleConsultationAuditEntry.objects.filter(
+            item__checklist=checklist
+        ).select_related("item").order_by("-created_at", "-id")[:100]
+    ]
     return {
         "projectId": project.pk,
         "projectName": project.project_name,
@@ -172,27 +184,17 @@ def _serialize(checklist, viewer_email=""):
         "isMigrationManager": _is_migration_manager(project, viewer_email, registration),
         "revision": checklist.revision,
         "version": checklist.version,
-        "checklistConfirmed": bool(
-            checklist.version and checklist.confirmed_revision == checklist.revision
-        ),
+        "checklistConfirmed": bool(checklist.locked_at),
+        "started": checklist_started(checklist),
+        "locked": bool(checklist.locked_at),
+        "lockedAt": checklist.locked_at.isoformat() if checklist.locked_at else "",
+        "lockedBy": checklist.locked_by,
+        "canUnlock": bool(checklist.locked_at and _can_unlock(project, viewer_email, registration)),
         "updatedAt": checklist.updated_at.isoformat(),
         "updatedBy": checklist.updated_by,
         "items": items,
         "people": people,
-        "auditLog": [
-            {
-                "item": entry.item.label,
-                "field": entry.field,
-                "old": entry.old_value,
-                "new": entry.new_value,
-                "user": entry.user,
-                "reason": entry.reason,
-                "at": entry.created_at.isoformat(),
-            }
-            for entry in PeopleConsultationAuditEntry.objects.filter(
-                item__checklist=checklist
-            ).select_related("item").order_by("-created_at", "-id")[:100]
-        ],
+        "auditLog": sorted([*item_audit, *checklist.lock_history], key=lambda entry: entry["at"], reverse=True)[:100],
     }
 
 
@@ -325,6 +327,8 @@ def _save_items(checklist, raw_items, email, can_manage_owners=True):
         if item.confirmed_at and changed:
             raise ValueError(f"{item.label} is confirmed and frozen. Reopen it with a reason before editing.")
         prepared.append((item, values, changed))
+    if seen != set(checklist.items.values_list("item_type", flat=True)):
+        raise ValueError("The checklist items changed. Reload before saving.")
     for item, values, changed in prepared:
         for field, value in values.items():
             old_value = getattr(item, field)
@@ -338,6 +342,15 @@ def _save_items(checklist, raw_items, email, can_manage_owners=True):
     checklist.save(update_fields=["revision", "updated_by", "updated_at"])
 
 
+def _freeze_confirmed_items(checklist, email, version, now):
+    for item in checklist.items.filter(status="confirmed", confirmed_at__isnull=True):
+        item.version = version
+        item.confirmed_by = email
+        item.confirmed_at = now
+        item.save(update_fields=["version", "confirmed_by", "confirmed_at", "updated_at"])
+        _audit(item, "confirmed", "", version, email)
+
+
 @api_view(["GET", "POST"])
 def people_consultation_checklist(request, project_id):
     project = _project(project_id)
@@ -348,6 +361,7 @@ def people_consultation_checklist(request, project_id):
         return error
 
     with transaction.atomic():
+        project = MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
         checklist = _get_checklist(project)
         if request.method == "GET":
             return Response(_serialize(checklist, email))
@@ -360,13 +374,33 @@ def people_consultation_checklist(request, project_id):
         )
         try:
             expected_revision = payload.get("revision")
-            if expected_revision is not None and int(expected_revision) != checklist.revision:
+            if type(expected_revision) is not int or expected_revision != checklist.revision:
                 return Response(
                     {"error": "This checklist changed. Reload before saving."},
                     status=409,
                 )
+            if action == "unlock":
+                registration = StakeholderRegistration.objects.filter(project=project).first()
+                if not _can_unlock(project, email, registration):
+                    return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock the checklist."}, status=403)
+                if not checklist.locked_at:
+                    return Response({"error": "This checklist is already unlocked."}, status=409)
+                reason = _text(payload.get("reason"), "Unlock reason", 500, True)
+                checklist.locked_at = None
+                checklist.locked_by = ""
+                checklist.revision += 1
+                checklist.updated_by = email
+                checklist.lock_history = [*checklist.lock_history, {
+                    "item": "Checklist", "field": "unlocked", "old": "Locked", "new": "Draft",
+                    "user": email, "reason": reason, "at": timezone.now().isoformat(),
+                }]
+                checklist.save(update_fields=["locked_at", "locked_by", "revision", "updated_by", "lock_history", "updated_at"])
+                return Response(_serialize(checklist, email))
+            if checklist.locked_at:
+                return Response({"error": "This checklist is locked. Unlock it before making changes."}, status=409)
             if action == "save":
                 _save_items(checklist, payload.get("items"), email, can_manage_owners)
+                _freeze_confirmed_items(checklist, email, checklist.version + 1, timezone.now())
             elif action == "add_item":
                 label = _text(payload.get("label"), "Consideration", 255, True)
                 item_type = _text(payload.get("id"), "Item ID", 80, True)
@@ -383,6 +417,8 @@ def people_consultation_checklist(request, project_id):
                 _audit(item, "created", "", label, email)
             elif action == "confirm":
                 normalized_items = [_normalize_item(raw) for raw in payload.get("items", [])]
+                if any(item["applicable"] and item["status"] != "confirmed" for item in normalized_items) and payload.get("openItemsAcknowledged") is not True:
+                    return Response({"error": "Acknowledge the open items before confirming the checklist."}, status=400)
                 for item in normalized_items:
                     if item["status"] == "confirmed" and not (
                         item["statusDate"] and
@@ -398,20 +434,24 @@ def people_consultation_checklist(request, project_id):
                 checklist.version += 1
                 checklist.revision += 1
                 checklist.confirmed_revision = checklist.revision
+                checklist.locked_at = now
+                checklist.locked_by = email
+                checklist.lock_history = [*checklist.lock_history, {
+                    "item": "Checklist", "field": "locked", "old": "Draft", "new": "Locked",
+                    "user": email, "reason": "", "at": now.isoformat(),
+                }]
                 checklist.updated_by = email
                 checklist.save(update_fields=[
                     "version",
                     "revision",
                     "confirmed_revision",
+                    "locked_at",
+                    "locked_by",
+                    "lock_history",
                     "updated_by",
                     "updated_at",
                 ])
-                for item in checklist.items.filter(status="confirmed", confirmed_at__isnull=True):
-                    item.version = checklist.version
-                    item.confirmed_by = email
-                    item.confirmed_at = now
-                    item.save(update_fields=["version", "confirmed_by", "confirmed_at", "updated_at"])
-                    _audit(item, "confirmed", "", checklist.version, email)
+                _freeze_confirmed_items(checklist, email, checklist.version, now)
             elif action == "reopen":
                 item_id = _text(payload.get("id"), "Item ID", 80, True)
                 reason = _text(payload.get("reason"), "Reopen reason", 500, True)
@@ -474,14 +514,6 @@ def upload_consultation_evidence(request, project_id, item_id):
     email, error = _authorize(request, project)
     if error:
         return error
-    try:
-        item = PeopleConsultationItem.objects.get(
-            checklist__project=project, pk=item_id
-        )
-    except PeopleConsultationItem.DoesNotExist:
-        return Response({"error": "Consideration not found."}, status=404)
-    if item.confirmed_at:
-        return Response({"error": "Reopen this consideration before replacing evidence."}, status=409)
     upload = request.FILES.get("file")
     if not isinstance(upload, UploadedFile):
         return Response({"error": "Choose an evidence file."}, status=400)
@@ -489,17 +521,28 @@ def upload_consultation_evidence(request, project_id, item_id):
         return Response({"error": "Evidence files must be 15 MB or smaller."}, status=400)
     if Path(upload.name).suffix.lower() not in ALLOWED_EXTENSIONS:
         return Response({"error": "Evidence must be an .msg, .pdf, .xlsx, or .pptx file."}, status=400)
-    checklist = item.checklist
-    expected_revision = request.data.get("revision")
-    if expected_revision is not None and str(expected_revision) != str(checklist.revision):
-        return Response({"error": "This checklist changed. Reload before uploading evidence."}, status=409)
-    old_name = Path(item.evidence_file.name).name if item.evidence_file else ""
-    item.evidence_file = upload
-    item.save(update_fields=["evidence_file", "updated_at"])
-    _audit(item, "evidence_file", old_name, upload.name, email)
-    checklist.revision += 1
-    checklist.updated_by = email
-    checklist.save(update_fields=["revision", "updated_by", "updated_at"])
+    with transaction.atomic():
+        project = MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+        try:
+            item = PeopleConsultationItem.objects.select_related("checklist").get(
+                checklist__project=project, pk=item_id
+            )
+        except PeopleConsultationItem.DoesNotExist:
+            return Response({"error": "Consideration not found."}, status=404)
+        checklist = item.checklist
+        if checklist.locked_at:
+            return Response({"error": "This checklist is locked. Unlock it before making changes."}, status=409)
+        if item.confirmed_at:
+            return Response({"error": "Reopen this consideration before replacing evidence."}, status=409)
+        if str(request.data.get("revision", "")) != str(checklist.revision):
+            return Response({"error": "This checklist changed. Reload before uploading evidence."}, status=409)
+        old_name = Path(item.evidence_file.name).name if item.evidence_file else ""
+        item.evidence_file = upload
+        item.save(update_fields=["evidence_file", "updated_at"])
+        _audit(item, "evidence_file", old_name, upload.name, email)
+        checklist.revision += 1
+        checklist.updated_by = email
+        checklist.save(update_fields=["revision", "updated_by", "updated_at"])
     return Response(_serialize(item.checklist, email))
 
 

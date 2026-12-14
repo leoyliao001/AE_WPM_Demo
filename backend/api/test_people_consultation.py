@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 from api.models import (
     MigrationIntakeSubmission,
     MigrationTeam,
+    PeopleConsultationChecklist,
     StakeholderRegistration,
     UserNameList,
 )
@@ -61,7 +62,7 @@ class PeopleConsultationTests(TestCase):
             "outcomeNote": "HR team briefed.",
         })
         response = self.post_checklist({
-            "revision": data["revision"], "action": "confirm", "items": items,
+            "revision": data["revision"], "action": "confirm", "items": items, "openItemsAcknowledged": True,
         })
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["version"], 1)
@@ -76,10 +77,17 @@ class PeopleConsultationTests(TestCase):
         frozen = self.post_checklist({
             "revision": response.data["revision"], "action": "save", "items": updated_items,
         })
-        self.assertEqual(frozen.status_code, 400)
+        self.assertEqual(frozen.status_code, 409)
+
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        unlocked = self.post_checklist({
+            "revision": response.data["revision"], "action": "unlock", "reason": "Update evidence",
+        })
+        self.assertEqual(unlocked.status_code, 200, unlocked.data)
+        self.assertTrue(unlocked.data["items"][0]["confirmedAt"])
 
         reopened = self.post_checklist({
-            "revision": response.data["revision"],
+            "revision": unlocked.data["revision"],
             "action": "reopen",
             "id": confirmed["id"],
             "reason": "Update the consultation evidence",
@@ -100,7 +108,7 @@ class PeopleConsultationTests(TestCase):
         items[0]["naReason"] = "No critical roles are leaving the area."
         items[0].update({"applicable": True, "status": "confirmed", "statusDate": "2026-10-08"})
         response = self.post_checklist({
-            "revision": data["revision"], "action": "confirm", "items": items,
+            "revision": data["revision"], "action": "confirm", "items": items, "openItemsAcknowledged": True,
         })
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.get_checklist()["version"], 0)
@@ -120,6 +128,16 @@ class PeopleConsultationTests(TestCase):
         })
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["items"][0]["status"], "confirmed")
+        self.assertTrue(response.data["items"][0]["confirmedAt"])
+        changed = deepcopy(response.data["items"])
+        changed[0]["outcomeNote"] = "Changed"
+        self.assertEqual(self.post_checklist({"revision": response.data["revision"], "action": "save", "items": changed}).status_code, 400)
+        reopened = self.post_checklist({
+            "revision": response.data["revision"], "action": "reopen",
+            "id": changed[0]["id"], "reason": "Update outcome",
+        })
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertFalse(reopened.data["items"][0]["confirmedAt"])
 
     def test_assigned_migration_manager_controls_owner_updates(self):
         manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
@@ -192,7 +210,7 @@ class PeopleConsultationTests(TestCase):
             upload_url,
             {"file": SimpleUploadedFile(
                 "notice.pdf", b"%PDF-1.4 evidence", content_type="application/pdf"
-            )},
+            ), "revision": 0},
             format="multipart",
         )
         self.assertEqual(response.status_code, 200, response.data)
@@ -201,3 +219,82 @@ class PeopleConsultationTests(TestCase):
         download = self.client.get(uploaded["evidenceUrlForDownload"])
         self.assertEqual(download.status_code, 200)
         download.close()
+
+    def test_confirm_requires_acknowledgement_and_locks_every_write_path(self):
+        data = self.get_checklist()
+        payload = {"revision": data["revision"], "action": "confirm", "items": data["items"]}
+        self.assertEqual(self.post_checklist(payload).status_code, 400)
+        payload["openItemsAcknowledged"] = True
+        response = self.post_checklist(payload)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["locked"])
+        revision = response.data["revision"]
+        for action in ("save", "confirm", "add_item", "reopen"):
+            result = self.post_checklist({"revision": revision, "action": action, "items": data["items"]})
+            self.assertEqual(result.status_code, 409, action)
+        item = response.data["items"][0]
+        result = self.client.post(
+            f"{self.url}evidence/{item['pk']}/",
+            {"revision": revision, "file": SimpleUploadedFile("file.pdf", b"evidence")},
+            format="multipart",
+        )
+        self.assertEqual(result.status_code, 409)
+
+    def test_unlock_is_restricted_audited_and_requires_reason(self):
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        MigrationTeam.objects.create(role="Manager", email="other@example.com")
+        registration = StakeholderRegistration.objects.create(
+            project=self.project,
+            assignments={"migration_manager": {"personIds": [f"migration-team-{manager.pk}"]}},
+        )
+        data = self.get_checklist()
+        locked = self.post_checklist({"revision": data["revision"], "action": "confirm",
+                                      "items": data["items"], "openItemsAcknowledged": True}).data
+        self.assertEqual(self.post_checklist({"revision": locked["revision"], "action": "unlock", "reason": "test"}).status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="other@example.com")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertTrue(self.get_checklist()["canUnlock"])
+        self.assertEqual(self.post_checklist({"revision": locked["revision"], "action": "unlock", "reason": " "}).status_code, 400)
+        result = self.post_checklist({"revision": locked["revision"], "action": "unlock", "reason": "Review changes"})
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertFalse(result.data["locked"])
+        self.assertEqual(result.data["auditLog"][0]["reason"], "Review changes")
+        self.assertEqual(result.data["auditLog"][1]["field"], "locked")
+        registration.assignments = {}
+        registration.save()
+        self.assertTrue(self.get_checklist()["isMigrationManager"])
+        locked_again = self.post_checklist({"revision": result.data["revision"], "action": "confirm",
+                                           "items": result.data["items"], "openItemsAcknowledged": True}).data
+        self.assertFalse(locked_again["canUnlock"])
+        self.assertEqual(self.post_checklist({"revision": locked_again["revision"], "action": "unlock", "reason": "test"}).status_code, 403)
+
+    def test_phase_status_tracks_content_lock_and_legacy_confirmation(self):
+        from api.views.project_gantt import _phase_tracker_states, merge_gantt_tasks_with_template
+
+        def phase():
+            return _phase_tracker_states(self.project)["phase-people-consultation"]
+
+        self.assertEqual(phase()["status"], "not_started")
+        data = self.get_checklist()
+        self.assertFalse(data["started"])
+        self.assertEqual(phase()["status"], "not_started")
+        saved = self.post_checklist({"revision": data["revision"], "action": "save", "items": data["items"]}).data
+        self.assertFalse(saved["started"])
+        self.assertEqual(phase()["status"], "not_started")
+        saved["items"][0]["outcomeNote"] = "Discussion started"
+        saved = self.post_checklist({"revision": saved["revision"], "action": "save", "items": saved["items"]}).data
+        self.assertTrue(saved["started"])
+        self.assertEqual(phase()["status"], "in_progress")
+        locked = self.post_checklist({"revision": saved["revision"], "action": "confirm",
+                                      "items": saved["items"], "openItemsAcknowledged": True}).data
+        self.assertEqual(phase()["status"], "secured")
+        tasks, _ = merge_gantt_tasks_with_template(phase_states=_phase_tracker_states(self.project))
+        task = next(item for item in tasks if item["id"] == "phase-people-consultation")
+        self.assertEqual(task["phaseOpenItems"], 8)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        self.post_checklist({"revision": locked["revision"], "action": "unlock", "reason": "Review"})
+        self.assertEqual(phase()["status"], "in_progress")
+        PeopleConsultationChecklist.objects.filter(project=self.project).update(confirmed_revision=locked["revision"])
+        self.assertFalse(self.get_checklist()["locked"])
+        self.assertEqual(phase()["status"], "in_progress")

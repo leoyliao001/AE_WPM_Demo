@@ -212,7 +212,12 @@
           <article class="workload-metric"><span>Managers with assignments</span><strong>{{ workloadMetrics.managerCount }}</strong></article>
           <article class="workload-metric"><span>Manager-project assignments</span><strong>{{ workloadMetrics.assignmentCount }}</strong><small>Shared projects count for each manager</small></article>
           <article class="workload-metric"><span>Assigned migration scope</span><strong>{{ formatNumber(workloadMetrics.scopeFte) }} <small>FTE</small></strong><small>Project migration scope</small></article>
-          <article class="workload-metric workload-metric--risk"><span>At-risk assignments</span><strong>{{ workloadMetrics.riskAssignments }}</strong><small>At Risk or Off Track</small></article>
+          <article
+            class="workload-metric workload-metric--risk"
+            :class="{ 'workload-metric--risk-active': workloadMetrics.riskAssignments > 0 }"
+          >
+            <span>At-risk assignments</span><strong>{{ workloadMetrics.riskAssignments }}</strong><small>At Risk or Off Track</small>
+          </article>
         </section>
 
         <div class="scope-note" role="note">
@@ -276,7 +281,9 @@
                 <small>{{ manager.email }}</small>
               </span>
               <span class="manager-select__projects"><strong>{{ manager.projectCount }}</strong><small>{{ formatNumber(manager.scopeFte) }} FTE</small></span>
-              <span class="manager-select__risk">{{ manager.riskCount }}</span>
+              <span class="manager-select__risk" :class="{ 'manager-select__risk--active': manager.riskCount > 0 }">
+                {{ manager.riskCount }}
+              </span>
             </button>
           </section>
 
@@ -1132,7 +1139,9 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
   color: var(--portfolio-brand);
 }
 .metric-label mc-icon { color: var(--portfolio-blue-600); }
-.metric--amber .metric-label mc-icon, .workload-metric--risk > strong { color: var(--portfolio-danger); }
+.metric--amber .metric-label mc-icon, .workload-metric > strong { color: var(--portfolio-brand); }
+.workload-metric--risk > strong { color: #287d3c; }
+.workload-metric--risk-active > strong { color: var(--portfolio-danger); }
 .health-segment--on-track { background: var(--portfolio-success); color: var(--portfolio-text); }
 .health-segment--at-risk { background: var(--portfolio-warning); color: var(--portfolio-text); }
 .health-segment--off-track { background: var(--portfolio-danger); color: #fff; }
@@ -1148,7 +1157,7 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
   line-height: 1.5;
 }
 .health-definition strong { color: var(--portfolio-brand); }
-.allocation-track span, .breakdown-track span { background: var(--portfolio-blue-600); }
+.allocation-track span, .breakdown-track span { background: var(--portfolio-blue-700); }
 .breakdown-track--at-risk span { background: var(--portfolio-warning); }
 .breakdown-track--off-track span { background: var(--portfolio-danger); }
 .portfolio-table th { border-color: var(--portfolio-divider); background: #f7fafc; color: var(--portfolio-muted); }
@@ -1166,15 +1175,16 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .progress-track { background: var(--portfolio-divider); }
 .progress-track span { background: var(--portfolio-blue-300); }
 .record-count { background: var(--portfolio-divider); color: var(--portfolio-text); }
-.scope-note { border-color: var(--portfolio-info-light); border-left-color: var(--portfolio-blue-400); background: #f3fafe; color: var(--portfolio-brand); }
-.scope-note mc-icon { color: var(--portfolio-blue-600); }
+.scope-note { border-color: #dce8ee; border-left-color: var(--portfolio-blue-700); background: #f4f8fa; color: var(--portfolio-brand); }
+.scope-note mc-icon { color: var(--portfolio-blue-700); }
 .manager-list__columns { border-color: var(--portfolio-divider); background: #f7fafc; color: var(--portfolio-muted); }
 .manager-select { border-color: var(--portfolio-divider); color: var(--portfolio-text); }
-.manager-select:hover, .manager-select--active { background: #f0f8fc; }
-.manager-select--active { box-shadow: inset 3px 0 var(--portfolio-blue-400); }
-.manager-avatar { background: var(--portfolio-info-light); color: var(--portfolio-brand); }
+.manager-select:hover, .manager-select--active { background: #f2f7fa; }
+.manager-select--active { box-shadow: inset 3px 0 var(--portfolio-blue-700); }
+.manager-avatar { background: rgba(0, 84, 135, .08); color: var(--portfolio-brand); }
 .manager-select__projects, .manager-select__risk { color: var(--portfolio-text); }
-.manager-select__risk { border: 1px solid rgba(118, 86, 0, .35); background: rgba(255, 208, 41, .24); }
+.manager-select__risk { border: 1px solid rgba(64, 171, 53, .28); background: rgba(64, 171, 53, .1); color: #216e2e; }
+.manager-select__risk--active { border-color: rgba(255, 208, 41, .52); background: rgba(255, 208, 41, .24); color: #765600; }
 .manager-detail__header, .manager-detail__metrics, .focus-section { border-color: var(--portfolio-divider); }
 .manager-detail__metrics > div, .focus-breakdown { border-color: var(--portfolio-divider); background: #fff; }
 .breakdown-row { color: var(--portfolio-muted); }

@@ -4,6 +4,42 @@ A full-stack Migration Portal demo with a separated frontend and backend: Vue 3 
 
 ---
 
+## Updating the Dev Record
+
+Use the **Dev Record** worksheet in
+[WPM_Pulse_Development_Plan 2.0.xlsx](https://teamsite.maerskgroup.com/:x:/r/teams/WPMPulse/_layouts/15/Doc.aspx?sourcedoc=%7BE1598BC7-32CA-4B3D-9E4D-F7101AA3DF2B%7D&file=WPM_Pulse_Development_Plan%202.0.xlsx&action=default&mobileredirect=true&wdwpf=doclib-t).
+The workbook is shared; use the existing shared browser tab when available.
+
+1. Review the requested changes against the conversation and implementation.
+   Record the actual request date and distinguish completed code, testing and
+   deployment. Do not describe a proposed or unverified change as completed.
+2. Open **Dev Record** in Excel for the web and inspect the existing entries.
+   Find the first completely empty row after the last record, checking columns
+   A through D. Do not overwrite, delete or reorder existing entries. If the
+   append position or another person's concurrent edits are unclear, stop and
+   confirm before writing.
+3. Append one row per page or coherent change, in date order when possible:
+
+   | Column | Header | Entry |
+   |--------|--------|-------|
+   | A | `request date` | Actual request date, using the sheet's date format, e.g. `12/14/2026`. |
+   | B | `change` | Page and concise change title. |
+   | C | `status` | Match the sheet's existing wording, such as `finished` for implemented work or `pending` for unfinished work. |
+   | D | `details` | Summarize behavior, permissions, validation and affected pages as relevant. Note pending deployment, required migrations and known risks explicitly. |
+
+   A `finished` implementation is not necessarily deployed: state that
+   separately in **details**. Preserve historical dates rather than using the
+   date the spreadsheet is edited.
+4. Use the Name Box to navigate to the new cells, enter the values, and commit
+   each edit. For long descriptions, select the newly added rows, enable **Home
+   > Wrap Text**, then use **Format > Auto Fit Row Height**. Preserve the
+   existing columns and formatting elsewhere.
+5. Re-read the new cells and dates, confirm no existing entries were changed,
+   and wait for Excel's **Saved** indicator. If saving fails or edit access is
+   unavailable, report the limitation rather than claiming the update succeeded.
+
+---
+
 ## Opportunity Assessment task scoping
 
 The assessment page reuses `refer doc/WPM_Pulse_OA_Task_Scoping.html`, including its complete 1,670-task catalogue and both scoping methods. Keep that file in the deployed repository: Vite bundles the UI, and the backend reads its catalogue to validate immutable task taxonomy. Restart the backend and rebuild the frontend together when changing the template.
@@ -391,6 +427,21 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   deletion while locked. Project Phases and Gantt show saved drafts as In progress
   and locked Charters as Secured, with a separate Needs review warning.
 - Apply backend migrations before deploying this feature.
+
+### People Consultation & Compliance
+
+- Save draft stores changes across the checklist without locking the page;
+  evidence files are saved immediately on upload. A confirmed item
+  requires a completion date and evidence or an outcome; saving it freezes that
+  item until it is reopened with a reason.
+- Confirm checklist locks the entire page without starting an approval. Open
+  items are allowed only after an explicit warning is acknowledged; they remain
+  visible as warnings on Project Phases and Gantt.
+- Only the assigned Migration Manager or a Super Admin can unlock the page,
+  with a reason recorded in the audit history. Individually confirmed items
+  remain frozen until reopened. Older checklist confirmations are not
+  automatically locked after migration and must be confirmed again.
+- Apply migration `0092_people_consultation_page_lock` before deploying.
 
 ### Lessons Learnt database
 
