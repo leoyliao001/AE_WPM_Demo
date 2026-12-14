@@ -538,10 +538,15 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   registrations require a manual Lock Page after deploying migration 0089.
 - Portfolio Overview shows the effective Migration Manager assignment from
   Stakeholder Registration, including Migration Team defaults before the
-  registration is saved, and a manager summary by project count, phase, region,
-  RAG and migration-scope FTE. FTE is not a measure of manager effort; shared
-  projects count against every assigned manager. WPM Focals default to My Projects
-  (requestor, assigned focal or assigned manager), with an All Projects view.
+  registration is saved. The Projects tab summarizes portfolio health and
+  migration scope, ranks managers by assigned project scope, and provides
+  project search and region, phase and RAG filters. The Manager Workload tab
+  provides manager and project search, region, product, phase and RAG filters;
+  per-manager project details; and project-count, phase, region, product, RAG,
+  progress and target-date breakdowns.
+  Migration-scope FTE is not a measure of manager effort or capacity; shared
+  projects count against every assigned manager. WPM Focals default to My
+  Projects (requestor, assigned focal or assigned manager), with an All Projects view.
   An effective WPM Focal or Super Admin can change managers in the table;
   changes update Stakeholder Registration, creating it from the displayed
   defaults when needed, retain existing role and page locks, and are recorded
