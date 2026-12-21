@@ -21,6 +21,7 @@ from api.services.project_artefacts import (
 from api.views.gsc_site_requests import project_gsc_site_requests
 from api.services.intake_options import all_location_strategy_options
 from api.services.learning_capability import learning_progress_summary
+from api.services.project_page_edit_lease import check_external_write, require_write
 
 
 def _resource_audit_history(audit_log):
@@ -54,11 +55,12 @@ def _serialize(project, record, kind, email):
     if business_case:
         _, business_case_scope, _, fingerprint = build_business_case(project, business_case)
         business_case_status = case_status(business_case, fingerprint, approval_progress(project))
-        locked = business_case_status in {"submitted", "approved"}
+        locked = business_case.status == "submitted"
+        current = business_case_status in {"submitted", "approved"}
         business_case_source = {
             "locked": locked,
             "status": business_case_status,
-            "population": sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if locked else None,
+            "population": sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if current else None,
         }
     permissions = project_permissions(project, email, kind)
     changed = bool(record and record.source_version != source["version"])
@@ -367,6 +369,11 @@ def project_artefact(request, project_id, kind):
             return Response({"error": "You do not have permission for this action."}, status=403)
         if record and record.status == "confirmed" and action != "reopen":
             return Response({"error": "Confirmed records are frozen. Reopen with a reason before editing."}, status=409)
+        if blocked := require_write(request, project, kind.replace("_", "-"), email):
+            return blocked
+        if kind == "resources" and action in {"submit", "reopen"}:
+            if blocked := check_external_write(request, project, "gantt", email, "resources_change", can_override=False):
+                return blocked
         previous = {"status": record.status, "sourceVersion": record.source_version} if record else {}
         if record:
             fields = ("rows",) if kind == "resources" else ("systems", "barriers", "it_items", "it_confirmation")
@@ -461,9 +468,10 @@ def resource_projects(request):
         if case:
             _, business_case_scope, _, fingerprint = build_business_case(project, case)
             business_case_status = case_status(case, fingerprint, approval_progress(project))
-            business_case["locked"] = business_case_status in {"submitted", "approved"}
+            business_case["locked"] = case.status == "submitted"
             business_case["status"] = business_case_status
-            business_case["population"] = sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if business_case["locked"] else None
+            current = business_case_status in {"submitted", "approved"}
+            business_case["population"] = sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if current else None
             approved = business_case["status"] == "approved"
         else:
             progress = legacy_progress.get(project.migration_request_id)
@@ -505,8 +513,8 @@ def resource_projects(request):
             "targetStartDate": project.target_start_date,
             "targetEndDate": project.target_end_date,
             "approvedFte": population if approved else None,
-            "pipelineFte": population if business_case["locked"] and not approved else None,
-            "approvalStatus": "Approved" if approved else "Pipeline" if business_case["locked"] else "Not locked",
+            "pipelineFte": population if business_case["status"] == "submitted" else None,
+            "approvalStatus": "Approved" if approved else "Needs review" if business_case["status"] == "needs_review" else "Pipeline" if business_case["status"] == "submitted" else "Not locked",
             "businessCase": business_case,
             "resourceSummary": {
                 "total": len(resource_rows),

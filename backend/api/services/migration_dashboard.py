@@ -106,9 +106,74 @@ def serialize_project_overview(submission: MigrationIntakeSubmission) -> dict:
     }
 
 
+def serialize_assigned_managers(registration, manager_options) -> list[dict]:
+    assignments = registration.assignments or {} if registration else {}
+    assignment = assignments.get("migration_manager")
+    if not registration or "migration_manager" not in assignments:
+        person_ids = [person.get("id") for person in manager_options if isinstance(person, dict)]
+    else:
+        person_ids = assignment.get("personIds", []) if isinstance(assignment, dict) else []
+    if isinstance(assignment, dict) and assignment.get("notApplicable"):
+        return []
+    if not isinstance(person_ids, list):
+        return []
+
+    return _serialize_assigned_team_people(registration, manager_options, person_ids)
+
+
+def serialize_assigned_wpm_focals(registration, focal_options) -> list[dict]:
+    assignments = registration.assignments or {} if registration else {}
+    assignment = assignments.get("wpm_focals")
+    if not registration or "wpm_focals" not in assignments:
+        person_ids = [person.get("id") for person in focal_options if isinstance(person, dict)]
+    elif not isinstance(assignment, dict):
+        return []
+    elif assignment.get("notApplicable"):
+        return []
+    elif not assignment.get("personIds") and not assignment.get("lockedAt"):
+        person_ids = [person.get("id") for person in focal_options if isinstance(person, dict)]
+    else:
+        person_ids = assignment.get("personIds", [])
+    if not isinstance(person_ids, list):
+        return []
+
+    return _serialize_assigned_team_people(registration, focal_options, person_ids)
+
+
+def _serialize_assigned_team_people(registration, options, person_ids):
+    team_members_by_id = {
+        str(person.get("id") or ""): person
+        for person in (registration.team_members or [])
+        if isinstance(person, dict)
+    } if registration else {}
+    options_by_id = {
+        str(person.get("id") or ""): person
+        for person in options
+        if isinstance(person, dict)
+    }
+    results = []
+    seen_emails = set()
+    for person_id in person_ids:
+        person_id = str(person_id)
+        person = team_members_by_id.get(person_id) or options_by_id.get(person_id)
+        if not person:
+            continue
+        email = str(person.get("email") or "").strip().lower()
+        if not email or email in seen_emails:
+            continue
+        seen_emails.add(email)
+        results.append({"email": email, "name": person.get("fullName") or email})
+    return results
+
+
 def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
-    from api.services.business_case import approval_progress, build_business_case, case_status
+    from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
     online = BusinessCase.objects.filter(project=submission).first()
+    charter = ProjectCharter.objects.filter(project=submission).first()
+    charter_review = False
+    if charter and charter.locked_at:
+        from api.services.project_charter import build_charter_sources
+        charter_review = charter.source_fingerprint != build_charter_sources(submission)[1]
     online_status = case_status(online, build_business_case(submission, online)[3], approval_progress(submission)) if online else None
     overview = serialize_project_overview(submission)
     overview.update(
@@ -123,7 +188,9 @@ def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
             "customApprovalFile": _serialize_approval_file(submission),
             "products": submission.products or [],
             "proposedScope": submission.proposed_scope,
-            "projectCharterSaved": ProjectCharter.objects.filter(project=submission).exists(),
+            "projectCharterSaved": charter is not None,
+            "projectCharterCompletionStatus": "secured" if charter and charter.locked_at else "in_progress" if charter else "not_started",
+            "projectCharterNeedsReview": charter_review,
             "languageDependencies": submission.language_dependencies or [],
             "businessCaseSubmissionDate": (
                 submission.business_case_submission_date.isoformat()
@@ -132,6 +199,9 @@ def serialize_project_detail(submission: MigrationIntakeSubmission) -> dict:
             ),
             "businessCaseFile": serialize_business_case_file(submission),
             "businessCaseOnlineStatus": online_status,
+            "businessCaseCompletionStatus": business_case_completion(online) if online else (
+                "secured" if submission.business_case_submission_date else "not_started"
+            ),
             "businessCaseNeedsReview": online_status == "needs_review",
             "attachments": serialize_intake_attachments(submission),
             "updatedAt": submission.updated_at.isoformat() if submission.updated_at else "",

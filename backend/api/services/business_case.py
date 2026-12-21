@@ -31,19 +31,25 @@ def money(value):
 
 
 def source_data(project):
+    from api.services.scope_status import locked_final_fte
+
     statement = ScopeStatement.objects.filter(project=project).prefetch_related("lines").first()
+    lines = list(statement.lines.all()) if statement else []
+    locked_final = locked_final_fte(statement, lines)
     scope = {
         "inScope": project.proposed_scope or "",
         "assumptions": statement.assumptions if statement else "",
         "status": statement.status if statement else "missing",
         "reviewRequired": statement.review_required if statement else False,
         "revision": statement.revision if statement else 0,
-        "finalProjectFte": statement.final_project_fte if statement else None,
+        "finalProjectFte": (locked_final if statement and locked_final is not None
+                            and (statement.status != "submitted" or statement.final_project_fte is None)
+                            else statement.final_project_fte if statement else None),
         "auditLog": statement.audit_log if statement else [],
         "lines": [
             {"jobLevel": line.job_level, "finalFte": line.final_fte,
              "lockedAt": line.locked_at.isoformat() if line.locked_at else None}
-            for line in (statement.lines.all() if statement else [])
+            for line in lines
         ],
     }
     intake = {field: getattr(project, field) for field in INTAKE_FIELDS}
@@ -56,7 +62,7 @@ def source_data(project):
 
 def scope_ready(scope):
     return bool(
-        scope["status"] == "submitted" and not scope.get("reviewRequired")
+        not scope.get("reviewRequired")
         and scope["finalProjectFte"] is not None
         and {line["jobLevel"] for line in scope["lines"]} == set(LEVELS)
         and all(line["lockedAt"] and line["finalFte"] is not None for line in scope["lines"])
@@ -79,11 +85,11 @@ def _calculate_financials(intake, scope, inputs):
         errors.append("Exactly one source country and one destination GSC site are required. Multi-location FTE allocation is not yet captured.")
     if scope.get("reviewRequired"):
         errors.append(
-            "The previously submitted Scope Statement is out of date because the Intake source data changed. "
-            "Reopen it, review the updated information and resubmit Scope before submitting the Business Case."
+            "The locked Scope Statement is out of date because the Intake source data changed. "
+            "Review the updated information and lock Scope again before submitting the Business Case."
         )
     elif not scope_ready(scope):
-        errors.append("Submit Scope with all four job levels locked and a matching final FTE total.")
+        errors.append("Lock Scope with all four job levels complete and a matching final FTE total.")
     try:
         year = date.fromisoformat(intake["target_start_date"]).year
         end = date.fromisoformat(intake["target_end_date"])
@@ -168,10 +174,17 @@ def build_business_case(project, record=None):
 
 
 def approval_progress(project):
-    from api.views.approval_cycle import _progress
+    from api.views.approval_cycle import ROLE_FIELD_MAP, _progress
 
     workflow = ApprovalWorkflow.objects.filter(migration_request_id=project.migration_request_id).first()
-    return _progress(workflow) if workflow else None
+    if not workflow:
+        return None
+    progress = _progress(workflow)
+    progress["statuses"] = {
+        role: getattr(workflow, fields["status"]) or "pending"
+        for role, fields in ROLE_FIELD_MAP.items()
+    }
+    return progress
 
 
 def case_status(record, fingerprint, progress):
@@ -180,6 +193,31 @@ def case_status(record, fingerprint, progress):
     if record.status == "submitted" and progress and progress["step"] > progress["seqLen"] and progress["completed"]:
         return "approved"
     return record.status
+
+
+def business_case_completion(record):
+    if not record:
+        return "not_started"
+    if record.status == "submitted":
+        return "secured"
+    inputs = record.financial_inputs or {}
+    original_intake = {}
+    for entry in record.audit_log or []:
+        for field, change in entry.get("intakeChanges", {}).items():
+            if field in INTAKE_FIELDS and field not in original_intake:
+                original_intake[field] = change["old"]
+    has_data = (
+        any(str(value or "").strip() for value in (record.details or {}).values())
+        or inputs.get("oneTimeCost") not in (None, "")
+        or decimal_value(inputs.get("adjustment") or "0", "Adjustment", signed=True) != 0
+        or bool(str(inputs.get("adjustmentReason") or "").strip())
+        or any(
+            getattr(record.project, field) != original
+            and getattr(record.project, field) not in (None, "", [])
+            for field, original in original_intake.items()
+        )
+    )
+    return "in_progress" if has_data else "not_started"
 
 
 def online_case_is_approved(project):

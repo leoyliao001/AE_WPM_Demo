@@ -10,6 +10,7 @@ from api.models import (
     MigrationIntakeSubmission,
     MigrationTeam,
     ProjectAttributesAccess,
+    ProjectPageEditLeaseAudit,
     StakeholderRegistration,
 )
 
@@ -41,6 +42,12 @@ class LearningCapabilityTests(TestCase):
         )
         self.client = APIClient()
         self.url = f"/api/migration-dashboard/projects/{self.project.pk}/learning-capability/"
+        self.lease_url = f"/api/migration-dashboard/projects/{self.project.pk}/edit-lease/learning-capability/"
+
+    def acquire(self):
+        response = self.client.post(self.lease_url, {"action": "acquire"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data["token"]
 
     def state(self):
         return {
@@ -70,9 +77,10 @@ class LearningCapabilityTests(TestCase):
         self.assertEqual(unassigned.status_code, 403)
 
         self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
         saved = self.client.put(
             self.url,
-            {"revision": 0, "state": self.state()},
+            {"revision": 0, "state": self.state(), "editToken": token},
             format="json",
         )
         self.assertEqual(saved.status_code, 200, saved.data)
@@ -82,10 +90,11 @@ class LearningCapabilityTests(TestCase):
 
     def test_stale_revision_is_rejected_without_overwriting_saved_state(self):
         self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
-        first = self.client.put(self.url, {"revision": 0, "state": self.state()}, format="json")
+        token = self.acquire()
+        first = self.client.put(self.url, {"revision": 0, "state": self.state(), "editToken": token}, format="json")
         self.assertEqual(first.status_code, 200, first.data)
         stale_state = {**self.state(), "plans": {"Wave 2": {}}}
-        stale = self.client.put(self.url, {"revision": 0, "state": stale_state}, format="json")
+        stale = self.client.put(self.url, {"revision": 0, "state": stale_state, "editToken": token}, format="json")
         self.assertEqual(stale.status_code, 409)
         self.assertEqual(
             LearningCapabilityRecord.objects.get(project=self.project).state,
@@ -96,12 +105,14 @@ class LearningCapabilityTests(TestCase):
         with tempfile.TemporaryDirectory() as media_root:
             with override_settings(MEDIA_ROOT=media_root):
                 self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+                token = self.acquire()
                 uploaded = SimpleUploadedFile("training.pdf", b"evidence bytes", content_type="application/pdf")
                 response = self.client.put(
                     self.url,
                     {
                         "revision": "0",
                         "state": json.dumps(self.state()),
+                        "editToken": token,
                         "evidence": uploaded,
                     },
                     format="multipart",
@@ -135,9 +146,41 @@ class LearningCapabilityTests(TestCase):
     def test_super_admin_can_save(self):
         ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
         self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        token = self.acquire()
         response = self.client.put(
             self.url,
-            {"revision": 0, "state": self.state()},
+            {"revision": 0, "state": self.state(), "editToken": token},
             format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
+
+    def test_edit_session_is_exclusive_and_required_for_save(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        payload = {"revision": 0, "state": self.state()}
+        self.assertEqual(self.client.put(self.url, payload, format="json").status_code, 409)
+        token = self.acquire()
+        other = APIClient()
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        other.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        self.assertEqual(other.post(self.lease_url, {"action": "acquire"}, format="json").status_code, 423)
+        self.assertEqual(other.put(self.url, {**payload, "editToken": token}, format="json").status_code, 409)
+        self.assertEqual(self.client.put(self.url, {**payload, "editToken": token}, format="json").status_code, 200)
+        self.assertEqual(self.client.post(self.lease_url, {"action": "release", "token": token}, format="json").status_code, 200)
+        self.assertEqual(self.client.put(self.url, {**payload, "editToken": token}, format="json").status_code, 409)
+        self.assertEqual(other.post(self.lease_url, {"action": "acquire"}, format="json").status_code, 200)
+
+    def test_super_admin_override_requires_reason_and_audits(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        self.assertEqual(self.client.post(self.lease_url, {"action": "override", "reason": "test"}, format="json").status_code, 403)
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        admin = APIClient()
+        admin.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        self.assertTrue(admin.get(self.lease_url).data["canOverride"])
+        self.assertEqual(admin.post(self.lease_url, {"action": "override", "reason": " "}, format="json").status_code, 400)
+        self.assertFalse(ProjectPageEditLeaseAudit.objects.exists())
+        self.assertEqual(admin.post(self.lease_url, {"action": "override", "reason": "Resolve conflict"}, format="json").status_code, 200)
+        audit = ProjectPageEditLeaseAudit.objects.get()
+        self.assertEqual((audit.page, audit.actor_email, audit.previous_owner_email, audit.reason),
+                         ("learning-capability", "admin@example.com", "manager@example.com", "Resolve conflict"))
+        self.assertEqual(self.client.post(self.lease_url, {"action": "heartbeat", "token": token}, format="json").status_code, 409)

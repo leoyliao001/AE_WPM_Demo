@@ -37,9 +37,12 @@ test('resilience review button remains visible after review and cannot repeat it
   const state = {
     questionnaire: { status: 'submitted', reviews: {} },
     record: { source: { reviewers: { resilience: [{}] } } },
-    busy: '', dirty: false, canReviewResilience: true, reviewComment: '', act() {},
+    busy: '', dirty: false, leaseCanEdit: false, canReviewResilience: true, reviewComment: '', act() {},
   }
   let html = await renderButton("act('review', { reviewRole: 'resilience'", state)
+  assert.match(html, /disabled/)
+  state.leaseCanEdit = true
+  html = await renderButton("act('review', { reviewRole: 'resilience'", state)
   assert.match(html, /label="Review"/)
   assert.doesNotMatch(html, /disabled/)
   state.questionnaire.reviews.resilience = { by: 'resilience@example.com' }

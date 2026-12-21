@@ -8,7 +8,7 @@ import { createServer } from 'vite'
 test('directory search debounces and ignores obsolete responses and failures', async () => {
   const server = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)), configFile: false,
-    server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom',
   })
   const original = { get: axios.get, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout }
   let timer

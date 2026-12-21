@@ -1,6 +1,13 @@
 from django.db import transaction
 
-from api.models import MigrationIntakeAttachment, MigrationIntakeSubmission
+from api.models import (
+    MigrationIntakeAttachment,
+    MigrationIntakeSubmission,
+    MigrationTeam,
+    StakeholderRegistration,
+    UserNameList,
+)
+from api.permissions.attributes_access import normalize_email
 
 
 def _as_list(value):
@@ -75,6 +82,84 @@ def create_submission_from_payload(payload: dict, files=None) -> MigrationIntake
             _as_list(payload.get("languageDependencies"))
         ),
         fte_number=str(payload.get("fteNumber", "")),
+    )
+
+    requestor_email = normalize_email(payload.get("requestor"))
+    migration_team_rows = list(MigrationTeam.objects.order_by("id"))
+    names_by_email = {
+        normalize_email(person["mail"]): person["display_name"]
+        for person in UserNameList.objects.filter(
+            mail__in=[row.email for row in migration_team_rows]
+        ).values("mail", "display_name")
+    }
+    team_members = []
+    seen_emails = set()
+    for row in migration_team_rows:
+        email = normalize_email(row.email)
+        if not email or email in seen_emails:
+            continue
+        seen_emails.add(email)
+        team_members.append({
+            "id": f"migration-team-{row.id}",
+            "fullName": names_by_email.get(email) or email,
+            "email": email,
+            "title": "",
+            "organization": "",
+            "location": "",
+        })
+    if requestor_email and requestor_email not in seen_emails:
+        team_members.append({
+            "id": f"intake-requestor-{submission.id}",
+            "fullName": names_by_email.get(requestor_email) or requestor_email,
+            "email": requestor_email,
+            "title": "",
+            "organization": "",
+            "location": "",
+        })
+
+    manager_row = next(
+        (row for row in migration_team_rows if row.role == "Manager" and normalize_email(row.email) == requestor_email),
+        None,
+    )
+    wpm_rows = [row for row in migration_team_rows if row.role == "Wpm_Focal"]
+    wpm_ids = [f"migration-team-{row.id}" for row in wpm_rows]
+
+    requestor_id = (
+        f"migration-team-{manager_row.id}"
+        if manager_row
+        else next(
+            (person["id"] for person in team_members if person["email"] == requestor_email),
+            "",
+        )
+    )
+    assignments = {
+        "migration_manager": {
+            "lockedAt": "",
+            "lockedBy": "",
+            "notes": "",
+            "notApplicable": False,
+            "personIds": [requestor_id] if manager_row and requestor_id else [],
+        },
+        "area_poc": {
+            "lockedAt": "",
+            "lockedBy": "",
+            "notes": "",
+            "notApplicable": False,
+            "personIds": [requestor_id] if not manager_row and requestor_id else [],
+        },
+        "wpm_focals": {
+            "lockedAt": "",
+            "lockedBy": "",
+            "notes": "",
+            "notApplicable": False,
+            "personIds": wpm_ids,
+        },
+    }
+    StakeholderRegistration.objects.create(
+        project=submission,
+        team_members=team_members,
+        migration_team_defaults_applied=True,
+        assignments=assignments,
     )
 
     for uploaded_file in (files or []):

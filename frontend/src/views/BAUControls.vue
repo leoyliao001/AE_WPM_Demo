@@ -40,8 +40,9 @@
       </div>
 
       <form v-else class="bau-form" @submit.prevent>
+        <ProjectEditSessionBar :session="session" />
         <section class="agreement-meta">
-          <mc-input
+          <mc-input :disabled="!canEditForm"
             label="Migration"
             :value.prop="form.migrationName"
             maxlength="255"
@@ -50,7 +51,7 @@
             width="full-width"
             @input="setText('migrationName', $event)"
           />
-          <mc-input
+          <mc-input :disabled="!canEditForm"
             label="Product"
             :value.prop="form.product"
             maxlength="255"
@@ -59,7 +60,7 @@
             width="full-width"
             @input="setText('product', $event)"
           />
-          <mc-input
+          <mc-input :disabled="!canEditForm"
             label="Area"
             :value.prop="form.area"
             maxlength="255"
@@ -68,7 +69,7 @@
             width="full-width"
             @input="setText('area', $event)"
           />
-          <mc-input
+          <mc-input :disabled="!canEditForm"
             label="BAU effective from"
             type="date"
             :value.prop="form.effectiveFrom"
@@ -87,7 +88,7 @@
             </div>
           </div>
           <div class="field-grid field-grid--two">
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="Area owner"
               :value.prop="form.areaOwner"
               maxlength="255"
@@ -96,7 +97,7 @@
               width="full-width"
               @input="setText('areaOwner', $event)"
             />
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="GSC owner"
               :value.prop="form.gscOwner"
               maxlength="255"
@@ -106,7 +107,7 @@
               @input="setText('gscOwner', $event)"
             />
           </div>
-          <mc-textarea
+          <mc-textarea :disabled="!canEditForm"
             label="Scope covered"
             :value.prop="form.scopeCovered"
             maxlength="5000"
@@ -127,7 +128,7 @@
             </div>
           </div>
           <div class="field-grid field-grid--four">
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="Performance / KPI reference"
               :value.prop="form.kpiReference"
               maxlength="255"
@@ -136,7 +137,7 @@
               width="full-width"
               @input="setText('kpiReference', $event)"
             />
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="Reporting source"
               :value.prop="form.reportingSource"
               maxlength="255"
@@ -145,7 +146,7 @@
               width="full-width"
               @input="setText('reportingSource', $event)"
             />
-            <mc-select
+            <mc-select :disabled="!canEditForm"
               label="Review cadence"
               :value.prop="form.reviewCadence"
               fit="medium"
@@ -154,7 +155,7 @@
             >
               <mc-option v-for="option in reviewCadenceOptions" :key="option" :value="option">{{ option }}</mc-option>
             </mc-select>
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="Performance owner"
               :value.prop="form.performanceOwner"
               maxlength="255"
@@ -175,7 +176,7 @@
             </div>
           </div>
           <div class="field-grid field-grid--two">
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="BAU forum / channel"
               :value.prop="form.bauForumChannel"
               maxlength="255"
@@ -184,7 +185,7 @@
               width="full-width"
               @input="setText('bauForumChannel', $event)"
             />
-            <mc-select
+            <mc-select :disabled="!canEditForm"
               label="Working cadence"
               :value.prop="form.workingCadence"
               fit="medium"
@@ -193,7 +194,7 @@
             >
               <mc-option v-for="option in workingCadenceOptions" :key="option" :value="option">{{ option }}</mc-option>
             </mc-select>
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="Area operational contact"
               :value.prop="form.areaOperationalContact"
               maxlength="255"
@@ -202,7 +203,7 @@
               width="full-width"
               @input="setText('areaOperationalContact', $event)"
             />
-            <mc-input
+            <mc-input :disabled="!canEditForm"
               label="GSC operational contact"
               :value.prop="form.gscOperationalContact"
               maxlength="255"
@@ -225,7 +226,7 @@
           <div class="escalation-grid">
             <div class="escalation-box">
               <h3>Normal operational issue</h3>
-              <mc-input
+              <mc-input :disabled="!canEditForm"
                 label="Route"
                 :value.prop="form.normalIssueRoute"
                 maxlength="255"
@@ -238,7 +239,7 @@
             <span class="escalation-arrow" aria-hidden="true">›</span>
             <div class="escalation-box">
               <h3>Leadership intervention needed</h3>
-              <mc-input
+              <mc-input :disabled="!canEditForm"
                 label="Route"
                 :value.prop="form.leadershipRoute"
                 maxlength="255"
@@ -249,7 +250,7 @@
               />
             </div>
           </div>
-          <mc-textarea
+          <mc-textarea :disabled="!canEditForm"
             label="Specific escalation note, if needed"
             :value.prop="form.escalationNote"
             maxlength="5000"
@@ -276,16 +277,16 @@
           <div class="acceptance-grid">
             <section class="acceptance-party" aria-labelledby="area-acceptance-heading">
               <h3 id="area-acceptance-heading">Area</h3>
-              <mc-checkbox-group
+              <mc-checkbox-group :disabled="!canEditForm"
                 name="areaAcceptance"
                 orientation="horizontal"
                 :value.prop="areaAcceptanceValue"
                 @change="setAcceptance('areaAccepted', $event)"
               >
-                <mc-checkbox name="areaAcceptance" value="accepted" label="Accepted" />
+                <mc-checkbox name="areaAcceptance" value="accepted" label="Accepted" :disabled="!canEditForm" />
               </mc-checkbox-group>
               <div class="field-grid field-grid--two">
-                <mc-input
+                <mc-input :disabled="!canEditForm"
                   label="Name / role"
                   :value.prop="form.areaNameRole"
                   maxlength="255"
@@ -293,7 +294,7 @@
                   width="full-width"
                   @input="setText('areaNameRole', $event)"
                 />
-                <mc-input
+                <mc-input :disabled="!canEditForm"
                   label="Date"
                   type="date"
                   :value.prop="form.areaAcceptanceDate"
@@ -305,16 +306,16 @@
             </section>
             <section class="acceptance-party" aria-labelledby="gsc-acceptance-heading">
               <h3 id="gsc-acceptance-heading">GSC</h3>
-              <mc-checkbox-group
+              <mc-checkbox-group :disabled="!canEditForm"
                 name="gscAcceptance"
                 orientation="horizontal"
                 :value.prop="gscAcceptanceValue"
                 @change="setAcceptance('gscAccepted', $event)"
               >
-                <mc-checkbox name="gscAcceptance" value="accepted" label="Accepted" />
+                <mc-checkbox name="gscAcceptance" value="accepted" label="Accepted" :disabled="!canEditForm" />
               </mc-checkbox-group>
               <div class="field-grid field-grid--two">
-                <mc-input
+                <mc-input :disabled="!canEditForm"
                   label="Name / role"
                   :value.prop="form.gscNameRole"
                   maxlength="255"
@@ -322,7 +323,7 @@
                   width="full-width"
                   @input="setText('gscNameRole', $event)"
                 />
-                <mc-input
+                <mc-input :disabled="!canEditForm"
                   label="Date"
                   type="date"
                   :value.prop="form.gscAcceptanceDate"
@@ -370,7 +371,7 @@
               fit="medium"
               :label="saving && saveAction === 'save' ? 'Saving…' : agreementStatus === 'confirmed' ? 'Save changes as draft' : 'Save draft'"
               :loading="saving && saveAction === 'save'"
-              :disabled="saving"
+              :disabled="!canEditForm"
               @click="saveAgreement('save')"
             />
             <mc-button
@@ -378,7 +379,7 @@
               fit="medium"
               :label="saving && saveAction === 'confirm' ? 'Confirming…' : 'Confirm agreement'"
               :loading="saving && saveAction === 'confirm'"
-              :disabled="saving"
+              :disabled="!canEditForm"
               @click="saveAgreement('confirm')"
             />
           </div>
@@ -393,6 +394,9 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import {
   BAU_REVIEW_CADENCE_OPTIONS,
@@ -456,6 +460,12 @@ const saveAction = ref('')
 const loadError = ref('')
 const saveError = ref('')
 const successMessage = ref('')
+const savedForm = ref('')
+const dirty = computed(() => Boolean(project.value) && JSON.stringify(form) !== savedForm.value)
+const pending = computed(() => loading.value || saving.value)
+useUnsavedChanges(dirty, pending)
+const session = useArtefactEditSession('bau-controls', { reload: loadAgreement, dirty, pending })
+const canEditForm = computed(() => session.canEdit.value && !pending.value)
 const areaAcceptanceValue = computed(() => form.areaAccepted ? ['accepted'] : [])
 const gscAcceptanceValue = computed(() => form.gscAccepted ? ['accepted'] : [])
 const statusLabel = computed(() => agreementStatus.value === 'confirmed' ? 'CONFIRMED' : 'POST-HYPERCARE · DRAFT')
@@ -471,10 +481,11 @@ useTopbarNotice(computed(() => {
 }))
 
 async function loadAgreement() {
-  if (!projectId.value) {
+  const id = projectId.value
+  if (!id) {
     loadError.value = 'A migration project must be selected to open BAU Controls.'
     loading.value = false
-    return
+    return false
   }
   loading.value = true
   loadError.value = ''
@@ -482,6 +493,7 @@ async function loadAgreement() {
   successMessage.value = ''
   try {
     const { data } = await axios.get(endpoint.value)
+    if (id !== projectId.value) return false
     project.value = data.project
     const defaults = emptyForm()
     if (!data.agreement) {
@@ -493,28 +505,34 @@ async function loadAgreement() {
       form[field] = data.agreement?.[field] ?? defaults[field]
     })
     agreementStatus.value = data.agreement?.status || 'draft'
+    savedForm.value = JSON.stringify(form)
+    return true
   } catch (failure) {
-    loadError.value = failure.response?.data?.error || failure.message || 'Unable to load BAU Controls.'
+    if (id === projectId.value) loadError.value = failure.response?.data?.error || failure.message || 'Unable to load BAU Controls.'
+    return false
   } finally {
-    loading.value = false
+    if (id === projectId.value) loading.value = false
   }
 }
 
 function setText(field, event) {
+  if (!canEditForm.value) return
   form[field] = event?.target?.value ?? ''
 }
 
 function setSelectValue(field, event) {
+  if (!canEditForm.value) return
   form[field] = event?.detail?.value ?? event?.target?.value ?? ''
 }
 
 function setAcceptance(field, event) {
+  if (!canEditForm.value) return
   const value = event?.detail ?? event?.currentTarget?.value ?? event?.target?.value
   form[field] = Array.isArray(value) && value.includes('accepted')
 }
 
 async function saveAgreement(action) {
-  if (saving.value) return
+  if (!canEditForm.value) return
   if (action === 'confirm' && (!form.areaAccepted || !form.gscAccepted)) {
     saveError.value = 'Area and GSC must both accept before the agreement is confirmed.'
     successMessage.value = ''
@@ -525,8 +543,9 @@ async function saveAgreement(action) {
   saveError.value = ''
   successMessage.value = ''
   try {
-    const { data } = await axios.post(endpoint.value, { ...form, action })
+    const { data } = await session.write('post', endpoint.value, { ...form, action })
     agreementStatus.value = data.agreement.status
+    savedForm.value = JSON.stringify(form)
     successMessage.value = action === 'confirm'
       ? 'BAU agreement confirmed. Migration governance can close.'
       : 'Draft saved. You can return to this agreement and continue editing.'

@@ -6,17 +6,18 @@
       <label>Create / open for project<select v-model="selectedProject"><option value="">Select a project</option>
         <option v-for="project in projects" :key="project.id" :value="project.id">{{ project.migrationRequestId }} · {{ project.projectName }}</option>
       </select></label>
-      <button type="button" :disabled="!selectedProject || busy || loading" @click="editProject(selectedProject)">Create / edit record</button>
+      <button type="button" :disabled="!selectedProject || busy || loading || sessionToken" @click="editProject(selectedProject)">Create / edit record</button>
       <button type="button" :disabled="loading || busy || !!editor" @click="loadData">Reload</button>
     </div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="success" role="status">{{ success }}</p>
     <form v-if="editor" class="charter-editor" aria-labelledby="record-editor-title" @submit.prevent="saveRecord">
+      <ProjectEditSessionBar :session="session" />
       <h2 id="record-editor-title">{{ editor.saved ? 'Edit' : 'Create' }} Project Charter record</h2>
-      <p><strong>{{ editor.migrationRequestId }} · {{ editor.projectName }}</strong> · Revision {{ editor.revision }}</p>
+      <p><strong>{{ editor.migrationRequestId }} · {{ editor.projectName }}</strong> · Revision {{ editor.revision }} · {{ editor.locked ? 'Locked' : 'Draft' }}</p>
       <p>Only charter-owned database fields are maintained here. Project, leadership, scope, FTE and other source data must be updated in their source tables.</p>
-      <p v-if="editor.sourceUpdated" class="source-warning">Source data has changed since this record was saved. The existing vision is preserved; review it before saving.</p>
-      <fieldset :disabled="busy">
+      <p v-if="editor.sourceUpdated" class="source-warning">{{ editor.locked ? 'Source data has changed; the locked snapshot needs review.' : 'Source data has changed since this record was saved. Review it before saving.' }}</p>
+      <fieldset :disabled="busy || !leaseCanEdit || !editor.canEdit">
         <label>Vision<textarea v-model="vision" rows="4" maxlength="10000" /></label>
         <div class="phase-notes">
           <label v-for="phase in editor.sources.deliverables" :key="phase.id">{{ phase.phase }} note
@@ -24,15 +25,18 @@
           </label>
         </div>
         <h3>Additional success criteria</h3>
-        <p>Saved criteria are add-only and cannot be changed or removed.</p>
-        <ul><li v-for="(criterion, index) in criteria" :key="index">{{ criterion }}</li></ul>
+        <ul><li v-for="(criterion, index) in criteria" :key="index"><input v-model="criteria[index]" :aria-label="`Additional success criterion ${index + 1}`" maxlength="1000" /><button type="button" @click="criteria.splice(index, 1)">Remove</button></li></ul>
         <label>New success criterion<input v-model="newCriterion" maxlength="1000" @keydown.enter.prevent="addCriterion" /></label>
         <button type="button" @click="addCriterion">Add criterion</button>
         <div class="editor-actions">
           <button type="submit">{{ busy ? 'Saving...' : 'Save record' }}</button>
-          <button type="button" @click="closeEditor">Cancel</button>
         </div>
       </fieldset>
+      <div v-if="editor.canUnlock">
+        <label>Unlock reason<textarea v-model="unlockReason" rows="2" maxlength="2000" :disabled="busy || !leaseCanEdit" /></label>
+        <button type="button" :disabled="busy || !leaseCanEdit || !unlockReason.trim()" @click="unlockRecord">Unlock</button>
+      </div>
+      <button type="button" :disabled="busy || sessionToken" @click="closeEditor">Close</button>
     </form>
     <p v-if="loading">Loading Project Charters...</p>
     <p v-else-if="!filteredRows.length">No saved charters match this filter. Select a project and use Create / edit record to add one.</p>
@@ -44,7 +48,7 @@
           <td class="text-cell"><div v-for="(note, phase) in row.deliverableNotes" :key="phase"><strong>{{ phase }}:</strong> {{ note }}</div></td>
           <td class="text-cell"><ul><li v-for="criterion in row.extraSuccessCriteria" :key="criterion">{{ criterion }}</li></ul></td>
           <td>v0.{{ row.revision }}</td><td>{{ row.updatedBy }}</td><td>{{ new Date(row.updatedAt).toLocaleString() }}</td>
-          <td><button type="button" :disabled="busy || loading" @click="editProject(row.projectId)">Edit record</button><button type="button" :disabled="busy || !!editor" @click="deleteRow(row)">Delete</button></td>
+          <td><button type="button" :disabled="busy || loading || sessionToken" @click="editProject(row.projectId)">Edit record</button><button type="button" :disabled="busy || !!editor || row.locked" @click="deleteRow(row)">Delete</button></td>
         </tr></tbody>
       </table>
     </div>
@@ -56,6 +60,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
+import { withEditSessionOverride } from '../utils/editSessionOverride.js'
 
 const rows = ref([])
 const projects = ref([])
@@ -70,9 +77,10 @@ const vision = ref('')
 const notes = ref({})
 const criteria = ref([])
 const newCriterion = ref('')
+const unlockReason = ref('')
 const savedSnapshot = ref('')
 const snapshot = () => JSON.stringify([vision.value, notes.value, criteria.value])
-const dirty = computed(() => !!editor.value && (snapshot() !== savedSnapshot.value || !!newCriterion.value.trim()))
+const dirty = computed(() => !!editor.value && (snapshot() !== savedSnapshot.value || !!newCriterion.value.trim() || !!unlockReason.value.trim()))
 const filteredRows = computed(() => {
   const term = query.value.trim().toLowerCase()
   return rows.value.filter(row => !term || [row.migrationRequestId, row.projectName, row.requestor, row.vision].some(value => value.toLowerCase().includes(term)))
@@ -82,13 +90,13 @@ function canDiscard() {
 }
 
 function closeEditor() {
-  if (!canDiscard()) return
+  if (session.busy.value || sessionToken.value || !canDiscard()) return
   editor.value = null
   error.value = ''
 }
 
-async function editProject(projectId) {
-  if (!canDiscard()) return
+async function editProject(projectId, reloading = false) {
+  if (!reloading && (session.busy.value || sessionToken.value || !canDiscard())) return false
   busy.value = true
   error.value = ''
   success.value = ''
@@ -99,11 +107,14 @@ async function editProject(projectId) {
     notes.value = { ...data.deliverableNotes }
     criteria.value = [...data.extraSuccessCriteria]
     newCriterion.value = ''
+    unlockReason.value = ''
     savedSnapshot.value = snapshot()
     await nextTick()
     document.getElementById('record-editor-title')?.scrollIntoView({ block: 'start' })
+    return true
   } catch (failure) {
     error.value = failure.response?.data?.error || failure.message
+    return false
   } finally {
     busy.value = false
   }
@@ -121,6 +132,7 @@ function addCriterion() {
 }
 
 async function saveRecord() {
+  if (!leaseCanEdit.value || !editor.value?.canEdit || busy.value) return
   if (newCriterion.value.trim()) {
     error.value = 'Add the pending success criterion before saving.'
     return
@@ -129,13 +141,37 @@ async function saveRecord() {
   error.value = ''
   success.value = ''
   try {
-    await axios.post(`/api/migration-dashboard/projects/${editor.value.projectId}/project-charter/save/`, {
+    await session.write('post', `/api/migration-dashboard/projects/${editor.value.projectId}/project-charter/save/`, {
       revision: editor.value.revision, vision: vision.value,
-      deliverableNotes: notes.value, extraSuccessCriteria: criteria.value
+      deliverableNotes: notes.value, extraSuccessCriteria: criteria.value,
+      sourceVersion: editor.value.sourceVersion
     })
-    editor.value = null
+    await editProject(editor.value.projectId, true)
     await loadData()
     success.value = 'Project Charter record saved to the database.'
+  } catch (failure) {
+    error.value = failure.response?.data?.error || failure.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function unlockRecord() {
+  if (!leaseCanEdit.value || !editor.value?.canUnlock || !unlockReason.value.trim() || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const { data } = await session.write('post', `/api/migration-dashboard/projects/${editor.value.projectId}/project-charter/save/`, {
+      action: 'unlock', revision: editor.value.revision, reason: unlockReason.value.trim(),
+    })
+    editor.value = data
+    vision.value = data.vision
+    notes.value = { ...data.deliverableNotes }
+    criteria.value = [...data.extraSuccessCriteria]
+    savedSnapshot.value = snapshot()
+    unlockReason.value = ''
+    success.value = 'Project Charter unlocked. Review current sources before resubmitting.'
+    await loadData()
   } catch (failure) {
     error.value = failure.response?.data?.error || failure.message
   } finally {
@@ -161,12 +197,13 @@ async function loadData() {
 }
 
 async function deleteRow(row) {
-  if (!window.confirm(`Delete the saved charter for ${row.migrationRequestId}? This deletes its vision, notes, additional criteria and draft history, but does not delete the project or any source artefact.`)) return
+  if (row.locked) return
+  if (!window.confirm(`Delete the saved charter for ${row.migrationRequestId}? This deletes its vision, notes and additional criteria, but retains its audit history and does not delete the project or any source artefact.`)) return
   busy.value = true
   error.value = ''
   success.value = ''
   try {
-    await axios.post(`/api/migration-dashboard/projects/${row.projectId}/project-charter/delete/`, { revision: row.revision })
+    await withEditSessionOverride(extra => axios.post(`/api/migration-dashboard/projects/${row.projectId}/project-charter/delete/`, { revision: row.revision, ...extra }))
     rows.value = rows.value.filter(item => item.id !== row.id)
     success.value = 'Saved charter deleted. Project and source artefacts are unchanged.'
   } catch (failure) {
@@ -182,6 +219,11 @@ function beforeUnload(event) {
   }
 }
 onBeforeRouteLeave(canDiscard)
+const activeProject = computed(() => editor.value?.projectId)
+const session = useArtefactEditSession('project-charter', {
+  reload: () => editProject(activeProject.value, true), dirty, pending: computed(() => busy.value || loading.value), project: activeProject,
+})
+const { canEdit: leaseCanEdit, token: sessionToken } = session
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
   loadData()

@@ -13,6 +13,8 @@ from api.models import (
 )
 from api.views.project_gantt import _phase_tracker_states
 from api.views.stakeholder_registration import ROLE_DEFINITIONS
+from api.services.migration_intake import create_submission_from_payload
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
 class ScopeStatementAccessTests(TestCase):
@@ -273,7 +275,9 @@ class ScopeStatementAccessControlTests(TestCase):
 		self.assertTrue(self.target.access_control)
 
 
-class StakeholderRegistrationTests(TestCase):
+class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
+	edit_page = "stakeholder-registration"
+
 	def setUp(self):
 		self.project = MigrationIntakeSubmission.objects.create(
 			migration_request_id="WPM_PRJ_TEST_STAKEHOLDERS",
@@ -292,6 +296,81 @@ class StakeholderRegistrationTests(TestCase):
 		self.save_url = f"{self.url}save/"
 		self.headers = {"HTTP_X_USER_EMAIL": "local.dev@localhost"}
 
+	def test_new_intake_requestor_manager_becomes_migration_manager(self):
+		manager = MigrationTeam.objects.create(role="Manager", email="requestor.manager@example.com")
+		submission = create_submission_from_payload({
+			"migrationRequestId": "WPM_PRJ_NEW_MANAGER",
+			"requestor": "REQUESTOR.MANAGER@example.com",
+			"projectName": "New manager project",
+		})
+		registration = StakeholderRegistration.objects.get(project=submission)
+
+		self.assertEqual(
+			registration.assignments["migration_manager"]["personIds"],
+			[f"migration-team-{manager.id}"],
+		)
+		self.assertEqual(registration.assignments["area_poc"]["personIds"], [])
+
+	def test_new_intake_non_manager_requestor_becomes_area_poc(self):
+		MigrationTeam.objects.create(role="Member", email="other.member@example.com")
+		submission = create_submission_from_payload({
+			"migrationRequestId": "WPM_PRJ_NEW_REQUESTOR",
+			"requestor": "outside.requestor@example.com",
+			"projectName": "New requestor project",
+		})
+		registration = StakeholderRegistration.objects.get(project=submission)
+
+		requestor = next(
+			person for person in registration.team_members
+			if person["email"] == "outside.requestor@example.com"
+		)
+		self.assertEqual(registration.assignments["migration_manager"]["personIds"], [])
+		self.assertEqual(
+			registration.assignments["area_poc"]["personIds"],
+			[requestor["id"]],
+		)
+
+	def test_wpm_focal_can_assign_migration_manager(self):
+		wpm = MigrationTeam.objects.create(role="Wpm_Focal", email="wpm@example.com")
+		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+		project = MigrationIntakeSubmission.objects.create(
+			migration_request_id="WPM_PRJ_WPM_ASSIGN",
+			requestor="outside@example.com",
+			project_name="WPM assignment project",
+		)
+		StakeholderRegistration.objects.create(
+			project=project,
+			team_members=[
+				{"id": f"migration-team-{wpm.id}", "fullName": "WPM", "email": wpm.email},
+				{"id": f"migration-team-{manager.id}", "fullName": "Manager", "email": manager.email},
+			],
+			assignments={
+				"wpm_focals": {"personIds": [f"migration-team-{wpm.id}"]},
+				"migration_manager": {"personIds": []},
+			},
+		)
+		response = self.edit_post(
+			f"/api/migration-dashboard/projects/{project.id}/stakeholder-registration/save/",
+			{
+				"teamMembers": [
+					{"id": f"migration-team-{wpm.id}", "fullName": "WPM", "email": wpm.email},
+					{"id": f"migration-team-{manager.id}", "fullName": "Manager", "email": manager.email},
+				],
+				"assignments": {
+					"wpm_focals": {"personIds": [f"migration-team-{wpm.id}"]},
+					"migration_manager": {"personIds": [f"migration-team-{manager.id}"]},
+				},
+			},
+			project=project,
+			HTTP_X_USER_EMAIL=wpm.email,
+		)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(
+			response.data["assignments"]["migration_manager"]["personIds"],
+			[f"migration-team-{manager.id}"],
+		)
+
 	def test_catalog_includes_manual_gsc_leaders_and_empty_project_roster(self):
 		response = self.client.get(self.url, **self.headers)
 		roles = [role for group in response.data["groups"] for role in group["roles"]]
@@ -303,10 +382,14 @@ class StakeholderRegistrationTests(TestCase):
 			{role["code"]: role.get("source", "manual") for role in roles}["migration_manager"],
 			"migration_team",
 		)
+		self.assertEqual(
+			{role["code"]: role.get("source", "manual") for role in roles}["wpm_focals"],
+			"migration_team",
+		)
 		self.assertTrue(all(
 			role.get("source", "manual") == "manual"
 			for role in roles
-			if role["code"] != "migration_manager"
+			if role["code"] not in {"migration_manager", "wpm_focals"}
 		))
 		roles_by_code = {role["code"]: role for role in roles}
 		self.assertTrue(roles_by_code["fpo"]["required"])
@@ -337,10 +420,9 @@ class StakeholderRegistrationTests(TestCase):
 
 		assignments = response.data["assignments"]
 		assignments["migration_manager"]["personIds"] = []
-		save_response = self.client.post(
+		save_response = self.edit_post(
 			self.save_url,
 			{"teamMembers": response.data["teamMembers"], "assignments": assignments},
-			format="json",
 			**self.headers,
 		)
 
@@ -350,6 +432,26 @@ class StakeholderRegistrationTests(TestCase):
 			{manager.email, member.email},
 		)
 		self.assertEqual(save_response.data["assignments"]["migration_manager"]["personIds"], [])
+
+	def test_wpm_focals_default_to_all_wpm_focal_migration_team_records(self):
+		MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+		MigrationTeam.objects.create(role="Member", email="member@example.com")
+		wpm_one = MigrationTeam.objects.create(role="Wpm_Focal", email="wpm-one@example.com")
+		wpm_two = MigrationTeam.objects.create(role="Wpm_Focal", email="wpm-two@example.com")
+		UserNameList.objects.create(display_name="WPM One", mail=wpm_one.email)
+		UserNameList.objects.create(display_name="WPM Two", mail=wpm_two.email)
+
+		response = self.client.get(self.url, **self.headers)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(
+			[(person["fullName"], person["email"]) for person in response.data["wpmFocalOptions"]],
+			[("WPM One", wpm_one.email), ("WPM Two", wpm_two.email)],
+		)
+		self.assertEqual(
+			response.data["assignments"]["wpm_focals"]["personIds"],
+			[f"migration-team-{wpm_one.id}", f"migration-team-{wpm_two.id}"],
+		)
 
 	def test_migration_manager_rejects_ids_outside_manager_directory(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
@@ -365,13 +467,12 @@ class StakeholderRegistrationTests(TestCase):
 			if person["email"] == "member@example.com"
 		)
 
-		save_response = self.client.post(
+		save_response = self.edit_post(
 			self.save_url,
 			{
 				"teamMembers": response.data["teamMembers"],
 				"assignments": {"migration_manager": {"personIds": [member_id]}},
 			},
-			format="json",
 			HTTP_X_USER_EMAIL="manager@example.com",
 		)
 
@@ -396,23 +497,23 @@ class StakeholderRegistrationTests(TestCase):
 		gantt_status = lambda: _phase_tracker_states(self.project)["phase-stakeholder-registration"]["status"]
 		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
 
-		locked = self.client.post(self.save_url, {"action": "lock_page"}, format="json", **headers)
+		locked = self.edit_post(self.save_url, {"action": "lock_page"}, **headers)
 		self.assertEqual(locked.status_code, 200)
 		self.assertEqual((get_status(), gantt_status()), ("secured", "secured"))
 		self.assertIsNotNone(locked.data["pageLockedAt"])
-		self.assertEqual(self.client.post(self.save_url, {"action": "save"}, format="json", **headers).status_code, 409)
-		self.assertEqual(self.client.post(self.save_url, {"action": "unlock", "roleCode": "migration_manager"}, format="json", **headers).status_code, 409)
+		self.assertEqual(self.edit_post(self.save_url, {"action": "save"}, **headers).status_code, 409)
+		self.assertEqual(self.edit_post(self.save_url, {"action": "unlock", "roleCode": "migration_manager"}, **headers).status_code, 409)
 
-		unlocked = self.client.post(self.save_url, {"action": "unlock_page"}, format="json", **headers)
+		unlocked = self.edit_post(self.save_url, {"action": "unlock_page"}, **headers)
 		self.assertEqual(unlocked.status_code, 200)
 		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
-		self.assertEqual(self.client.post(self.save_url, {"action": "lock_page"}, format="json", **headers).status_code, 200)
-		role_unlock = self.client.post(self.save_url, {"action": "unlock", "roleCode": "area_poc"}, format="json", **headers)
+		self.assertEqual(self.edit_post(self.save_url, {"action": "lock_page"}, **headers).status_code, 200)
+		role_unlock = self.edit_post(self.save_url, {"action": "unlock", "roleCode": "area_poc"}, **headers)
 		self.assertEqual(role_unlock.status_code, 200)
 		registration.refresh_from_db()
 		self.assertIsNone(registration.page_locked_at)
 		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
-		self.assertEqual(self.client.post(self.save_url, {"action": "lock_page"}, format="json", **headers).status_code, 400)
+		self.assertEqual(self.edit_post(self.save_url, {"action": "lock_page"}, **headers).status_code, 400)
 
 	def test_view_only_and_saved_manager_permissions(self):
 		manager = {"id": "manager", "fullName": "Manager", "email": "manager@example.com"}
@@ -453,14 +554,14 @@ class StakeholderRegistrationTests(TestCase):
 		self.assertFalse(data["assignmentPermissions"]["project_sponsor"])
 		data["assignments"]["project_sponsor"]["personIds"] = ["manager"]
 		payload = {"action": "save", "teamMembers": data["teamMembers"], "assignments": data["assignments"]}
-		self.assertEqual(self.client.post(self.save_url, payload, format="json", **headers).status_code, 403)
+		self.assertEqual(self.edit_post(self.save_url, payload, **headers).status_code, 403)
 		registration.assignments["area_poc"] = {"personIds": ["manager"], "lockedAt": timezone.now().isoformat()}
 		registration.save()
 		data = self.client.get(self.url, **headers).data
 		self.assertTrue(data["assignmentPermissions"]["project_sponsor"])
 		data["assignments"]["project_sponsor"]["personIds"] = ["manager"]
 		payload.update(teamMembers=data["teamMembers"], assignments=data["assignments"])
-		self.assertEqual(self.client.post(self.save_url, payload, format="json", **headers).status_code, 200)
+		self.assertEqual(self.edit_post(self.save_url, payload, **headers).status_code, 200)
 
 	def test_pending_defaults_exclude_other_roles_and_preserve_existing_members(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
@@ -477,7 +578,7 @@ class StakeholderRegistrationTests(TestCase):
 			{person["email"] for person in response.data["teamMembers"]},
 			{"existing@example.com", manager.email, member.email},
 		)
-		save_response = self.client.post(self.save_url, {"assignments": {}}, format="json", **self.headers)
+		save_response = self.edit_post(self.save_url, {"assignments": {}}, **self.headers)
 		self.assertEqual(save_response.status_code, 200)
 		self.assertEqual(
 			{person["email"] for person in save_response.data["teamMembers"]},
@@ -489,7 +590,7 @@ class StakeholderRegistrationTests(TestCase):
 		member = MigrationTeam.objects.create(role="Member", email="member@example.com")
 		UserNameList.objects.create(display_name="Project Member", mail=member.email)
 		team_member_id = f"migration-team-{member.id}"
-		response = self.client.post(
+		response = self.edit_post(
 			self.save_url,
 			{
 				"teamMembers": [
@@ -498,11 +599,10 @@ class StakeholderRegistrationTests(TestCase):
 				],
 				"assignments": {"migration_manager": {"personIds": [team_member_id]}},
 			},
-			format="json",
 			**self.headers,
 		)
 
-		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.status_code, 200, response.data)
 		self.assertEqual(response.data["assignments"]["migration_manager"]["personIds"], [team_member_id])
 
 	def test_project_requestor_can_search_directory_by_name_or_email(self):
@@ -528,10 +628,9 @@ class StakeholderRegistrationTests(TestCase):
 		self.assertEqual(denied_response.status_code, 403)
 
 	def test_save_requires_assigned_people_to_belong_to_project_team(self):
-		response = self.client.post(
+		response = self.edit_post(
 			self.save_url,
 			{"teamMembers": [], "assignments": {"project_sponsor": {"personIds": ["not-a-team-member"]}}},
-			format="json",
 			**self.headers,
 		)
 
@@ -552,11 +651,10 @@ class StakeholderRegistrationTests(TestCase):
 			"teamMembers": [team_member],
 			"assignments": {"project_sponsor": {"personIds": ["person-1"]}},
 		}
-		save_response = self.client.post(self.save_url, payload, format="json", **self.headers)
-		lock_response = self.client.post(
+		save_response = self.edit_post(self.save_url, payload, **self.headers)
+		lock_response = self.edit_post(
 			self.save_url,
 			{"action": "lock", "roleCode": "project_sponsor"},
-			format="json",
 			**self.headers,
 		)
 
@@ -567,7 +665,7 @@ class StakeholderRegistrationTests(TestCase):
 		self.assertEqual(lock_response.data["auditLog"][-1]["action"], "lock")
 
 		payload["assignments"]["project_sponsor"]["personIds"] = []
-		locked_edit = self.client.post(self.save_url, payload, format="json", **self.headers)
+		locked_edit = self.edit_post(self.save_url, payload, **self.headers)
 		self.assertEqual(locked_edit.status_code, 409)
 
 	def test_admin_list_requires_stakeholder_registration_permission(self):

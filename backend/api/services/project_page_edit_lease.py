@@ -4,8 +4,10 @@ import secrets
 from datetime import timedelta
 
 from django.utils import timezone
+from rest_framework.response import Response
 
 from api.models import ProjectPageEditLease, ProjectPageEditLeaseAudit
+from api.permissions.attributes_access import is_super_admin
 
 
 MAX_DURATION = timedelta(minutes=10)
@@ -38,6 +40,36 @@ def verify(lease, email, token, now=None):
         return False
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     return lease.owner_email == email and hmac.compare_digest(lease.token_hash, token_hash)
+
+
+def require_write(request, project, page, email):
+    """Call inside the transaction holding the project row lock."""
+    lease = ProjectPageEditLease.objects.filter(project=project, page=page).first()
+    if not verify(lease, email, request.headers.get("X-Project-Edit-Token")):
+        return Response({
+            "error": "Your edit session is not active. Reload and start editing again.",
+            "code": "edit_lease_lost",
+        }, status=409)
+
+
+def check_external_write(request, project, page, email, action, *, can_override=None, reason=None):
+    """Protect maintenance writes without reserving the page when it is idle."""
+    lease = ProjectPageEditLease.objects.filter(project=project, page=page).first()
+    if not active(lease):
+        return None
+    if can_override is None:
+        can_override = is_super_admin(email)
+    if reason is None and hasattr(request.data, "get"):
+        reason = request.data.get("overrideReason")
+    if not can_override or reason is None:
+        return Response({
+            "error": ("This page is being edited. Provide a reason to override the active edit session."
+                      if can_override else "This page is being edited. Wait for the session to finish."),
+            "code": "edit_lease_active", "canOverride": can_override, **status(lease),
+        }, status=423)
+    error = override(project, page, lease, email, action, reason)
+    if error:
+        return Response({"error": error}, status=400)
 
 
 def acquire(project, page, email, now=None):

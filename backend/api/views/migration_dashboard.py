@@ -13,17 +13,21 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from django.http import FileResponse, Http404
+from django.db import transaction
 from django.utils import timezone
 
 from api.models import ApprovalWorkflow, MigrationIntakeSubmission
-from api.permissions.attributes_access import can_access_table, get_request_email, normalize_email
+from api.permissions.attributes_access import can_access_table, get_request_email, is_super_admin, normalize_email
 from api.services.migration_dashboard import (
     build_dashboard_summary,
+    serialize_assigned_managers,
+    serialize_assigned_wpm_focals,
     serialize_business_case_file,
     serialize_project_detail,
     serialize_project_overview,
 )
 from api.services.approval_notifications import send_next_stage_notification
+from api.services.project_page_edit_lease import require_write
 
 logger = logging.getLogger(__name__)
 
@@ -57,15 +61,59 @@ def list_projects(request):
         else:
             qs = qs.filter(requestor__iexact=normalize_email(email))
 
+    portfolio = request.query_params.get("portfolio") == "1"
+    if portfolio:
+        qs = qs.select_related("stakeholder_registration")
     submissions = list(qs)
     rows = [serialize_project_overview(item) for item in submissions]
+
+    portfolio_metadata = {}
+    if portfolio:
+        from api.views.stakeholder_registration import _migration_team_people
+
+        email = normalize_email(get_request_email(request))
+        if not email:
+            return Response({"error": "Sign in required. Missing SSO email."}, status=status.HTTP_401_UNAUTHORIZED)
+        managers = _migration_team_people("Manager")
+        wpm_focals = _migration_team_people("Wpm_Focal")
+        is_focal = any(person["email"] == email for person in wpm_focals)
+        admin = is_super_admin(email)
+        for project, row in zip(submissions, rows):
+            registration = getattr(project, "stakeholder_registration", None)
+            assigned_managers = serialize_assigned_managers(registration, managers)
+            manager_emails = [person["email"] for person in assigned_managers]
+            focal_emails = [
+                person["email"]
+                for person in serialize_assigned_wpm_focals(registration, wpm_focals)
+            ]
+            is_focal = is_focal or email in focal_emails
+            row["migrationManagers"] = assigned_managers
+            row["isMine"] = email == normalize_email(project.requestor) or email in manager_emails or email in focal_emails
+            row["canEditManagers"] = admin or email in focal_emails
+            row["stakeholderRevision"] = registration.revision if registration else 0
+        portfolio_metadata = {"managerOptions": managers, "isWpmFocal": is_focal}
+
+    try:
+        summary = build_dashboard_summary(submissions)
+    except Exception:
+        logger.exception("Failed to build dashboard summary for migration project list.")
+        summary = {
+            "totalProjects": len(submissions),
+            "totalFte": 0,
+            "byStatus": {},
+            "byRegion": {},
+            "byProduct": {},
+            "uniqueAreas": [],
+            "uniqueCountries": [],
+        }
 
     return Response(
         {
             "count": len(rows),
             "scope": "mine" if mine_only else "all",
-            "summary": build_dashboard_summary(submissions),
+            "summary": summary,
             "rows": rows,
+            **portfolio_metadata,
         }
     )
 
@@ -83,13 +131,12 @@ def project_detail(request, project_id: int):
 
 @api_view(["POST"])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
+@transaction.atomic
 def submit_business_case(request, project_id: int):
     """Record final Business Case submission and begin the approval timeline."""
     from api.models import BusinessCase
-    if BusinessCase.objects.filter(project_id=project_id).exists():
-        return Response({"error": "This project uses online Business Case submission. Complete and submit the online record instead."}, status=409)
     try:
-        submission = MigrationIntakeSubmission.objects.get(pk=project_id)
+        submission = MigrationIntakeSubmission.objects.select_for_update().get(pk=project_id)
     except MigrationIntakeSubmission.DoesNotExist:
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -98,6 +145,10 @@ def submit_business_case(request, project_id: int):
         return Response({"error": "Sign in required. Missing SSO email."}, status=status.HTTP_401_UNAUTHORIZED)
     if email != normalize_email(submission.requestor):
         return Response({"error": "Only the project requestor can submit the final Business Case."}, status=status.HTTP_403_FORBIDDEN)
+    if BusinessCase.objects.filter(project_id=project_id).exists():
+        return Response({"error": "This project uses online Business Case submission. Complete and submit the online record instead."}, status=409)
+    if blocked := require_write(request, submission, "business-case", email):
+        return blocked
 
     submitted_at = timezone.now()
     upload = request.FILES.get("file")
@@ -143,7 +194,7 @@ def submit_business_case(request, project_id: int):
         except Exception:
             logger.exception("Failed to notify Area Head for %s", submission.migration_request_id)
 
-    threading.Thread(target=notify_area_head, daemon=True).start()
+    transaction.on_commit(lambda: threading.Thread(target=notify_area_head, daemon=True).start())
     return Response(
         {
             "status": "success",

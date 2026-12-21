@@ -621,7 +621,7 @@ import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { useProjectPageEditLease } from '../composables/useProjectPageEditLease.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
-import { canEditGroupCohort as isGroupSourceOrUngrouped, syncGroupDraft } from '../utils/baselineKpiGroups.js'
+import { canEditGroupCohort as isGroupSourceOrUngrouped, nextGroupName, syncGroupDraft } from '../utils/baselineKpiGroups.js'
 import PageShell from '../components/PageShell.vue'
 
 const route = useRoute()
@@ -756,7 +756,7 @@ function openGroup(group) {
   error.value = ''
   groupDraft.value = {
     id: group?.id || '',
-    name: group?.name || '',
+    name: group ? group.name : nextGroupName(record.value.groups),
     members: [...(group?.members || [])],
     source: group?.source || '',
     reason: '',

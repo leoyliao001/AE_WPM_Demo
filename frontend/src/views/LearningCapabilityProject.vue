@@ -22,6 +22,24 @@
           </div>
           <button type="button" class="kt-button" @click="exportKnowledgeTransfer">↓ Export</button>
         </div>
+        <section class="kt-session" aria-label="Page edit session">
+          <div class="kt-session__status">
+            <strong v-if="leaseCanEdit">Editing: {{ leaseStatus.ownerEmail }} · {{ Math.floor(leaseRemaining / 60) }}:{{ String(leaseRemaining % 60).padStart(2, '0') }} remaining</strong>
+            <strong v-else-if="leaseStatus.locked">Editing: {{ leaseStatus.ownerEmail }}</strong>
+            <strong v-else>Page is available for editing</strong>
+            <p v-if="leaseCanEdit && leaseRemaining <= 120" class="kt-session__message kt-session__message--warning">Your edit session is ending soon. Save your changes before time runs out.</p>
+            <p v-else-if="leaseToken && !leaseCanEdit" class="kt-session__message">Editing is paused until your session can be verified.</p>
+            <p v-else-if="!leaseCanEdit" class="kt-session__message">This page is read-only until you start an edit session. Sessions last up to 10 minutes.</p>
+            <p v-if="leaseError" class="kt-session__message kt-session__message--error" role="alert">{{ leaseError }}</p>
+          </div>
+          <div class="kt-session__actions">
+            <label v-if="!leaseToken" class="kt-session__refresh"><input v-model="leaseAutoRefresh" type="checkbox" role="switch" /> Auto refresh every 10 seconds</label>
+            <button v-if="!leaseToken" type="button" class="kt-button" :disabled="leaseRefreshing || leaseBusy" @click="refreshLeaseStatus">Refresh</button>
+            <button v-if="!leaseToken && leaseStatus.locked && leaseStatus.canOverride" type="button" class="kt-button" :disabled="overrideBusy || leaseBusy" @click="overrideEditing">Override edit session</button>
+            <button v-if="leaseToken" type="button" class="kt-button" :disabled="saving || leaseBusy" @click="finishEditing">Finish editing</button>
+            <button v-else-if="learningAccess.edit" type="button" class="kt-button kt-button--primary" :disabled="saving || leaseBusy || leaseStatus.locked" @click="startEditing">Edit</button>
+          </div>
+        </section>
         <div class="kt-body">
         <section class="summary-tiles" aria-label="Project learning summary">
           <article><span>Approved FTEs</span><b>{{ approvedFtes }}</b><small>From project resources</small></article>
@@ -174,12 +192,20 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
+import { useProjectPageEditLease } from '../composables/useProjectPageEditLease.js'
 
 const route = useRoute()
+const projectId = computed(() => String(route.params.id || ''))
+const {
+  status: leaseStatus, token: leaseToken, busy: leaseBusy, refreshing: leaseRefreshing,
+  autoRefresh: leaseAutoRefresh, error: leaseError, remaining: leaseRemaining,
+  canEdit: leaseCanEdit, acquire: acquireLease, release: releaseLease,
+  refresh: refreshLeaseStatus, invalidate: invalidateLease,
+} = useProjectPageEditLease(projectId, 'learning-capability')
 const fromTollGates = computed(() => route.query.from === 'toll-gates')
 const backTo = computed(() => fromTollGates.value
   ? { path: '/toll-gates', query: { project: route.params.id, from: 'project-dashboard' } }
@@ -194,6 +220,7 @@ const error = ref('')
 const success = ref('')
 const dirty = ref(false)
 const saving = ref(false)
+const overrideBusy = ref(false)
 const notice = ref('')
 const activeTab = ref('foundation')
 const selectedCohort = ref('')
@@ -263,11 +290,11 @@ const storageId = computed(() => project.value?.migrationRequestId || String(rou
 const legacyStorageKey = computed(() => `wpm_kt_v2_${storageId.value}`)
 const legacyEvidenceKey = computed(() => `wpm_kt_evidence_${storageId.value}`)
 const learningCapabilityUrl = computed(() => `/api/migration-dashboard/projects/${encodeURIComponent(route.params.id)}/learning-capability/`)
-const canEdit = computed(() => Boolean(learningAccess.value.edit))
+const canEdit = computed(() => Boolean(learningAccess.value.edit && leaseCanEdit.value))
 useTopbarNotice(computed(() => {
   if (!project.value || loading.value) return null
   const warnings = []
-  if (!canEdit.value) warnings.push({ key: 'permission', message: 'Only the assigned Project Migration Manager or a Platform Super Admin can save L&D data.' })
+  if (!learningAccess.value.edit) warnings.push({ key: 'permission', message: 'Only the assigned Project Migration Manager or a Platform Super Admin can save L&D data.' })
   if (legacyDraftAvailable.value) warnings.push({ key: 'legacy-draft', message: 'This browser contains an older local draft. Import it or continue without importing using the actions on this page.' })
   return warnings.length ? { heading: 'Knowledge Transfer needs attention', warnings } : null
 }))
@@ -498,7 +525,7 @@ async function loadProject() {
   const id = String(route.params.id || '')
   if (!id) {
     error.value = 'Project ID is missing from the route.'
-    return
+    return false
   }
   loading.value = true
   error.value = ''
@@ -527,10 +554,41 @@ async function loadProject() {
     await nextTick()
     dirty.value = false
     hydrating = false
+    return true
   } catch (caught) {
     error.value = caught.response?.data?.error || 'Unable to load project resources.'
+    return false
   } finally {
     loading.value = false
+  }
+}
+async function startEditing() {
+  if (dirty.value && !window.confirm('Reload the latest data and discard unsaved inputs before starting a new edit session?')) return
+  if (!await acquireLease()) return
+  if (!await loadProject() && !await releaseLease()) {
+    await invalidateLease('Unable to load the latest data or release the edit session. The session will expire automatically.')
+  }
+}
+async function finishEditing() {
+  if (dirty.value && !window.confirm('Some inputs are not saved. Discard them and finish editing?')) return
+  if (await releaseLease()) await loadProject()
+}
+async function overrideEditing() {
+  const reason = window.prompt('Reason for overriding the active edit session:')
+  if (reason === null) return
+  if (!reason.trim()) {
+    error.value = 'Enter a reason to override the active edit session.'
+    return
+  }
+  overrideBusy.value = true
+  error.value = ''
+  try {
+    await axios.post(`/api/migration-dashboard/projects/${encodeURIComponent(projectId.value)}/edit-lease/learning-capability/`, { action: 'override', reason: reason.trim() })
+    await refreshLeaseStatus()
+  } catch (caught) {
+    error.value = caught.response?.data?.error || 'Unable to override the edit session.'
+  } finally {
+    overrideBusy.value = false
   }
 }
 async function reloadProject() {
@@ -539,12 +597,14 @@ async function reloadProject() {
   await loadProject()
 }
 async function saveProject() {
+  if (!canEdit.value || saving.value) return
   saving.value = true
   error.value = ''
   try {
     const payload = new FormData()
     payload.append('state', JSON.stringify(training.value))
     payload.append('revision', String(learningRecord.value.revision || 0))
+    payload.append('editToken', leaseToken.value)
     if (pendingEvidenceFile.value) payload.append('evidence', pendingEvidenceFile.value)
     if (removeEvidencePending.value) payload.append('removeEvidence', 'true')
     const { data } = await axios.put(learningCapabilityUrl.value, payload)
@@ -560,6 +620,7 @@ async function saveProject() {
     showNotice('Saved')
   } catch (caught) {
     error.value = caught.response?.data?.error || 'Unable to save L&D data to the project database.'
+    if (caught.response?.data?.code === 'edit_lease_lost') await invalidateLease(error.value)
   } finally {
     saving.value = false
   }
@@ -683,6 +744,13 @@ function beforeUnload(event) {
   event.returnValue = ''
 }
 onBeforeRouteLeave(() => !dirty.value || window.confirm('Discard unsaved Knowledge Transfer changes?'))
+onBeforeRouteUpdate(async to => {
+  if (String(to.params.id || '') !== projectId.value) {
+    if (dirty.value && !window.confirm('Discard unsaved Knowledge Transfer changes?')) return false
+    if (leaseToken.value && !await releaseLease()) return false
+  }
+  return true
+})
 watch(() => route.params.id, loadProject)
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
@@ -700,6 +768,18 @@ onBeforeUnmount(() => {
 .kt-heading, .title-row, .project-context, .toolbar, .kt-footer { align-items: center; display: flex; gap: 10px; }
 .kt-heading { align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
 .kt-heading__details { min-width: 0; }
+.kt-session { align-items: center; background: #f7fafc; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 16px 24px; justify-content: space-between; margin-bottom: 20px; padding: 16px 18px; }
+.kt-session__status { flex: 1 1 320px; min-width: 0; }
+.kt-session__status strong { color: #17324d; font-size: 14px; overflow-wrap: anywhere; }
+.kt-session__message { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 4px 0 0; }
+.kt-session__message--warning { color: #9a5a00; }
+.kt-session__message--error { color: #b42318; }
+.kt-session__actions { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; }
+.kt-session__refresh { align-items: center; color: #344054; cursor: pointer; display: inline-flex; font-size: 12px; gap: 8px; margin-right: 6px; }
+.kt-session__refresh input { accent-color: var(--blue); cursor: pointer; height: 16px; margin: 0; width: 16px; }
+.kt-session .kt-button--primary { min-width: 72px; }
+.kt-session .kt-button--primary:hover:not(:disabled) { background: #005a87; border-color: #005a87; }
+.kt-session .kt-button:focus-visible, .kt-session__refresh input:focus-visible { outline: 2px solid #0073ab; outline-offset: 2px; }
 .title-row { flex-wrap: wrap; gap: 14px; }.title-row h1 { color: #102542; font-family: 'Maersk Headline', 'Maersk Text', sans-serif; font-size: 29px; letter-spacing: -.025em; line-height: 1.15; margin: 0; }
 .project-chip { border-radius: 12px; font-size: 10px; font-weight: 700; padding: 4px 9px; }
 .project-chip { background: #eef2f6; color: #344054; }

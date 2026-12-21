@@ -14,6 +14,7 @@ from api.models import GscSiteRequest, MigrationIntakeSubmission, StakeholderReg
 from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
 from api.services.intake_options import all_location_strategy_options
 from api.services.project_artefacts import migration_manager_emails, project_permissions
+from api.services.project_page_edit_lease import require_write
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +320,9 @@ def submit_gsc_site_request(request, project_id):
         )
 
     with transaction.atomic():
+        MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
+        if blocked := require_write(request, project, "resources", email):
+            return blocked
         items = [
             GscSiteRequest.objects.create(
                 project=project,

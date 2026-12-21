@@ -58,6 +58,7 @@ from api.views.scope_statement import (
 from api.views.stakeholder_registration import list_stakeholder_registrations
 from api.views.stakeholder_registration import (
     get_stakeholder_registration,
+    update_portfolio_managers,
     search_stakeholder_people,
     save_stakeholder_registration,
 )
@@ -130,6 +131,11 @@ urlpatterns = [
         "projects/<int:project_id>/stakeholder-registration/save/",
         save_stakeholder_registration,
         name="stakeholder-registration-save",
+    ),
+    path(
+        "projects/<int:project_id>/stakeholder-registration/portfolio-managers/",
+        update_portfolio_managers,
+        name="stakeholder-registration-portfolio-managers",
     ),
     path("scope-statements/", list_scope_statement_database, name="scope-statement-database"),
     path("scope-statements/data/", save_scope_statement_database, name="scope-statement-database-save"),

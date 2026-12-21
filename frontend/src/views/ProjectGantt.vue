@@ -31,6 +31,7 @@
     />
 
     <template v-if="!loadError">
+      <ProjectEditSessionBar :session="session" />
       <div v-if="!resourcesReady && route.query.from !== 'toll-gates'" class="gantt-resource-link">
         <router-link :to="`/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`">
           Open Resources
@@ -64,7 +65,7 @@
             <p>
               {{
                 !editMode
-                  ? 'View mode — turn on Edit to change Plan bars.'
+                  ? 'View mode — start an edit session to change Plan bars.'
                   : isDirty
                     ? 'Unsaved changes — first Plan save is free; later Plan updates need a comment on Save.'
                     : savedAt
@@ -87,15 +88,6 @@
               icon="mi-arrow-clockwise"
               :disabled="saving || loading || refreshing"
               @click="refreshPhaseStatus"
-            />
-            <mc-button
-              :appearance="editMode ? 'primary' : 'neutral'"
-              :variant="editMode ? 'filled' : 'outlined'"
-              fit="small"
-              :label="editMode ? 'Editing on' : 'Enable edit'"
-              :icon="editMode ? 'mi-pencil' : 'mi-lock'"
-              :disabled="saving || loading || !resourcesReady"
-              @click="editMode = !editMode"
             />
             <mc-button
               appearance="neutral"
@@ -298,6 +290,7 @@
               class="reason-dialog__input"
               rows="4"
               maxlength="500"
+              :disabled="!editMode || saving"
               placeholder="Why is this Plan timeline being updated?"
             />
           </label>
@@ -317,7 +310,7 @@
               variant="filled"
               fit="medium"
               :label="reasonStepIndex + 1 < pendingPlanChanges.length ? 'Next' : 'Save'"
-              :disabled="saving"
+              :disabled="!editMode || saving"
               @click="confirmReasonDialog"
             />
           </div>
@@ -332,6 +325,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
+import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import ProjectGanttChart from '../components/ProjectGanttChart.vue'
 import {
@@ -401,6 +397,8 @@ const cloneTasks = (rows) =>
     actualStatus: task.actualStatus ?? null,
     phaseTracked: task.phaseTracked === true,
     phaseStatus: task.phaseStatus ?? null,
+    phaseNeedsReview: task.phaseNeedsReview === true,
+    phaseOpenItems: task.phaseOpenItems ?? 0,
     cohortTracked: task.cohortTracked === true,
     cohortName: task.cohortName ?? null,
     comments: cloneComments(task.comments)
@@ -449,7 +447,6 @@ const resultDialogMessage = ref('')
 const resultDialogIsError = ref(false)
 const savedAt = ref(null)
 const isDirty = ref(false)
-const editMode = ref(false)
 const reasonDialogOpen = ref(false)
 const reasonText = ref('')
 const reasonError = ref('')
@@ -575,7 +572,6 @@ const savedAtLabel = computed(() => {
 const applyGanttPayload = (data, projectData = null) => {
   resourcesReady.value = data?.resources_ready === true
   updateCohortOptions(data?.cohort_names)
-  if (!resourcesReady.value) editMode.value = false
 
   const nextTasks = Array.isArray(data?.tasks) ? data.tasks : []
   const nextTemplate = Array.isArray(data?.template_tasks)
@@ -649,6 +645,7 @@ const formatCommentDateTime = (iso) => {
 }
 
 const applyTaskUpdate = (payload) => {
+  if (!editMode.value) return
   const { id } = payload || {}
   if (!id) return
   const index = tasks.value.findIndex((task) => task.id === id)
@@ -763,6 +760,7 @@ const cancelReasonDialog = () => {
 }
 
 const confirmReasonDialog = async () => {
+  if (!editMode.value) return
   const reason = String(reasonText.value || '').trim()
   if (!reason) {
     reasonError.value = 'Please enter a comment for this Plan update.'
@@ -853,7 +851,7 @@ const onRemoveTask = ({ id } = {}) => {
 }
 
 const resetToTemplate = () => {
-  if (!resourcesReady.value) return
+  if (!editMode.value) return
   tasks.value = cloneTasks(templateTasks.value.length ? templateTasks.value : projectGanttFixture.tasks)
   isDirty.value = true
 }
@@ -870,6 +868,7 @@ const closeResultDialog = () => {
 }
 
 const loadAll = async () => {
+  const projectId = route.params.id
   loading.value = true
   loadError.value = ''
   refreshError.value = ''
@@ -881,7 +880,6 @@ const loadAll = async () => {
   resourcesReady.value = false
   cohortNames.value = []
   selectedCohorts.value = null
-  editMode.value = false
   tasks.value = cloneTasks(projectGanttFixture.tasks)
   templateTasks.value = cloneTasks(projectGanttFixture.tasks)
   barTypes.value = [...projectGanttBarTypes]
@@ -890,16 +888,20 @@ const loadAll = async () => {
 
   try {
     const [projectRes, ganttRes] = await Promise.all([
-      axios.get(`/api/migration-dashboard/projects/${route.params.id}/`),
-      axios.get(`/api/migration-dashboard/projects/${route.params.id}/gantt/`)
+      axios.get(`/api/migration-dashboard/projects/${projectId}/`),
+      axios.get(`/api/migration-dashboard/projects/${projectId}/gantt/`)
     ])
+    if (projectId !== route.params.id) return false
     project.value = projectRes.data
     applyGanttPayload(ganttRes.data || {}, projectRes.data)
+    return true
   } catch (error) {
-    loadError.value =
-      error?.response?.data?.error ?? 'Unable to load this project Gantt. Please try again.'
+    if (projectId === route.params.id) {
+      loadError.value = error?.response?.data?.error ?? 'Unable to load this project Gantt. Please try again.'
+    }
+    return false
   } finally {
-    loading.value = false
+    if (projectId === route.params.id) loading.value = false
   }
 }
 
@@ -936,7 +938,6 @@ const refreshPhaseStatus = async () => {
       resourcesReady.value = data?.resources_ready === true
       savedAt.value = data?.updated_at || savedAt.value
       updateCohortOptions(data?.cohort_names)
-      if (!resourcesReady.value) editMode.value = false
     } else {
       applyGanttPayload(data || {}, project.value)
     }
@@ -952,13 +953,13 @@ const refreshPhaseStatus = async () => {
 }
 
 const persistGantt = async () => {
-  if (saving.value || loading.value || !resourcesReady.value) return
+  if (saving.value || loading.value || !editMode.value) return
   saving.value = true
   try {
     const payload = {
       tasks: serializeTasksForSave(tasks.value, draftCommentsByTaskId.value)
     }
-    const { data } = await axios.put(
+    const { data } = await session.write('put',
       `/api/migration-dashboard/projects/${route.params.id}/gantt/`,
       payload
     )
@@ -1013,6 +1014,10 @@ const saveGantt = async () => {
   await persistGantt()
 }
 
+const pending = computed(() => loading.value || saving.value || refreshing.value)
+useUnsavedChanges(isDirty, pending)
+const session = useArtefactEditSession('gantt', { reload: loadAll, dirty: isDirty, pending, eligible: () => resourcesReady.value })
+const editMode = computed(() => session.canEdit.value && resourcesReady.value)
 onMounted(loadAll)
 watch(() => route.params.id, loadAll)
 </script>

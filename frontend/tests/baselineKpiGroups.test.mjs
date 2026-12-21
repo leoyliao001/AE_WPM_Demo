@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { reactive } from 'vue'
-import { canEditGroupCohort, syncGroupDraft } from '../src/utils/baselineKpiGroups.js'
+import { canEditGroupCohort, nextGroupName, syncGroupDraft } from '../src/utils/baselineKpiGroups.js'
+
+test('new group names increase from the highest existing group number', () => {
+  assert.equal(nextGroupName([]), 'Group1')
+  assert.equal(nextGroupName([{ name: 'Group1' }, { name: 'Group2' }]), 'Group3')
+  assert.equal(nextGroupName([{ name: 'group4' }, { name: 'Group1' }, { name: 'Custom' }]), 'Group5')
+  assert.equal(nextGroupName([{ name: 'Group9007199254740992' }]), 'Group9007199254740993')
+})
 
 function fixture() {
   const cohort = (name, country) => ({

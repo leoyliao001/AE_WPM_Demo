@@ -197,6 +197,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
+import { withEditSessionOverride } from '../utils/editSessionOverride.js'
 import {
   BAU_REVIEW_CADENCE_OPTIONS,
   BAU_WORKING_CADENCE_OPTIONS
@@ -357,8 +358,8 @@ async function saveRecord() {
     action: form.status === 'confirmed' ? 'confirm' : 'save'
   }
   try {
-    if (isEditing) await axios.put(`${endpoint}${form.id}/`, payload)
-    else await axios.post(endpoint, payload)
+    if (isEditing) await withEditSessionOverride(extra => axios.put(`${endpoint}${form.id}/`, { ...payload, ...extra }))
+    else await withEditSessionOverride(extra => axios.post(endpoint, { ...payload, ...extra }))
     success.value = isEditing ? 'BAU Control Agreement updated.' : 'BAU Control Agreement created.'
     resetForm()
     await loadData()
@@ -375,7 +376,7 @@ async function deleteRecord(row) {
   error.value = ''
   success.value = ''
   try {
-    await axios.delete(`${endpoint}${row.id}/`)
+    await withEditSessionOverride(extra => axios.delete(`${endpoint}${row.id}/`, { data: extra }))
     rows.value = rows.value.filter((item) => item.id !== row.id)
     success.value = 'BAU Control Agreement deleted.'
   } catch (failure) {

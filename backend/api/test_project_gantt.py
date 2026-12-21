@@ -4,9 +4,10 @@ from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
-from rest_framework.test import APIRequestFactory
+from rest_framework.test import APIClient
 
 from api.models import MigrationIntakeSubmission, ScopeStatement, ScopeStatementLine
+from api.test_page_edit_helpers import PageEditTestMixin
 from api.views.project_gantt import (
     DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID,
     TEMPLATE_TASKS,
@@ -16,7 +17,6 @@ from api.views.project_gantt import (
     _serialize_plan,
     build_template_tasks,
     merge_gantt_tasks_with_template,
-    project_gantt,
     synchronize_gantt_cohort_rows,
 )
 from api.views.project_gantt_attributes import _normalize_task_rows
@@ -153,21 +153,6 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
             len([task for task in response["tasks"] if task.get("cohortTracked")]),
             4,
         )
-
-    def test_gantt_cannot_be_saved_before_resources_are_confirmed_and_locked(self):
-        project = SimpleNamespace(pk=5)
-        request = APIRequestFactory().put(
-            "/api/migration-dashboard/projects/5/gantt/",
-            {"tasks": []},
-            format="json",
-        )
-        with (
-            patch("api.views.project_gantt._get_project", return_value=project),
-            patch("api.views.project_gantt._phase_tracker_states", return_value={}),
-        ):
-            response = project_gantt(request, project.pk)
-
-        self.assertEqual(response.status_code, 409)
 
     def test_confirmed_resource_changes_rebuild_persisted_gantt_cohort_rows(self):
         plan = SimpleNamespace(tasks=[{"id": "stale-cohort-row"}], save=Mock())
@@ -374,7 +359,9 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         )
 
 
-class ProjectGanttPhaseStateTests(TestCase):
+class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
+    edit_page = "gantt"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="GANTT-PHASE-TEST",
@@ -385,6 +372,16 @@ class ProjectGanttPhaseStateTests(TestCase):
             region="EUR",
             fte_number="1",
         )
+
+    def test_gantt_cannot_be_saved_before_resources_are_confirmed_and_locked(self):
+        self.client = APIClient()
+        self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
+        response = self.edit_request(
+            "put", f"/api/migration-dashboard/projects/{self.project.pk}/gantt/", {"tasks": []},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Confirm and lock Resources", response.data["error"])
 
     def test_scope_statement_unlock_clears_live_actual(self):
         scope = ScopeStatement.objects.create(
@@ -412,6 +409,8 @@ class ProjectGanttPhaseStateTests(TestCase):
 
         scope.review_required = True
         scope.save(update_fields=["review_required"])
+        self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "secured")
+        scope.lines.update(locked_at=None)
         reopened_state = _phase_tracker_states(self.project)
         reopened, _ = merge_gantt_tasks_with_template(
             created_at=self.project.created_at,

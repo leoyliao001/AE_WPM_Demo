@@ -5,14 +5,15 @@
       <div v-if="error" class="pa-feedback pa-feedback--error" role="alert">{{ error }} <button v-if="!record" class="pa-text-button" @click="load">Retry</button></div>
       <div v-if="success" class="pa-feedback pa-feedback--success" role="status">{{ success }}</div>
       <template v-if="record && !loading">
+        <ProjectEditSessionBar :session="session" />
         <header class="pa-hero">
           <div class="pa-heading">
             <div><p class="pa-eyebrow">Initiate / People &amp; capacity</p><h1>Resources</h1><span class="pa-status" :class="`pa-status--${record.status}`">{{ record.status.replaceAll('_', ' ') }}</span></div>
             <div class="pa-actions">
               <router-link class="pa-link" to="/resources">All resource projects</router-link>
-              <mc-button v-if="record.frozen && record.permissions.reopen" appearance="primary" label="Unlock Resources" :disabled="!!busy" @click="openUnlockDialog" />
-              <mc-button v-if="!record.frozen && (record.permissions.edit || record.permissions.area)" appearance="neutral" variant="outlined" label="Save draft" :disabled="!!busy || cohortMode" @click="save()" />
-              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Confirm resources" :disabled="!!busy || cohortMode || !ready" @click="save('submit')" />
+              <mc-button v-if="record.frozen && record.permissions.reopen" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="openUnlockDialog" />
+              <mc-button v-if="!record.frozen && (record.permissions.edit || record.permissions.area)" appearance="neutral" variant="outlined" label="Save draft" :disabled="!editable || cohortMode" @click="save()" />
+              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Confirm resources" :disabled="!editable || cohortMode || !ready" @click="save('submit')" />
             </div>
           </div>
           <div class="pa-project-meta"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span><span>{{ record.products.join(', ') || 'No product' }} / {{ record.region }}</span><span>{{ dirty ? 'Unsaved changes' : record.updatedAt ? `Last saved ${dateTime(record.updatedAt)}` : 'Not yet saved' }}</span></div>
@@ -192,7 +193,7 @@
                   </tr>
                 </template>
               </template>
-              <tr v-if="!visibleRows.length"><td :colspan="columns.length + 2" class="pa-empty">{{ record.rows.length ? 'No matching positions.' : record.source.ready ? 'No resource positions yet.' : 'Submit and lock the Scope Statement to prepare positions, or import the Execution sheet from an exported workbook.' }}</td></tr>
+              <tr v-if="!visibleRows.length"><td :colspan="columns.length + 2" class="pa-empty">{{ record.rows.length ? 'No matching positions.' : record.source.ready ? 'No resource positions yet.' : 'Lock the Scope Statement to prepare positions, or import the Execution sheet from an exported workbook.' }}</td></tr>
             </tbody>
           </table></div>
           <div class="pa-section-heading" style="margin-top: 18px"><span class="pa-note">{{ visibleRows.length }} visible · {{ selected.length }} selected · {{ record.rows.length }} total</span><a v-if="selected.length" class="pa-link" :href="reminderLink">Compose reminder for selected positions</a></div>
@@ -223,24 +224,24 @@
         <p>Unlocking returns Resources to draft. Enter a reason; it will be saved in the audit history.</p>
         <label class="unlock-dialog__field">
           <span>Reason for unlocking <span aria-hidden="true">*</span></span>
-          <textarea v-model="unlockReason" rows="4" maxlength="2000" required />
+          <textarea v-model="unlockReason" rows="4" maxlength="2000" required :disabled="!leaseCanEdit || !!busy" />
         </label>
         <p v-if="unlockReasonError" class="unlock-dialog__error" role="alert">{{ unlockReasonError }}</p>
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeUnlockDialog" />
-          <mc-button type="button" appearance="primary" label="Unlock Resources" :disabled="!!busy" @click="confirmUnlock" />
+          <mc-button type="button" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="confirmUnlock" />
         </div>
       </mc-dialog>
       <mc-dialog :open="renameDialogOpen" heading="Rename Cohort" dimension="small" showclosebutton @closing="closeRenameDialog">
         <p>Renaming {{ renameSource }} will rebuild its Gantt cohort rows after Resources is confirmed again. Existing Gantt Plans for the old cohort name will be removed.</p>
         <label class="unlock-dialog__field">
           <span>New cohort name <span aria-hidden="true">*</span></span>
-          <input v-model="renameDraftName" type="text" maxlength="120" required @keydown.enter.prevent="submitRenameCohort" />
+          <input v-model="renameDraftName" type="text" maxlength="120" required :disabled="!canEdit" @keydown.enter.prevent="submitRenameCohort" />
         </label>
         <p v-if="renameError" class="unlock-dialog__error" role="alert">{{ renameError }}</p>
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeRenameDialog" />
-          <mc-button type="button" appearance="primary" label="Rename Cohort" :disabled="!!busy" @click="submitRenameCohort" />
+          <mc-button type="button" appearance="primary" label="Rename Cohort" :disabled="!canEdit" @click="submitRenameCohort" />
         </div>
       </mc-dialog>
       <mc-dialog class="gsc-request-dialog" :open="gscRequestDialogOpen" heading="Request another GSC Site" dimension="small" showclosebutton @closing="closeGscRequestDialog">
@@ -259,17 +260,17 @@
           </div>
           <p v-else class="gsc-request-approvers__empty">No locked Migration Manager is assigned.</p>
         </div>
-        <mc-multi-select class="gsc-site-request-select" label="GSC Site *" :value.prop="gscRequestSites" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more GSC Sites" @optionselected="selectGscRequestSites">
+        <mc-multi-select class="gsc-site-request-select" label="GSC Site *" :value.prop="gscRequestSites" :disabled="!canEdit || gscRequestBusy" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more GSC Sites" @optionselected="selectGscRequestSites">
           <mc-option v-for="option in gscSiteRequestOptions" :key="option" :value="option">{{ option }}</mc-option>
         </mc-multi-select>
         <label class="unlock-dialog__field">
           <span>Reason for request <span aria-hidden="true">*</span></span>
-          <textarea v-model="gscRequestReason" rows="4" maxlength="2000" required />
+          <textarea v-model="gscRequestReason" rows="4" maxlength="2000" required :disabled="!canEdit || gscRequestBusy" />
         </label>
         <p class="unlock-dialog__error gsc-request-dialog__error" role="alert">{{ gscRequestError }}</p>
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" fit="small" label="Cancel" :disabled="gscRequestBusy" @click="closeGscRequestDialog" />
-          <mc-button type="button" appearance="primary" fit="small" label="Submit request" :disabled="gscRequestBusy || !gscRequestSites.length || !gscRequestReason.trim()" @click="submitGscRequest" />
+          <mc-button type="button" appearance="primary" fit="small" label="Submit request" :disabled="!canEdit || gscRequestBusy || !gscRequestSites.length || !gscRequestReason.trim()" @click="submitGscRequest" />
         </div>
       </mc-dialog>
       <mc-dialog class="hiring-type-change-dialog" :open="hiringTypeChangeDialogOpen" heading="No recruitment required" dimension="small" showclosebutton @closing="cancelHiringTypeChange">
@@ -285,7 +286,7 @@
         </div>
         <div class="unlock-dialog__actions hiring-type-change-actions">
           <mc-button type="button" appearance="neutral" variant="outlined" fit="small" label="Cancel" @click="cancelHiringTypeChange" />
-          <mc-button type="button" appearance="primary" fit="small" label="Confirm change" @click="confirmHiringTypeChange" />
+          <mc-button type="button" appearance="primary" fit="small" label="Confirm change" :disabled="!canEdit" @click="confirmHiringTypeChange" />
         </div>
       </mc-dialog>
     </div>
@@ -294,9 +295,9 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
-import axios from 'axios'
 import { read, utils, writeFile } from 'xlsx'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 import { useProjectArtefact } from '../composables/useProjectArtefact.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { areaLocationMapping, customLocationStrategyOptions } from '../data/areaLocationStrategyMapping.js'
@@ -308,7 +309,6 @@ import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-dialog'
 import '../styles/projectArtefacts.css'
 
-const { record, projectId, backTo, backLabel, loading, busy, error, success, dirty, editable, load, save: saveArtefact } = useProjectArtefact('resources')
 const generatedRowsPending = ref(0)
 const MAX_RESOURCE_ROWS = 1000
 const tab = ref('execution')
@@ -340,6 +340,19 @@ const gscRequestBusy = ref(false)
 const hiringTypeChangeDialogOpen = ref(false)
 const pendingHiringTypeChange = ref(null)
 const hiringTypeSelectRevision = ref(0)
+const { record, projectId, backTo, backLabel, loading, busy, error, success, dirty, editable, load, save: saveArtefact, session } = useProjectArtefact('resources', {
+  extraDirty: () => Boolean(cohortMode.value || unlockReason.value.trim() || areaReason.value.trim() || gscRequestSites.value.length || gscRequestReason.value.trim() || renameDialogOpen.value || pendingHiringTypeChange.value),
+  extraPending: () => gscRequestBusy.value,
+  resetLocal: () => {
+    cancelCohortCreation()
+    closeUnlockDialog()
+    closeRenameDialog()
+    closeGscRequestDialog()
+    cancelHiringTypeChange()
+    areaReason.value = ''
+  },
+})
+const leaseCanEdit = session.canEdit
 const intakeLocationOptions = list => list.map(value => String(value).trim()).filter(Boolean)
 const gscSiteRequestOptions = computed(() => {
   const configured = record.value?.gscSiteRequestOptions || [
@@ -401,7 +414,7 @@ const metricCards = {
     {
       label: 'Scope FTEs',
       value: scopeFtes.value ?? '—',
-      note: scopeFtes.value != null ? 'Population from the submitted Scope Statement' : 'Submit and lock the Scope Statement to show its population',
+      note: scopeFtes.value != null ? 'Population from the locked Scope Statement' : 'Lock the Scope Statement to show its population',
       icon: 'mi-people', tone: 'green',
     },
     {
@@ -415,7 +428,7 @@ const metricCards = {
     {
       label: 'Area PIDs Received',
       value: `${countRows(areaRows.value, row => row.areaPid && row.areaApmmId && row.releaseDate)} / ${scopeFtes.value ?? '—'}`,
-      note: 'Rows with Area PID, Area APMM ID and Release Date filled / submitted Scope Statement population',
+      note: 'Rows with Area PID, Area APMM ID and Release Date filled / locked Scope Statement population',
       icon: 'mi-file', tone: 'blue',
     },
   ],
@@ -423,7 +436,7 @@ const metricCards = {
     {
       label: 'Area PIDs Received',
       value: `${countRows(areaRows.value, row => areaColumns.every(column => String(row[column.key] ?? '').trim()))} / ${scopeFtes.value ?? '—'}`,
-      note: 'Rows with all 6 Area fields filled / submitted Scope Statement population',
+      note: 'Rows with all 6 Area fields filled / locked Scope Statement population',
     },
   ],
   hr: () => [
@@ -533,7 +546,7 @@ const submitBlockers = computed(() => {
   if (!current.source.ready) {
     blockers.push({
       key: 'scope',
-      message: 'Submit and lock the Scope Statement before confirming Resources.',
+      message: 'Lock the Scope Statement before confirming Resources.',
       to: `/migration-dashboard/${projectId.value}/scope-statement`,
       linkLabel: 'Open Scope',
     })
@@ -709,7 +722,7 @@ function cancelHiringTypeChange() {
 }
 function confirmHiringTypeChange() {
   const pending = pendingHiringTypeChange.value
-  if (!pending) return
+  if (!canEdit.value || !pending) return
   pending.row[pending.key] = pending.value
   changeHiringType(pending.row)
   if (pending.control) pending.control.value = pending.value
@@ -962,11 +975,11 @@ function closeGscRequestDialog() {
   gscRequestError.value = ''
 }
 async function submitGscRequest() {
-  if (gscRequestBusy.value || !gscRequestSites.value.length || !gscRequestReason.value.trim()) return
+  if (!canEdit.value || gscRequestBusy.value || !gscRequestSites.value.length || !gscRequestReason.value.trim()) return
   gscRequestBusy.value = true
   gscRequestError.value = ''
   try {
-    await axios.post(`/api/migration-dashboard/projects/${projectId.value}/resources/gsc-site-requests/`, {
+    await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/resources/gsc-site-requests/`, {
       sites: gscRequestSites.value,
       request_comment: gscRequestReason.value,
     })

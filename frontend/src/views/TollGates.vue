@@ -181,6 +181,8 @@
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
                     <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
+                    <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
+                    <span v-if="item.openItems" class="artefact-item__review">{{ item.openItems }} open items</span>
                   </span>
                   <span class="artefact-item__link-arrow" aria-hidden="true">›</span>
                 </button>
@@ -191,6 +193,8 @@
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
                     <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
+                    <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
+                    <span v-if="item.openItems" class="artefact-item__review">{{ item.openItems }} open items</span>
                   </span>
                 </template>
               </li>
@@ -252,7 +256,7 @@ const businessImpactState = ref('pending')
 const lessonsLearntState = ref('pending')
 const bauControlsState = ref('pending')
 const peopleConsultationState = ref('pending')
-const oaHasRows = ref(false)
+const peopleConsultationOpenItems = ref(0)
 const loadingProject = ref(false)
 const projectError = ref('')
 
@@ -333,7 +337,8 @@ const milestoneStateById = computed(() => {
   // the coarse project.status index (which barely changes after intake).
   return {
     intake: 'complete',
-    project_charter: p.projectCharterSaved ? 'active' : 'pending',
+    project_charter: p.projectCharterCompletionStatus === 'secured' ? 'complete'
+      : p.projectCharterCompletionStatus === 'in_progress' ? 'active' : 'pending',
     stakeholders: stakeholderRegistrationState.value,
     scope_statement: scopeStatementState.value,
     resources: resourcesState.value,
@@ -342,10 +347,9 @@ const milestoneStateById = computed(() => {
     lessons_learnt: lessonsLearntState.value,
     bau_controls: bauControlsState.value,
     people_consultation: peopleConsultationState.value,
-    business_case: p.businessCaseNeedsReview || ['needs_review', 'draft', 'returned'].includes(p.businessCaseOnlineStatus)
-      ? 'pending'
-      : ['submitted', 'approved'].includes(p.businessCaseOnlineStatus) || p.businessCaseSubmissionDate ? 'complete' : 'pending',
-    opportunity: oaHasRows.value ? 'complete' : 'pending',
+    business_case: p.businessCaseCompletionStatus === 'secured' ? 'complete'
+      : p.businessCaseCompletionStatus === 'in_progress' ? 'active' : 'pending',
+    opportunity: ganttStateById.value['phase-opportunity-assessment'] ?? 'pending',
     approvals: ganttStateById.value['phase-approvals'] === 'complete' ? 'complete' : 'pending',
     gantt: ganttSaved.value ? 'complete' : 'pending',
     training: ganttStateById.value['phase-knowledge-transfer'] === 'complete' ? 'complete' : 'pending',
@@ -517,7 +521,13 @@ const gateLabelFromRag = (rag) =>
 
 const artefactStages = computed(() =>
   ARTEFACT_STAGES.map((stage) => {
-    const items = stage.items.map((item) => ({ ...item, status: artefactStatus(item.source) }))
+    const items = stage.items.map((item) => ({
+      ...item,
+      status: artefactStatus(item.source),
+      needsReview: (item.source === 'business_case' && !!project.value?.businessCaseNeedsReview)
+        || (item.source === 'project_charter' && !!project.value?.projectCharterNeedsReview),
+      openItems: item.source === 'people_consultation' ? peopleConsultationOpenItems.value : 0,
+    }))
     const secured = items.filter((item) => item.status === 'secured').length
     const pct = items.length ? Math.round((secured / items.length) * 100) : 0
     const rag = ragFromPct(pct)
@@ -553,7 +563,6 @@ const loadProjectData = async (id) => {
   project.value = null
   ganttTasks.value = []
   ganttSaved.value = false
-  oaHasRows.value = false
   stakeholderRegistrationState.value = 'pending'
   scopeStatementState.value = 'pending'
   resourcesState.value = 'pending'
@@ -562,6 +571,7 @@ const loadProjectData = async (id) => {
   lessonsLearntState.value = 'pending'
   bauControlsState.value = 'pending'
   peopleConsultationState.value = 'pending'
+  peopleConsultationOpenItems.value = 0
   projectError.value = ''
   if (!id) return
   loadingProject.value = true
@@ -576,7 +586,9 @@ const loadProjectData = async (id) => {
         if (endpoint === 'lessons-learnt') {
           state.value = data.saved ? 'complete' : 'pending'
         } else if (endpoint === 'people-consultation-compliance') {
-          state.value = data.checklistConfirmed ? 'complete' : data.revision ? 'active' : 'pending'
+          state.value = data.checklistConfirmed ? 'complete' : data.started ? 'active' : 'pending'
+          peopleConsultationOpenItems.value = data.locked
+            ? data.items.filter(item => item.applicable && item.status !== 'confirmed').length : 0
         } else if (endpoint === 'bau-controls') {
           state.value = data.agreement?.status === 'confirmed'
             ? 'complete'
@@ -605,20 +617,10 @@ const loadProjectData = async (id) => {
 
   try {
     const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/scope-statement/`)
-    scopeStatementState.value = data.status === 'submitted' && !data.reviewRequired
-      ? 'complete'
-      : data.saved ? 'active' : 'pending'
+    scopeStatementState.value = data.completionStatus === 'secured'
+      ? 'complete' : data.completionStatus === 'in_progress' ? 'active' : 'pending'
   } catch (error) {
     projectError.value = error?.response?.data?.error ?? 'Unable to load Scope Statement status.'
-  }
-
-  // Best-effort: Opportunity Assessment requires requestor or Super Admin access, so a 403 here
-  // means "can't verify" — leave it pending rather than failing the page.
-  try {
-    const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/opportunity-assessment/`)
-    oaHasRows.value = !!data.has_existing_rows
-  } catch {
-    oaHasRows.value = false
   }
 
   try {
@@ -1172,6 +1174,13 @@ onBeforeUnmount(() => {
   display: block;
   font-size: 11px;
   margin-top: 3px;
+}
+
+.artefact-item__review {
+  color: #805b00;
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .artefact-item--in_progress .artefact-item__status {

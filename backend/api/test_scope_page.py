@@ -15,9 +15,12 @@ from api.models import (
     ScopeStatementLine,
     StakeholderRegistration,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class ScopePageTests(TestCase):
+class ScopePageTests(PageEditTestMixin, TestCase):
+    edit_page = "scope-statement"
+
     def setUp(self):
         self.media = tempfile.TemporaryDirectory()
         self.addCleanup(self.media.cleanup)
@@ -59,7 +62,7 @@ class ScopePageTests(TestCase):
         }
 
     def save(self, payload):
-        return self.client.post(self.url + "save/", payload, format="json")
+        return self.edit_post(self.url + "save/", payload)
 
     def test_save_draft_with_live_four_level_values(self):
         payload = {
@@ -87,6 +90,80 @@ class ScopePageTests(TestCase):
         self.assertEqual(sum(line["finalFte"] for line in response.data["lines"]), 7)
         self.assertEqual(sum(float(line["agreedFte"]) for line in response.data["lines"]), 6)
         self.assertNotIn("waves", response.data)
+
+    def test_completion_tracks_actual_input_not_empty_records_or_suggested_zero(self):
+        from api.views.project_gantt import _phase_tracker_states
+
+        response = self.client.get(self.url)
+        self.assertEqual(response.data["completionStatus"], "not_started")
+        self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "not_started")
+        response = self.save({"migratableFte": "0", "migratableFteConfirmed": False})
+        self.assertEqual(response.data["completionStatus"], "not_started")
+        response = self.save({"migratableFte": "0", "migratableFteConfirmed": False, "migratableFteManual": True})
+        self.assertEqual(response.data["completionStatus"], "in_progress")
+        response = self.save({"migratableFte": None, "migratableFteConfirmed": False, "migratableFteManual": False})
+        self.assertEqual(response.data["completionStatus"], "not_started")
+        response = self.save({"lines": [{"jobLevel": "JL1", "agreedFte": 0, "finalFte": None}]})
+        self.assertEqual(response.data["completionStatus"], "in_progress")
+        self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "in_progress")
+
+    def test_first_invalid_save_or_lock_does_not_create_empty_scope(self):
+        self.statement.delete()
+        self.assertEqual(self.save({"lines": [{"jobLevel": "JL1", "agreedFte": -1}]}).status_code, 400)
+        self.assertFalse(ScopeStatement.objects.filter(project=self.project).exists())
+        self.assertEqual(self.save({"action": "lock"}).status_code, 400)
+        self.assertFalse(ScopeStatement.objects.filter(project=self.project).exists())
+
+    def test_existing_scope_with_missing_level_rows_can_be_locked(self):
+        self.statement.lines.filter(job_level="JL4").delete()
+        response = self.save(self.payload("lock"))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["completionStatus"], "secured")
+
+    def test_oa_lock_notice_uses_lock_state_without_blocking_scope(self):
+        self.assertFalse(self.client.get(self.url).data["opportunityAssessmentLocked"])
+        self.assertEqual(self.save(self.payload("lock")).status_code, 200)
+        OpportunityAssessmentScope.objects.create(project=self.project, locked_at=timezone.now(), state={})
+        self.assertTrue(self.client.get(self.url).data["opportunityAssessmentLocked"])
+
+    def test_lock_saves_current_values_and_legacy_submitted_unlock_preserves_history(self):
+        from api.views.project_gantt import _phase_tracker_states
+
+        self.assertEqual(self.save(self.payload()).status_code, 200)
+        changed = self.payload("lock")
+        changed["assumptions"] = "Current changes"
+        changed["lines"][1]["finalFte"] = 3
+        response = self.save(changed)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["assumptions"], "Current changes")
+        self.assertEqual(response.data["finalProjectFte"], 7)
+        self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "secured")
+        submitted_at = timezone.now()
+        self.statement.refresh_from_db()
+        self.statement.submitted_at = submitted_at
+        self.statement.submitted_by = "previous@example.com"
+        self.statement.save(update_fields=["submitted_at", "submitted_by"])
+        response = self.save({"action": "unlock", "reason": "  Review scope  "})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["submittedBy"], "previous@example.com")
+        self.assertEqual(response.data["auditLog"][-1]["reason"], "Review scope")
+        self.assertEqual(response.data["finalProjectFte"], 7)
+        self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "in_progress")
+
+    def test_legacy_fully_locked_draft_is_available_downstream_without_resubmission(self):
+        from api.services.business_case import scope_ready, source_data
+        from api.services.project_artefacts import scope_source
+
+        self.assertEqual(self.save(self.payload("lock")).status_code, 200)
+        self.statement.refresh_from_db()
+        self.statement.status = "draft"
+        self.statement.final_project_fte = None
+        self.statement.save(update_fields=["status", "final_project_fte"])
+        self.assertEqual(self.client.get(self.url).data["completionStatus"], "secured")
+        self.assertEqual(scope_source(self.project)["population"], 6)
+        scope = source_data(self.project)[1]
+        self.assertEqual(scope["finalProjectFte"], 6)
+        self.assertTrue(scope_ready(scope))
 
     def test_migratable_fte_lines_require_whole_numbers(self):
         payload = self.payload()
@@ -148,15 +225,14 @@ class ScopePageTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertNotIn("waves", response.data)
 
-    def test_submitted_scope_can_be_reopened_by_assigned_editor(self):
+    def test_legacy_submitted_scope_exposes_assigned_editor_permission(self):
         self.statement.status = "submitted"
         self.statement.save(update_fields=["status"])
 
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertFalse(response.data["canEdit"])
-        self.assertTrue(response.data["canReopen"])
+        self.assertTrue(response.data["canEdit"])
 
     def test_scope_summary_uses_opportunity_assessment_migratable_fte(self):
         OpportunityAssessmentScope.objects.create(
@@ -251,7 +327,7 @@ class ScopePageTests(TestCase):
         self.assertEqual(self.save({"assumptions": "Unlocked role assignment."}).status_code, 403)
 
     def upload(self, suffix="attachments/"):
-        return self.client.post(self.url + suffix, {
+        return self.edit_post(self.url + suffix, {
             "file": SimpleUploadedFile("agreement.pdf", b"%PDF-1.4 test", content_type="application/pdf")
         }, format="multipart")
 
@@ -278,7 +354,7 @@ class ScopePageTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(response.data["pageLocked"])
         self.assertFalse(ScopeStatementEvidence.objects.exists())
-        self.assertEqual(self.save({"action": "unlock"}).status_code, 200)
+        self.assertEqual(self.save({"action": "unlock", "reason": "Update values"}).status_code, 200)
         self.statement.refresh_from_db()
         saved_assumptions = self.statement.assumptions
         saved_lines = list(self.statement.lines.order_by("job_level").values_list(
@@ -322,7 +398,6 @@ class ScopePageTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["migratableFte"], "9.0000")
         self.assertTrue(response.data["migratableFteConfirmed"])
-        self.assertEqual(self.save({"action": "submit"}).status_code, 200)
         from api.services.business_case import source_data
         from api.services.project_charter import build_charter_sources
         scope = source_data(self.project)[1]
@@ -461,30 +536,31 @@ class ScopePageTests(TestCase):
         self.upload()
         self.statement.lines.filter(job_level="JL2").update(locked_at=timezone.now(), locked_by="legacy")
         self.assertTrue(self.client.get(self.url).data["pageLocked"])
-        response = self.save({"action": "unlock"})
+        response = self.save({"action": "unlock", "reason": "Review legacy values"})
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["pageLocked"])
         self.assertFalse(self.statement.lines.filter(locked_at__isnull=False).exists())
         self.assertEqual(len(response.data["attachments"]), 1)
         self.assertEqual(self.save(self.payload()).status_code, 200)
 
-    def test_submit_reopen_and_unlock(self):
+    def test_lock_unlock_and_relock_preserve_values_and_files(self):
         self.upload()
-        self.assertEqual(self.save(self.payload("lock")).status_code, 200)
-        self.assertEqual(self.save({"action": "submit", "assumptions": "Bypass lock"}).status_code, 409)
-        response = self.save({"action": "submit"})
+        response = self.save(self.payload("lock"))
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["status"], "submitted")
-        self.assertFalse(response.data["canEdit"])
-        self.assertTrue(response.data["canReopen"])
+        self.assertEqual(response.data["completionStatus"], "secured")
         self.assertEqual(response.data["finalProjectFte"], 6)
-        self.assertEqual(self.save({"action": "unlock"}).status_code, 409)
+        self.assertEqual(self.save({"action": "save", "assumptions": "Bypass lock"}).status_code, 409)
+        self.assertEqual(self.save({"action": "unlock"}).status_code, 400)
         self.assertEqual(self.upload().status_code, 409)
-        response = self.save({"action": "revise", "reason": "Update planned scope"})
+        response = self.save({"action": "unlock", "reason": "Update planned scope"})
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.data["pageLocked"])
-        self.assertEqual(self.save({"action": "unlock"}).status_code, 200)
+        self.assertFalse(response.data["pageLocked"])
+        self.assertEqual(response.data["completionStatus"], "in_progress")
+        self.assertEqual(response.data["auditLog"][-1]["reason"], "Update planned scope")
+        self.assertEqual(response.data["assumptions"], "Systems remain available")
+        self.assertEqual(len(response.data["attachments"]), 1)
         self.assertEqual(self.upload().status_code, 201)
+        self.assertEqual(self.save(self.payload("lock")).data["completionStatus"], "secured")
 
     def test_stale_revision_and_invalid_line_do_not_change_saved_values(self):
         self.upload()
@@ -493,7 +569,7 @@ class ScopePageTests(TestCase):
         payload["lines"][2]["finalFte"] = -1
         self.assertEqual(self.save(payload).status_code, 400)
         self.assertTrue(all(line.final_fte is None for line in self.statement.lines.all()))
-        self.assertEqual(self.client.post(self.url + "attachments/", {
+        self.assertEqual(self.edit_post(self.url + "attachments/", {
             "revision": "0", "file": SimpleUploadedFile("stale.pdf", b"pdf"),
         }, format="multipart").status_code, 409)
         self.assertEqual(ScopeStatementEvidence.objects.count(), 1)

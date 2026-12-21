@@ -2,9 +2,12 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from api.models import BauControlAgreement, MigrationIntakeSubmission, ProjectAttributesAccess
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class BauControlsTests(TestCase):
+class BauControlsTests(PageEditTestMixin, TestCase):
+    edit_page = "bau-controls"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="BAU-CONTROLS-TEST",
@@ -34,7 +37,7 @@ class BauControlsTests(TestCase):
         }
 
     def test_project_can_save_draft_and_confirm_only_after_both_accept(self):
-        saved = self.client.post(self.project_url, self.payload, format="json")
+        saved = self.edit_post(self.project_url, self.payload)
         self.assertEqual(saved.status_code, 201, saved.data)
         self.assertEqual(saved.data["agreement"]["status"], "draft")
 
@@ -48,14 +51,13 @@ class BauControlsTests(TestCase):
             "areaAccepted": True,
             "action": "confirm",
         }
-        rejected = self.client.post(self.project_url, partial_acceptance, format="json")
+        rejected = self.edit_post(self.project_url, partial_acceptance)
         self.assertEqual(rejected.status_code, 400, rejected.data)
         self.assertEqual(BauControlAgreement.objects.get(project=self.project).status, "draft")
 
-        confirmed = self.client.post(
+        confirmed = self.edit_post(
             self.project_url,
             {**self.payload, "areaAccepted": True, "gscAccepted": True, "action": "confirm"},
-            format="json",
         )
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(confirmed.data["agreement"]["status"], "confirmed")
@@ -75,7 +77,7 @@ class BauControlsTests(TestCase):
 
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         invalid_date = {**self.payload, "effectiveFrom": "not-a-date"}
-        self.assertEqual(self.client.post(self.project_url, invalid_date, format="json").status_code, 400)
+        self.assertEqual(self.edit_post(self.project_url, invalid_date).status_code, 400)
         self.assertFalse(BauControlAgreement.objects.exists())
 
     def test_admin_can_create_update_list_and_delete_agreements(self):

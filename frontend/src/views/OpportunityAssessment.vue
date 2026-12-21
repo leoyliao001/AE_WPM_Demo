@@ -1,11 +1,13 @@
 <template>
   <section class="oa-page">
+    <ProjectEditSessionBar v-if="documentSource" :session="session" />
     <div v-if="loading || saving" class="oa-status" role="status">{{ saving ? 'Saving assessment…' : 'Loading opportunity assessment…' }}</div>
+    <div v-if="lockFeedback" class="oa-error" role="alert">{{ lockFeedback }}</div>
     <div v-if="error" class="oa-error" role="alert">
       <p>{{ error }}</p>
       <button type="button" @click="loadAssessment().catch(() => {})">Retry</button>
     </div>
-    <iframe v-if="documentSource" ref="scopeFrame" :key="frameKey" :srcdoc="documentSource" title="Opportunity Assessment task-level scoping" class="oa-frame" />
+    <iframe v-if="documentSource" ref="scopeFrame" :key="frameKey" :srcdoc="documentSource" title="Opportunity Assessment task-level scoping" class="oa-frame" @load="syncFrameSession" />
     <mc-dialog
       :open="deleteGroupOpen"
       heading="Delete country group?"
@@ -32,6 +34,7 @@
         variant="filled"
         fit="medium"
         label="Delete group"
+        :disabled="!leaseCanEdit"
         @click="closeDeleteGroup(true)"
       />
     </mc-dialog>
@@ -65,6 +68,7 @@
         variant="filled"
         fit="medium"
         label="Continue"
+        :disabled="!leaseCanEdit"
         @click="closeModeSwitch(true)"
       />
     </mc-dialog>
@@ -95,6 +99,7 @@
         variant="filled"
         fit="medium"
         label="Restore defaults"
+        :disabled="!leaseCanEdit"
         @click="closeRestoreCatalogue(true)"
       />
     </mc-dialog>
@@ -110,7 +115,7 @@
         <p>Explain why this submitted Opportunity Assessment needs to be reopened.</p>
         <label class="oa-dialog-label">
           Unlock reason
-          <textarea v-model="unlockReason" rows="4" maxlength="2000" placeholder="Enter the reason for reopening..." />
+          <textarea v-model="unlockReason" rows="4" maxlength="2000" placeholder="Enter the reason for reopening..." :disabled="!leaseCanEdit" />
         </label>
       </div>
       <mc-button
@@ -127,7 +132,7 @@
         variant="filled"
         fit="medium"
         label="Unlock"
-        :disabled="!unlockReason.trim()"
+        :disabled="!leaseCanEdit || !unlockReason.trim()"
         @click="closeUnlockReason(true)"
       />
     </mc-dialog>
@@ -136,11 +141,14 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import scopeTemplate from '../../../refer doc/WPM_Pulse_OA_Task_Scoping.html?raw'
+import oaCsvSource from '../utils/opportunityAssessmentCsv.js?raw'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-dialog'
 
@@ -152,6 +160,7 @@ const frameKey = ref(0)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
+const lockFeedback = ref('')
 const dirty = ref(false)
 const deleteGroupOpen = ref(false)
 const deleteGroupLabel = ref('')
@@ -165,6 +174,7 @@ const unlockReasonOpen = ref(false)
 const unlockReason = ref('')
 const assessmentLocked = ref(false)
 const assessmentLockedBy = ref('')
+const assessmentBlockers = ref([])
 const migrationManagerEmails = ref([])
 const assessmentMigrationRequestId = ref('')
 const assessmentLockPermissions = ref({ edit: true, lock: true, unlock: false })
@@ -199,7 +209,10 @@ useTopbarNotice(computed(() => {
   } else if (!assessmentLockPermissions.value.edit) {
     warnings.push({ key: 'permission', message: 'You do not have permission to edit this assessment.' })
   }
-  return warnings.length ? { heading: 'Opportunity Assessment needs attention', warnings } : null
+  const blockers = assessmentLocked.value ? [] : assessmentBlockers.value
+  return warnings.length || blockers.length
+    ? { heading: 'Opportunity Assessment needs attention', blockersHeading: 'Before locking', blockers, warnings }
+    : null
 }))
 
 function buildDocument(data) {
@@ -220,6 +233,7 @@ function buildDocument(data) {
     .replace(/const CAT=([^\r\n]*);/, (_match, catalogue) => `const CAT=${catalogue}.concat(${catalogueAdditions});`)
     .replace(/const INTAKE=.*?;\r?\n/, 'const INTAKE=window.OA_CONFIG.intake;\n')
     .replace(/const LOCATIONS=.*?;[^\r\n]*/, 'const LOCATIONS=window.OA_CONFIG.locations,DEFAULT_LOC=window.OA_CONFIG.default_location;')
+    .replace('<input type="file" id="file" accept=".csv" hidden>', '<div id="csvFeedback" class="csv-feedback" role="alert" hidden><button type="button" id="csvFeedbackClose" aria-label="Dismiss upload errors">×</button><strong>Upload failed. No changes were applied.</strong><pre id="csvFeedbackDetails"></pre></div><input type="file" id="file" accept=".csv" hidden>')
     .replace(/function load\(\)\{[^\r\n]*/, 'function load(){S=JSON.parse(JSON.stringify(window.OA_CONFIG.state));S.task=S.task||[]}')
     .replace('opt([INTAKE.product])', 'opt(INTAKE.catalogue_products.length?INTAKE.catalogue_products:[INTAKE.product])')
     .replace('$("bP").value=INTAKE.product;', '$("bP").selectedIndex=0;')
@@ -252,9 +266,11 @@ function buildDocument(data) {
     .replace('$("reload").onclick=()=>{if(dirty&&!confirm("Discard unsaved changes?"))return;load();setDirty(false);if(mode)setMode(mode)};', '')
   const integration = `
 const HOST_ORIGIN=parent.location.origin,requests=new Map();let requestSeq=0;
+${oaCsvSource}
 function requestParent(action,payload){return new Promise((resolve,reject)=>{const id=++requestSeq;requests.set(id,{resolve,reject});parent.postMessage({type:"oa-scope-request",id,action,payload},HOST_ORIGIN)})}
 addEventListener("message",event=>{if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-scope-response")return;const pending=requests.get(event.data.id);if(!pending)return;requests.delete(event.data.id);event.data.error?pending.reject(new Error(event.data.error)):pending.resolve(event.data.data)});
 const OA_LOCKED=Boolean(window.OA_CONFIG.lockedAt);
+let sessionEditable=false;
 const oaLockButton=$("lock");
 if(oaLockButton){
   const permissions=window.OA_CONFIG.permissions||{};
@@ -268,15 +284,22 @@ addEventListener("message",event=>{
   if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-state-request")return;
   parent.postMessage({type:"oa-state-response",id:event.data.id,state:S},HOST_ORIGIN);
 });
+const viewingControls="#reload,#visibleRows,#tplBtn,#expBtn,#csvFeedbackClose,.gfilters button,.gfilters input,.gfilters select,.ctab";
 function enforceAssessmentLock(){
-  if(!OA_LOCKED)return;
-  document.querySelectorAll("button,input,select,textarea").forEach(control=>{
-    if(control.id==="reload"||control.id==="lock"||control.id==="visibleRows")return;
-    control.disabled=true;
-    control.setAttribute("aria-disabled","true");
+  const readOnly=OA_LOCKED||!sessionEditable||!window.OA_CONFIG.permissions?.edit;
+  document.querySelectorAll("button,input,select,textarea,.mcard,.ctabx").forEach(control=>{
+    const blocked=control.id==="lock"?!sessionEditable:readOnly&&!control.matches(viewingControls);
+    control.toggleAttribute("inert",blocked);
+    if(blocked)control.setAttribute("aria-disabled","true");
+    else control.removeAttribute("aria-disabled");
   });
-  document.querySelectorAll(".mcard,.ctab,.ctabx").forEach(control=>control.setAttribute("aria-disabled","true"));
 }
+addEventListener("message",event=>{
+  if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-edit-session")return;
+  sessionEditable=event.data.editable===true;
+  enforceAssessmentLock();
+});
+new MutationObserver(enforceAssessmentLock).observe(document.body,{childList:true,subtree:true});
 const CATALOGUE_COUNTRIES=[...(window.OA_CONFIG.intake.catalogue_countries?.length?window.OA_CONFIG.intake.catalogue_countries:INTAKE.countries||[])];
 const SELECTED_CATALOGUE_PRODUCTS=new Set((INTAKE.catalogue_products?.length?INTAKE.catalogue_products:INTAKE.products?.length?INTAKE.products:[INTAKE.product]).map(product=>String(product||"").replace(/^General\s+/i,"").trim()).filter(Boolean));
 const baseRender=render;
@@ -459,66 +482,41 @@ const originalCell=cell;cell=function(row,column){
   return originalCell(row,column).replace(/<input data-id/g,'<input aria-label="'+esc(column.h)+'" data-id').replace(/<select data-id/g,'<select aria-label="'+esc(column.h)+'" data-id')
 };
 function catalogueExportRows(){return catalogueGroups().flatMap(group=>group.rows||[])}
-function csvCountries(value){return String(value||"").split(/[;,]/).map(country=>country.trim()).filter(Boolean)}
-function csvCountryGroupKey(countries){return countries.map(country=>String(country).trim().toLowerCase()).sort().join("|")}
-function csvHierarchyKey(values){return values.map(value=>String(value||"").trim().toLowerCase()).join("|")}
+function csvRows(){return mode==="cat"?catalogueExportRows():rows()}
+function csvText(exported){return OACsv.exportFile({rows:exported,columns:COLS,migrationId:MIGRATION_ID,productiveHours:PRODUCTIVE_HRS,fte})}
+$("csvFeedbackClose").onclick=()=>{$("csvFeedback").hidden=true};
 $("expBtn").onclick=()=>{
   if(!mode)return toast("Select a scoping method first");
-  const exported=mode==="cat"?catalogueExportRows():(sel.size?rows().filter(row=>sel.has(row.id)):view());
-  download("OA_Scope_"+MIGRATION_ID+".csv",[HEAD.map(csvCell).join(",")].concat(exported.map(line)).join("\\r\\n"));
-  toast("Exported "+exported.length+" rows"+(mode==="cat"?" from all country groups":""));
+  const exported=csvRows();
+  download("OA_Scope_"+MIGRATION_ID+".csv",csvText(exported));
+  toast("Exported all "+exported.length+" rows"+(mode==="cat"?" from all country groups":""));
 };
 $("tplBtn").onclick=()=>{
   if(!mode)return toast("Select a scoping method first");
-  const templateRows=mode==="cat"?catalogueExportRows():view();
-  download("OA_Scope_template_"+MIGRATION_ID+".csv",[HEAD.map(csvCell).join(",")].concat(templateRows.map(line)).join("\\r\\n"));
-  toast("Template downloaded with current rows – update and upload");
+  const templateRows=csvRows();
+  download("OA_Scope_template_"+MIGRATION_ID+".csv",csvText(templateRows));
+  toast("Template downloaded with all "+templateRows.length+" rows");
 };
 $("file").onchange=event=>{
   const file=event.target.files[0];if(!file)return;
+  if(OA_LOCKED||!sessionEditable){event.target.value="";return toast("Start an edit session and unlock the assessment before uploading")}
   const reader=new FileReader();
   reader.onload=()=>{
-    const data=parseCsv(String(reader.result).replace(/^\ufeff/,""));
-    const headers=(data.shift()||[]).map(value=>value.trim()),indexOf=name=>headers.indexOf(name);
-    if(indexOf("migration_request_id")<0){toast("Upload failed: migration_request_id column not found");event.target.value="";return}
-    if(mode==="cat"&&indexOf("Country")<0){toast("Upload failed: Country column not found");event.target.value="";return}
-    const catalogueIndex=new Map(CAT.map((item,index)=>[csvHierarchyKey(item.slice(0,6)),index]));
-    let updated=0,rejected=0;
-    data.forEach(row=>{
-      const value=name=>{const index=indexOf(name);return index<0? "":String(row[index]||"").trim()};
-      if(value("migration_request_id")!==MIGRATION_ID){rejected++;return}
-      const ref=catalogueIndex.get(csvHierarchyKey(["Product","L1","L2","L3","L4","Direction"].map(value)));
-      if(ref===undefined){rejected++;return}
-      let group=null;
-      if(mode==="cat"){
-        const key=csvCountryGroupKey(csvCountries(value("Country")));
-        group=catalogueGroups().find(candidate=>csvCountryGroupKey(candidate.countries||[])===key);
-        if(!group){rejected++;return}
-      }
-      let target=mode==="cat"?group.rows.find(item=>item.ref===ref):rows().find(item=>item.ref===ref);
-      if(!target){
-        if(mode==="cat"){rejected++;return}
-        target={id:"t"+(S.seq++),...rowFromCat(ref)};S.task.push(target);
-      }
-      COLS.forEach(column=>{
-        if(!EDIT.includes(column.k)||indexOf(column.h)<0)return;
-        let next=value(column.h);
-        if(column.k==="ctry"){
-          if(mode==="cat")return;
-          const countries=next.toLowerCase()==="all"||!next?COUNTRIES:next.split(/[;,]/).map(country=>country.trim()).filter(country=>COUNTRIES.includes(country));
-          next=countries.length===COUNTRIES.length||!countries.length?"All":countries.join("; ");
-        }
-        if(column.k==="loc"&&next&&!LOCATIONS.includes(next))return;
-        if(column.o&&next&&!column.o.includes(next))return;
-        target[column.k]=next;
-      });
-      updated++;
-    });
-    setDirty(updated>0||dirty);render();
-    toast("Bulk upload: "+updated+" rows updated/added"+(rejected?", "+rejected+" rejected":""));
-    event.target.value="";
+    try{
+      if(OA_LOCKED||!sessionEditable)return;
+      const result=OACsv.prepareUpload(String(reader.result),{mode,migrationId:MIGRATION_ID,catalogue:CAT,groups:catalogueGroups(),tasks:S.task,countries:COUNTRIES,locations:LOCATIONS,columns:COLS,editFields:EDIT,rowFromCat,seq:S.seq});
+      result.updates.forEach(({target,values})=>Object.assign(target,values));
+      S.task.push(...result.additions);S.seq=result.nextSeq;
+      $("csvFeedback").hidden=true;
+      setDirty(true);render();
+      toast("Bulk upload: "+(result.updates.length+result.additions.length)+" rows updated/added. Save to persist.");
+    }catch(error){
+      $("csvFeedbackDetails").textContent=error.message;
+      $("csvFeedback").hidden=false;
+      $("csvFeedback").scrollIntoView({block:"nearest"});
+    }finally{event.target.value=""}
   };
-  reader.onerror=()=>{toast("Upload failed: unable to read CSV file");event.target.value=""};
+  reader.onerror=()=>{$("csvFeedbackDetails").textContent="Unable to read CSV file.";$("csvFeedback").hidden=false;event.target.value=""};
   reader.readAsText(file);
 };
 if(mode)render();
@@ -526,7 +524,7 @@ enforceAssessmentLock();
 `
   const styles = `
 <style>
-html,body{height:100%;letter-spacing:0}main{padding-bottom:82px}.mcard,.builder,.placeholder{border-radius:8px}.bbody.multi-product{grid-template-columns:repeat(5,minmax(0,1fr)) auto}.bbody .f{min-width:0}.foot{flex-wrap:wrap}.bar h1{font-size:30px}.mcard:focus-visible,.btn:focus-visible{outline:2px solid #0073ab;outline-offset:3px}.toast{max-width:calc(100vw - 24px);white-space:normal;overflow-wrap:anywhere}.gfilters .f{min-width:0}.f select,.ctry,.fbtn{max-width:100%}.mbody{min-width:0}.mbody b{overflow-wrap:anywhere}
+html,body{height:100%;letter-spacing:0}main{padding-bottom:82px}.mcard,.builder,.placeholder{border-radius:8px}.bbody.multi-product{grid-template-columns:repeat(5,minmax(0,1fr)) auto}.bbody .f{min-width:0}.foot{flex-wrap:wrap}.bar h1{font-size:30px}.mcard:focus-visible,.btn:focus-visible{outline:2px solid #0073ab;outline-offset:3px}.toast{max-width:calc(100vw - 24px);white-space:normal;overflow-wrap:anywhere}.gfilters .f{min-width:0}.f select,.ctry,.fbtn{max-width:100%}.mbody{min-width:0}.mbody b{overflow-wrap:anywhere}.csv-feedback:not([hidden]){margin:12px 0;padding:12px;border:1px solid #d92d20;border-radius:6px;background:#fff3f2;color:#912018}.csv-feedback button{float:right;border:0;background:transparent;color:inherit;cursor:pointer;font-size:20px}.csv-feedback pre{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0 0}
 .catcountry{display:none;align-items:flex-end;gap:10px;flex-wrap:wrap;margin:10px 0;padding:10px 12px;border:1px solid var(--l);border-radius:8px;background:#fbfcfd}.catcountry.show{display:flex}.catcountry .fbtn{width:260px}.catcountry .btn{height:40px;margin:0 0 19px}.countryStats{display:none;color:#344054}.selectorStats{margin-left:auto;padding:0 12px 19px 24px;grid-template-columns:repeat(4,max-content);gap:8px 22px;align-items:center;font-size:12px}.selectorStats.show{display:grid}.countryStats b{color:#101828}.tabrow{display:flex;align-items:flex-end;margin:0 0 10px;border-bottom:1px solid var(--l)}.ctabs{display:none;gap:4px;min-width:0;overflow:auto}.ctabs.show{display:flex}.ctab{border:0;background:#fff;border-bottom:3px solid transparent;padding:8px 14px;font-weight:700;color:var(--mut);cursor:pointer;white-space:nowrap}.ctab.on{color:var(--b);border-bottom-color:var(--b)}.ctabx{margin-left:8px;border:0;background:transparent;color:#667085;font-weight:800;cursor:pointer;padding:0 2px}.ctabx:hover{color:var(--err)}.countryLocked{display:block;background:var(--ro);color:#667085;padding:8px;min-height:32px}#catGroupNote{margin:0 0 10px;padding:9px 12px;background:#f7f9fb;border:1px solid var(--l);border-radius:7px;color:#475467;font-size:12px}
 .picker .all{font-weight:700;border-bottom:1px solid var(--l);border-radius:0;margin-bottom:4px;padding-bottom:7px}
 @media(max-width:1000px){main{padding:12px 14px 90px}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.bbody,.bbody.multi-product{grid-template-columns:repeat(2,minmax(0,1fr))}.ctx .src{margin-left:0}.bar{gap:8px}.bar .spacer{flex-basis:100%}}
@@ -623,9 +621,10 @@ function openUnlockReason() {
 }
 
 async function submitLockAction(action, reason = '') {
-  if (saving.value) return
+  if (!session.canEdit.value || saving.value) return
   saving.value = true
   error.value = ''
+  lockFeedback.value = ''
   try {
     const payload = {
       action,
@@ -634,18 +633,24 @@ async function submitLockAction(action, reason = '') {
     }
     if (action === 'unlock') payload.reason = reason
     if (action === 'lock') payload.state = await getFrameState()
-    const { data } = await axios.post(endpoint.value, payload)
+    const { data } = await session.write('post', endpoint.value, payload)
     revision = data.revision
     assessmentLocked.value = Boolean(data.lockedAt)
     assessmentLockedBy.value = data.lockedBy || ''
     migrationManagerEmails.value = data.migrationManagerEmails
     assessmentMigrationRequestId.value = data.migration_request_id || ''
     assessmentLockPermissions.value = data.permissions || { edit: true, lock: true, unlock: false }
+    assessmentBlockers.value = data.blockers || []
     dirty.value = false
     documentSource.value = buildDocument(data)
     frameKey.value += 1
   } catch (failure) {
-    error.value = failure.response?.data?.error || failure.message || 'Unable to update the assessment lock.'
+    if (failure.response?.data?.blockers) {
+      assessmentBlockers.value = failure.response.data.blockers
+      lockFeedback.value = 'Complete the missing information listed in the top-bar reminders before locking.'
+    } else {
+      error.value = failure.response?.data?.error || failure.message || 'Unable to update the assessment lock.'
+    }
   } finally {
     saving.value = false
   }
@@ -678,21 +683,28 @@ async function loadAssessment() {
   const sequence = ++loadSequence
   loading.value = true
   error.value = ''
+  lockFeedback.value = ''
   try {
     const { data } = await axios.get(endpoint.value)
-    if (sequence !== loadSequence) return
+    if (sequence !== loadSequence) return false
+    closeDeleteGroup(false)
+    closeModeSwitch(false)
+    closeRestoreCatalogue(false)
+    closeUnlockReason(false)
     revision = data.revision
     assessmentMigrationRequestId.value = data.migration_request_id || ''
     assessmentLocked.value = Boolean(data.lockedAt)
     assessmentLockedBy.value = data.lockedBy || ''
     migrationManagerEmails.value = data.migrationManagerEmails
     assessmentLockPermissions.value = data.permissions || { edit: true, lock: true, unlock: false }
+    assessmentBlockers.value = data.blockers || []
     dirty.value = false
     documentSource.value = buildDocument(data)
     frameKey.value += 1
+    return true
   } catch (failure) {
     if (sequence === loadSequence) error.value = failure.response?.data?.error || 'Unable to load opportunity assessment.'
-    throw failure
+    return false
   } finally {
     if (sequence === loadSequence) loading.value = false
   }
@@ -702,6 +714,7 @@ async function onMessage(event) {
   if (event.source !== scopeFrame.value?.contentWindow || event.origin !== location.origin) return
   const message = event.data
   if (message?.type === 'oa-lock-click') {
+    if (!leaseCanEdit.value) return
     if (assessmentLocked.value) openUnlockReason()
     else void submitLockAction('lock')
     return
@@ -712,6 +725,11 @@ async function onMessage(event) {
   }
   if (message?.type !== 'oa-scope-request') return
   const target = event.source
+  const readOnly = ['fpo-catalogue-refresh', 'reload', 'back'].includes(message.action)
+  if (!readOnly && (!session.canEdit.value || assessmentLocked.value || !assessmentLockPermissions.value.edit || saving.value)) {
+    target.postMessage({ type: 'oa-scope-response', id: message.id, error: 'Start an edit session before changing the assessment.' }, location.origin)
+    return
+  }
   if (message.action === 'confirm-delete-catalogue-group') {
     openDeleteGroup({ ...message, target })
     return
@@ -724,16 +742,17 @@ async function onMessage(event) {
     openRestoreCatalogue({ ...message, target })
     return
   }
+  if (!readOnly) saving.value = true
   try {
     let data
     if (message.action === 'save') {
-      if (saving.value) throw new Error('A save is already in progress.')
-      saving.value = true
-      const response = await axios.post(endpoint.value, { ...message.payload, revision })
+      const response = await session.write('post', endpoint.value, { ...message.payload, revision })
       revision = response.data.revision
       data = response.data
+      assessmentBlockers.value = data.blockers || []
+      lockFeedback.value = ''
     } else if (message.action === 'fpo-catalogue-request') {
-      const response = await axios.post(
+      const response = await session.write('post',
         `/api/migration-dashboard/projects/${route.params.id}/opportunity-assessment/catalogue-requests/`,
         message.payload
       )
@@ -743,13 +762,13 @@ async function onMessage(event) {
       data = { catalogue_requests: response.data.catalogue_requests || [], catalogue_additions: response.data.catalogue_additions || [] }
     } else if (message.action === 'fpo-catalogue-acknowledge') {
       const { request_id, ...payload } = message.payload
-      const response = await axios.post(
+      const response = await session.write('post',
         `/api/migration-dashboard/projects/${route.params.id}/opportunity-assessment/catalogue-requests/${request_id}/acknowledge/`,
         payload
       )
       data = response.data
     } else if (message.action === 'reload') {
-      await loadAssessment()
+      if (saving.value || !await loadAssessment()) throw new Error('Unable to reload the assessment.')
     } else if (message.action === 'back') {
       await router.push(backTo.value)
     } else {
@@ -759,7 +778,7 @@ async function onMessage(event) {
   } catch (failure) {
     target.postMessage({ type: 'oa-scope-response', id: message.id, error: failure.response?.data?.error || failure.message || 'Unable to save. Your changes have been kept.' }, location.origin)
   } finally {
-    saving.value = false
+    if (!readOnly) saving.value = false
   }
 }
 
@@ -771,6 +790,17 @@ function beforeUnload(event) {
 }
 
 onBeforeRouteLeave(() => !saving.value && (!dirty.value || window.confirm('Discard unsaved assessment changes?')))
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || (!saving.value && (!dirty.value || window.confirm('Discard unsaved assessment changes?'))))
+const session = useArtefactEditSession('opportunity-assessment', {
+  reload: loadAssessment,
+  dirty: computed(() => dirty.value || Boolean(unlockReason.value.trim())),
+  pending: computed(() => saving.value || loading.value),
+})
+const leaseCanEdit = session.canEdit
+function syncFrameSession() {
+  scopeFrame.value?.contentWindow?.postMessage({ type: 'oa-edit-session', editable: session.canEdit.value }, location.origin)
+}
+watch(session.canEdit, syncFrameSession)
 onMounted(() => {
   window.addEventListener('message', onMessage)
   window.addEventListener('beforeunload', beforeUnload)
@@ -782,6 +812,7 @@ onBeforeUnmount(() => {
 })
 watch(() => route.params.id, () => {
   documentSource.value = ''
+  assessmentBlockers.value = []
   void loadAssessment().catch(() => {})
 }, { immediate: true })
 </script>

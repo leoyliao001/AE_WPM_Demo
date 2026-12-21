@@ -45,7 +45,7 @@ export function useProjectPageEditLease(projectId, page) {
   }
 
   async function refresh() {
-    if (refreshing.value || token.value) return
+    if (!projectId.value || refreshing.value || token.value) return
     refreshing.value = true
     lastStatusRequestAt = Date.now()
     const requestEndpoint = endpoint()

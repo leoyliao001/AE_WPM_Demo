@@ -91,7 +91,7 @@ input[type=checkbox]{width:15px;height:15px;accent-color:var(--b);cursor:pointer
   <div class="bar-actions"><button class="btn" id="tplBtn">↓ Download template</button><button class="btn" id="upBtn">↑ Bulk upload</button><button class="btn" id="expBtn">↓ Export</button></div>
   <input type="file" id="file" accept=".csv" hidden>
 </div>
-<div class="lock"><b>migration_request_id:</b> this page is locked to <code id="idCode"></code>. Bulk upload rejects any row whose migration_request_id does not match.</div>
+<div class="lock"><b>Project request ID:</b> <code id="idCode"></code>. Bulk uploads must use this ID.</div>
 <div class="ctx"><span>Region: <b id="iRegion"></b></span><span>Area: <b id="iArea"></b></span><span>Product: <b id="iProduct"></b></span><span>Owner (Migration Manager): <b id="iOwner"></b></span><span class="src">From project intake</span></div>
 
 <div class="mlabel">Scoping method <small>Choose how you want to build the scope for this assessment</small></div>

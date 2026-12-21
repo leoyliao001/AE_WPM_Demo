@@ -4,13 +4,73 @@ A full-stack Migration Portal demo with a separated frontend and backend: Vue 3 
 
 ---
 
+## Updating the Dev Record
+
+Use the **Dev Record** worksheet in
+[WPM_Pulse_Development_Plan 2.0.xlsx](https://teamsite.maerskgroup.com/:x:/r/teams/WPMPulse/_layouts/15/Doc.aspx?sourcedoc=%7BE1598BC7-32CA-4B3D-9E4D-F7101AA3DF2B%7D&file=WPM_Pulse_Development_Plan%202.0.xlsx&action=default&mobileredirect=true&wdwpf=doclib-t).
+The workbook is shared; use the existing shared browser tab when available.
+
+1. Review the requested changes against the conversation and implementation.
+   Record the actual request date and distinguish completed code, testing and
+   deployment. Do not describe a proposed or unverified change as completed.
+2. Open **Dev Record** in Excel for the web and inspect the existing entries.
+   Find the first completely empty row after the last record, checking columns
+   A through D. Do not overwrite, delete or reorder existing entries. If the
+   append position or another person's concurrent edits are unclear, stop and
+   confirm before writing.
+3. Append one row per page or coherent change, in date order when possible:
+
+   | Column | Header | Entry |
+   |--------|--------|-------|
+   | A | `request date` | Actual request date, using the sheet's date format, e.g. `12/14/2026`. |
+   | B | `change` | Page and concise change title. |
+   | C | `status` | Match the sheet's existing wording, such as `finished` for implemented work or `pending` for unfinished work. |
+   | D | `details` | Summarize behavior, permissions, validation and affected pages as relevant. Note pending deployment, required migrations and known risks explicitly. |
+
+   A `finished` implementation is not necessarily deployed: state that
+   separately in **details**. Preserve historical dates rather than using the
+   date the spreadsheet is edited.
+4. Use the Name Box to navigate to the new cells, enter the values, and commit
+   each edit. For long descriptions, select the newly added rows, enable **Home
+   > Wrap Text**, then use **Format > Auto Fit Row Height**. Preserve the
+   existing columns and formatting elsewhere.
+5. Re-read the new cells and dates, confirm no existing entries were changed,
+   and wait for Excel's **Saved** indicator. If saving fails or edit access is
+   unavailable, report the limitation rather than claiming the update succeeded.
+
+---
+
 ## Opportunity Assessment task scoping
 
 The assessment page reuses `refer doc/WPM_Pulse_OA_Task_Scoping.html`, including its complete 1,670-task catalogue and both scoping methods. Keep that file in the deployed repository: Vite bundles the UI, and the backend reads its catalogue to validate immutable task taxonomy. Restart the backend and rebuild the frontend together when changing the template.
 
+Save persists drafts and synchronizes the active task rows for downstream pages.
+Lock validates every row of the active method and requires at least one task.
+Location, task details, readiness, frequency, unit, positive volume and task
+time, and the migration decision must be complete; a No decision also requires
+an exception. Catalogue groups are all checked. Saved draft and failed-lock
+validation issues appear in the top-bar reminders. Project Phases and Gantt
+share the same assessment status: actual task input is In progress and a manual
+Lock is Secured; choosing a method or generating untouched catalogue rows does
+not start the assessment. Existing locked records remain locked.
+
 Apply migration `0056_opportunity_assessment_scope` before deploying the new page. `opportunity_assessment_scope` stores both method datasets, the active method and a revision per project. Saving also synchronizes the active method into `opportunity_assessment`; the other method remains in the project snapshot to avoid double counting in downstream consumers. New row fields, including country, migration decision and exception, are retained in `scope_details`. Existing task rows and their legacy details are retained on first load.
 
 Save and Reload use the authenticated project `opportunity-assessment/task-scope/` API, not browser local storage. The intake requestor, assigned Migration Managers and Super Admins can open the assessment; only the requestor and Super Admins can edit and lock it. Assigned Migration Managers and Super Admins can unlock it with a reason. The lock notice shows the saved Migration Manager email addresses used for this permission. Stale revisions are rejected instead of silently overwriting another edit. CSV import/export uses the supplied template format and locks uploads to the project's migration request ID.
+
+Download template and Export include every row in the active scoping method,
+including all catalogue country groups, regardless of filters or selections.
+Both downloads remain available while locked, but uploading and editing do not.
+CSV files include scope row IDs and catalogue references to distinguish
+otherwise identical catalogue entries; keep these identifiers and the hierarchy
+columns unchanged when editing existing rows. Older files without identifiers
+are accepted only when their hierarchy matches a unique catalogue entry. To
+add a task, leave its scope row ID blank and provide its matching catalogue
+reference and hierarchy; catalogue uploads update existing country groups only.
+Missing editable columns leave their values unchanged, while blank editable
+cells clear them. Calculated fields are not imported. The whole file is checked
+before any draft changes are applied; errors identify the CSV lines to correct.
+A successful upload still requires Save or Lock to persist and synchronize it.
 
 FTE follows the supplied template: `volume * monthly frequency * minutes per unit / 60 / 140`. The 140 productive hours per month is the template's current assumption; confirm it before adopting a different organization-wide FTE standard.
 
@@ -172,7 +232,12 @@ comments.
 
 ### Reusable project page edit sessions
 
-Baseline & KPIs uses a project-and-page edit lease. Opening the page is read-only;
+Project Phases uses one edit lease per project and page, shared across every
+phase that links to that page. It covers Baseline & KPIs and Knowledge Transfer,
+plus Stakeholder Registration, Opportunity Assessment, Scope Statement, Business
+Case, Project Charter, People Consultation & Compliance, Resources, Access &
+Enablement, Safety & Resilience, Gantt, and Decisions & Agreements (BAU Controls).
+Approvals and Lessons Learnt are not covered. Opening a covered page is read-only;
 an eligible editor chooses **Edit**, and **Finish editing** releases the lease.
 The existing setup locks, Group source rules, role permissions, and revision
 checks still apply. The page shows the current editor's email and remaining time.
@@ -197,10 +262,14 @@ passes, a new editor can acquire the lease and stale tokens cannot save or
 release it. Server time and transactional validation are authoritative; the
 displayed countdown is informational.
 
-The lease endpoint is
-`/api/migration-dashboard/projects/<project_id>/edit-lease/baseline-kpis/`.
-It provides status plus acquire, heartbeat and release actions. Each Baseline
-write sends its token and checks it inside the same transaction as the write;
+The lease endpoint is `/api/migration-dashboard/projects/<project_id>/edit-lease/<page>/`.
+It provides status plus acquire, heartbeat and release actions. For pages other
+than Baseline, a Super Admin can end another session by supplying an audited
+reason; this does not bypass page permissions or business locks. In-page writes
+(including evidence uploads, comments, reviews, and sign-off) require the token.
+The eleven added pages use `X-Project-Edit-Token`; Baseline and Knowledge Transfer
+retain their original token transport. The server checks the token inside the
+same transaction as the write;
 project row locking serializes acquisition, writes and administrator overrides.
 Database administration of Baseline records normally works as before; if an
 active session exists, create, update or delete requires an override reason.
@@ -208,13 +277,14 @@ The operation and session revocation are atomic, and
 `ProjectPageEditLeaseAudit` records the administrator, previous editor, action,
 reason and time even if the Baseline record is deleted.
 
-To adopt this mechanism for another page, explicitly add the page to the lease
-endpoint with its own view/edit permission checks, use
-`useProjectPageEditLease` in the UI, and enforce the token in **every** backend
-write path inside the relevant transaction. Administrative bypasses must use
-the same project lock and audited override policy. Keep page-level validation,
-business locks and optimistic revision checks; the lease does not lock data
-owned by other pages, such as Resources or Opportunity Assessment.
+Admin forms for Business Case and Project Charter acquire the same lease as
+their phase pages. Other maintenance saves and deletes that do not acquire a
+lease wait for an active session to end, or require an audited Super Admin
+override. The edit lease is separate from business locks, submission states,
+permissions, and optimistic revision checks. Reads, downloads, exports and the
+independent Approvals workflow remain available under their existing permissions.
+Resources cannot be confirmed or reopened while a Gantt edit session is active,
+because these actions change the availability of the saved cohort plan.
 
 Deploy frontend and backend together and apply migration
 `0088_projectpageeditleaseaudit_projectpageeditlease` before enabling the
@@ -344,24 +414,44 @@ npm run dev
 
 Frontend URL: **http://localhost:3002** — open this in your browser.
 
-### Project Charter (draft workflow)
+### Project Charter
 
 - Toll Gates > Initiate > Project Charter opens `/migration-dashboard/:id/project-charter`.
-- The charter reads Intake, locked Stakeholder Registration people, Scope Statement,
-  saved Gantt dates/task completion and Business Case approval state live. Missing
-  structured benefits, risks, out-of-scope and assumptions are labelled
-  unavailable; uploaded Business Case documents are not parsed or replaced by sample data.
-- The `project_charter` table stores only charter-owned vision wording, phase notes,
-  add-only additional success criteria, source fingerprint and draft revision/audit metadata.
-  Saving or regenerating vision never updates the upstream artefacts. Stale saves/deletes
-  are rejected; vision is regenerated only on explicit request.
-- Admin (`/project-attributes`) includes Project Charters for browsing, creating,
-  editing and deleting drafts directly in the maintenance page's record form,
-  without reopening the project presentation page. Access Control has a separate Project Charter permission;
-  project requestors can manage their own charter but cannot browse/delete Admin records.
-- Run backend migrations before opening the feature. This release is draft-only:
-  no submission, approval, approved-version archive or export is enabled. Saving a
-  draft shows the Toll Gates item as in progress, not secured.
+- Drafts show live Intake, Stakeholder Registration, Scope, Gantt and Business Case
+  data. Saving stores Charter-owned vision, notes and editable additional criteria
+  without locking. Regenerate changes the local vision only until saved.
+- Only the original requestor can submit. The draft must first be saved against
+  current sources, with vision, all five phase notes and at least one additional
+  criterion, plus locked complete Scope, an approved Business Case and all four
+  sign-off roles locked. Missing items are shown without submitting.
+- Submit locks a complete page snapshot without starting a separate approval or
+  sign-off. Critical source changes mark the locked snapshot Needs review; normal
+  Gantt task progress alone does not. Unlock requires a reason and is restricted
+  to the assigned Migration Manager or a Super Admin. It discards the snapshot,
+  retains Charter-owned fields and audit metadata, and shows live sources again.
+  Earlier locked snapshots are not archived. The audit history remains available
+  even if an unlocked Charter is deleted and later recreated.
+- The requestor, assigned Migration Manager and Project Charter maintainers can
+  edit unlocked drafts. Assigned sign-off role members can view read-only even
+  before their role is locked. The Admin editor obeys the same lock and rejects
+  deletion while locked. Project Phases and Gantt show saved drafts as In progress
+  and locked Charters as Secured, with a separate Needs review warning.
+- Apply backend migrations before deploying this feature.
+
+### People Consultation & Compliance
+
+- Save draft stores changes across the checklist without locking the page;
+  evidence files are saved immediately on upload. A confirmed item
+  requires a completion date and evidence or an outcome; saving it freezes that
+  item until it is reopened with a reason.
+- Confirm checklist locks the entire page without starting an approval. Open
+  items are allowed only after an explicit warning is acknowledged; they remain
+  visible as warnings on Project Phases and Gantt.
+- Only the assigned Migration Manager or a Super Admin can unlock the page,
+  with a reason recorded in the audit history. Individually confirmed items
+  remain frozen until reopened. Older checklist confirmations are not
+  automatically locked after migration and must be confirmed again.
+- Apply migration `0092_people_consultation_page_lock` before deploying.
 
 ### Lessons Learnt database
 
@@ -466,26 +556,34 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   business owner, dates and required narrative, then starts the existing approval
   chain (Area Head, PMO, BPM, conditional FBP, WPM, parallel ELT/GSC Head).
   It does not create an alternative one-click approval path.
-- Submitted records are locked. Reopening requires a reason, preserves the prior
-  approval evidence, clears the active approval chain, and requires resubmission.
-  Relevant upstream changes flag submitted/approved online cases for review and
-  block further approvals until reviewed and resubmitted. Optimistic source and
-  record versions reject stale saves. Scope can also be reopened with a reason;
-  existing job-level locks must still be explicitly unlocked before FTE changes.
+- Saving a draft persists it without locking or starting approval. Submitting
+  automatically locks the page and starts approval. Only the assigned Migration
+  Manager or a Super Admin may unlock with a reason; this retains prior approval
+  evidence, resets the active approval chain and requires the requestor to
+  resubmit. Submitted history cannot be deleted from the admin editor.
+  Relevant upstream changes leave the page locked and flag it Needs review,
+  blocking further approval until unlocked, reviewed and resubmitted. Optimistic source and
+  record versions reject stale saves. Scope can be unlocked with a reason before
+  FTE changes.
   Changes to Intake scope inputs (function/process, locations or target dates)
-  also flag an already-submitted Scope for review and resubmission.
+  also flag a locked Scope for review and re-locking.
 - Current financials require one source country and one destination GSC. Multiple
   locations are blocked explicitly until a per-location FTE allocation model is
   defined; no equal split or first-location assumption is made. Opportunity
   Assessment does not currently have an independent formal approval record.
-- The Artefact Delivery Dashboard reads Scope Statement status from its project
-  API: submitted scope without a review flag is Secured; a saved draft or scope
-  requiring review is In progress; an unsaved scope is Not started.
+- Project Phases and Gantt use the same Scope completion status: no entered
+  data is Not started, entered but unlocked is In progress, and a fully locked
+  page is Secured. Intake review warnings remain separate from this status.
+- Business Case completion is Not started without entered case data, In progress
+  with entered unlocked data, and Secured when submitted and locked. A locked
+  case needing review stays Secured with a separate Needs review warning;
+  approval remains blocked and Charter still requires current full approval.
 - Access Control Super Admins have all attribute-table permissions and can
   manage other requestors' Opportunity Assessments and stakeholder assignments.
-  Locked stakeholder roles must still be unlocked before editing. Submitted
-  Scope Statements and Business Cases still require reopening with a revision
-  reason; Business Case resubmission remains requestor-only and approval
+  Locked stakeholder roles must still be unlocked before editing in Stakeholder
+  Registration, except for the Portfolio Overview manager update described below. Submitted
+  Scope Statements require an unlock reason; Business Cases require an authorised
+  unlock with a reason. Business Case resubmission remains requestor-only and approval
   decisions remain restricted to configured approvers.
 - Scope Statement and Stakeholder Registration each provide a **Permissions &
   editing rules** dialog in their header. The guides explain page access,
@@ -493,12 +591,27 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   assigner rules and the current user's assignment permissions are displayed
   from the API; the guides do not change permissions or project data.
 - Stakeholder Registration is viewable by signed-in users; only saved, assigned
-  Migration Managers and Super Admins can edit it. Existing restricted-role
+  Migration Managers, WPM Focals and Super Admins can edit it. Existing restricted-role
   assigner rules still apply. Lock each required role, then manually select
   **Lock Page** to mark the registration Secured in Project Phases and Gantt.
   Optional roles need not be locked, but the page must be unlocked before
   changing them. Unlocking a required role also clears page completion. Existing
   registrations require a manual Lock Page after deploying migration 0089.
+- Portfolio Overview shows the effective Migration Manager assignment from
+  Stakeholder Registration, including Migration Team defaults before the
+  registration is saved. The Projects tab summarizes portfolio health and
+  migration scope, ranks managers by assigned project scope, and provides
+  project search and region, phase and RAG filters. The Manager Workload tab
+  provides manager and project search, region, product, phase and RAG filters;
+  per-manager project details; and project-count, phase, region, product, RAG,
+  progress and target-date breakdowns.
+  Migration-scope FTE is not a measure of manager effort or capacity; shared
+  projects count against every assigned manager. WPM Focals default to My
+  Projects (requestor, assigned focal or assigned manager), with an All Projects view.
+  An effective WPM Focal or Super Admin can change managers in the table;
+  changes update Stakeholder Registration, creating it from the displayed
+  defaults when needed, retain existing role and page locks, and are recorded
+  in its audit log. Stale edits are rejected.
 - Export uses the browser's Print / Save as PDF for the online view. No new
   package or Word/PPT export service is required. Apply backend migrations before
   opening the new pages.
@@ -634,29 +747,30 @@ displays its Migration Request ID, project name and original ambition FTE. Its
 visual layout follows Toll Gates: a project summary, five FTE indicators, a
 headcount agreement table, and paired exception / scope narrative panels.
 
-Agreed and exception FTE for JL2, JL3 and JL4 are **manually maintained**, not
-automatically sourced from Opportunity Assessment. Final FTE accepts whole
-numbers. The headcount agreement has one shared **Attachement** upload and
+JL1–JL4 Migratable FTE and Final agreement values are manually maintained as
+whole numbers. Exception FTE is calculated from Opportunity Assessment tasks
+marked No. The headcount agreement has one shared **Attachement** upload and
 download list (PDF, DOCX, MSG or XLSX, up to 20 MB per file). Existing job-level
-files are retained and linked to their statement by migration 0052. The page shows variances,
-reconciliation against intake ambition, and submission readiness.
+files are retained and linked to their statement by migration 0052.
 
-Authorised editors can save drafts and use a single **Lock / Unlock** control
-at the top of the page. Lock requires complete agreed, exception and final FTE
-for all levels, manually confirmed Migratable FTE, Scope text (maximum 2,000 characters) and a shared attachment.
-It freezes all editable page fields and
-uploads, including Admin edits, while downloads remain available. Existing
-partially locked statements are treated as page-locked and can be unlocked in
-one action. All three underlying level locks are still recorded for Business
-Case and Charter compatibility. Submission requires the whole page to be locked.
-Submitted statements must first be reopened with a revision reason, then unlocked
-before editing; reopening does not discard files.
+Authorised editors can save incomplete drafts and use a single **Lock / Unlock**
+control. Save does not lock the page, and the top bar lists outstanding lock
+requirements. Lock saves the current changes and requires complete JL1–JL4
+values and manually confirmed Migratable FTE. Assumptions and attachments are
+optional. Lock freezes all editable fields and uploads; downloads remain
+available. Unlock requires a reason and preserves values and files. Existing
+partially locked statements can be unlocked in one action. Existing submitted
+and locked statements remain locked with their history intact. Unlocking Scope
+can flag a submitted Business Case for review. A changed Intake can require
+Scope review without changing the page lock; unlock, review and lock again.
+The top bar warns if Opportunity Assessment is not locked; this does not block
+Scope, and its displayed OA totals continue to follow the current OA data.
 Save/upload errors remain inline without hiding the form.
 
 **Migratable FTE** is an independent manual Scope total, initially prefilled from
-the agreed JL2/JL3/JL4 sum, not an automatically authoritative aggregate.
+the JL final agreement total, not an automatically authoritative aggregate.
 The user must explicitly confirm it; editing its value clears confirmation.
-Drafts may be saved before confirmation, but Lock and Submit require confirmation.
+Drafts may be saved before confirmation, but Lock requires confirmation.
 The saved manual value is never replaced by subsequent JL changes. Reconciliation
 uses this manual total plus exceptions against Intake ambition. Business Case and
 Charter read the confirmed manual total from Scope; new Business Case snapshots
@@ -680,7 +794,7 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   uses the Intake function. Define L3 processes in Task details to split coverage.
   Removed process records are retained, never counted towards current readiness.
 - Blue source fields are read-only: Intake products, region / area and target
-  GSC sites; Task details process hierarchy; Scope text and submitted, fully
+  GSC sites; Task details process hierarchy; Scope text and fully
   locked **Final FTE**. Final FTE is explicitly a project total, not a fabricated
   per-process allocation and not the manual Migratable FTE. UTC operating windows
   support overnight shifts. Q1 automatically derives "None - new process" in Q7.

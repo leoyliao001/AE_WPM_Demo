@@ -136,6 +136,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import axios from 'axios'
+import { withEditSessionOverride } from '../utils/editSessionOverride.js'
 import Handsontable from 'handsontable'
 import 'handsontable/styles/handsontable.min.css'
 import 'handsontable/styles/ht-theme-horizon.min.css'
@@ -434,11 +435,12 @@ async function saveData() {
   saving.value = true
   error.value = ''
   try {
-    const { data } = await axios.post('/api/project-gantt-attributes/data/', {
+    const payload = {
       migration_request_id: migrationRequestId.value || migrationId.value.trim(),
       meta: meta.value,
-      tasks: collectTasksFromHot()
-    })
+      tasks: collectTasksFromHot(),
+    }
+    const { data } = await withEditSessionOverride(extra => axios.post('/api/project-gantt-attributes/data/', { ...payload, ...extra }))
     meta.value = { ...defaultMeta(), ...(data.meta || {}) }
     isDirty.value = false
     await nextTick()

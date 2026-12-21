@@ -451,6 +451,9 @@ class PeopleConsultationChecklist(models.Model):
     revision = models.PositiveIntegerField(default=0)
     version = models.PositiveIntegerField(default=0)
     confirmed_revision = models.PositiveIntegerField(default=0)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.CharField(max_length=254, blank=True, default="")
+    lock_history = models.JSONField(default=list)
     updated_by = models.CharField(max_length=254, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -533,6 +536,9 @@ class ProjectCharter(models.Model):
     deliverable_notes = models.JSONField(default=dict)
     extra_success_criteria = models.JSONField(default=list)
     source_fingerprint = models.CharField(max_length=64, blank=True, default="")
+    locked_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.CharField(max_length=254, blank=True, default="")
+    locked_snapshot = models.JSONField(default=dict)
     revision = models.PositiveIntegerField(default=0)
     audit_log = models.JSONField(default=list)
     updated_by = models.CharField(max_length=254, blank=True, default="")
@@ -544,6 +550,15 @@ class ProjectCharter(models.Model):
 
     def __str__(self):
         return f"{self.project.migration_request_id} - Project Charter"
+
+
+class ProjectCharterAuditArchive(models.Model):
+    project = models.OneToOneField(MigrationIntakeSubmission, on_delete=models.CASCADE)
+    audit_log = models.JSONField(default=list)
+    last_revision = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "project_charter_audit_archive"
 
 
 class BusinessCase(models.Model):
@@ -1036,6 +1051,7 @@ class MigrationTeam(models.Model):
     ROLE_CHOICES = [
         ("Manager", "Manager"),
         ("Member", "Member"),
+        ("Wpm_Focal", "Wpm_Focal"),
     ]
 
     role = models.CharField(max_length=16, choices=ROLE_CHOICES)

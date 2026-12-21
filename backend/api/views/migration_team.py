@@ -43,7 +43,7 @@ def save_migration_team(request):
         email = str(item.get("email") or "").strip()
         record_id = item.get("id")
         if role not in ROLE_VALUES:
-            errors.append({"index": index, "error": "Role must be Manager or Member."})
+            errors.append({"index": index, "error": "Role must be Manager, Member, or Wpm_Focal."})
             continue
         if not email:
             errors.append({"index": index, "error": "Email is required."})

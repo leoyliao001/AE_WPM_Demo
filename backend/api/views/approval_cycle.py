@@ -300,7 +300,7 @@ def submit_approval_decision(request):
     if record:
         fingerprint = build_business_case(submission, record)[3]
         if case_status(record, fingerprint, None) != "submitted":
-            return Response({"error": "The online Business Case must be current and submitted before approval. Reopen, review and resubmit changed sources."}, status=409)
+            return Response({"error": "The online Business Case must be current and submitted before approval. Unlock, review and resubmit changed sources."}, status=409)
     workflow, _created = ApprovalWorkflow.objects.get_or_create(migration_request_id=migration_request_id)
 
     approval_rows = load_approval_input_rows()

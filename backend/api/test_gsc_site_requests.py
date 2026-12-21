@@ -9,9 +9,12 @@ from api.models import (
     MigrationTeam,
     StakeholderRegistration,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class GscSiteRequestTests(TestCase):
+class GscSiteRequestTests(PageEditTestMixin, TestCase):
+    edit_page = "resources"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="GSC-REQUEST-TEST",
@@ -54,7 +57,7 @@ class GscSiteRequestTests(TestCase):
 
     def create_request(self):
         with patch("api.views.gsc_site_requests._send_request_batch_email") as send:
-            response = self.client.post(self.request_url, self.payload, format="json")
+            response = self.edit_post(self.request_url, self.payload)
         self.assertEqual(response.status_code, 201, response.data)
         send.assert_called_once()
         return response
@@ -120,7 +123,7 @@ class GscSiteRequestTests(TestCase):
 
     def test_duplicate_pending_and_unauthorised_decision_are_rejected(self):
         response = self.create_request()
-        duplicate = self.client.post(self.request_url, self.payload, format="json")
+        duplicate = self.edit_post(self.request_url, self.payload)
         self.assertEqual(duplicate.status_code, 409)
 
         self.client.credentials(HTTP_X_USER_EMAIL="other@example.com")
@@ -137,7 +140,7 @@ class GscSiteRequestTests(TestCase):
             "sites": ["Brazil", "Chongqing"],
         }
         with patch("api.views.gsc_site_requests._send_request_batch_email") as send:
-            response = self.client.post(self.request_url, payload, format="json")
+            response = self.edit_post(self.request_url, payload)
 
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["count"], 2)
@@ -148,10 +151,9 @@ class GscSiteRequestTests(TestCase):
         send.assert_called_once()
 
     def test_request_rejects_sites_outside_intake_options(self):
-        response = self.client.post(
+        response = self.edit_post(
             self.request_url,
             {**self.payload, "sites": ["Not a Strategic Location"]},
-            format="json",
         )
 
         self.assertEqual(response.status_code, 400)

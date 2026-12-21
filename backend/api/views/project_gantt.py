@@ -12,6 +12,7 @@ from typing import Optional
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
@@ -36,14 +37,18 @@ from api.models import (
     ScopeStatement,
     StakeholderRegistration,
 )
-from api.services.business_case import approval_progress, build_business_case, case_status
+from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
 from api.services.learning_capability import learning_progress_summary
 from api.services.business_impact_analysis import (
     context as business_impact_context,
     effective_questionnaire,
 )
 from api.services.project_artefacts import access_summary, resource_ready, scope_source
+from api.permissions.attributes_access import get_request_email, normalize_email
+from api.services.project_page_edit_lease import require_write
 from api.views.stakeholder_registration import stakeholder_status
+from api.views.opportunity_task_scope import opportunity_status
+from api.views.opportunity_assessment import _build_setup_context
 
 MAX_WEEK = 44
 MIN_WEEK = 1
@@ -139,7 +144,7 @@ def _cohort_task_id(stage, cohort_name):
     return f"resource-cohort-{stage}-{quote(cohort_name, safe='')}"
 
 
-def _phase_tracker_states(project, plan=None):
+def _phase_tracker_states(project, plan=None, include_charter_review=True):
     states = {}
 
     def set_state(task_id, complete=False, started=False, completed_at=None):
@@ -159,20 +164,26 @@ def _phase_tracker_states(project, plan=None):
     has_assessments = OpportunityAssessment.objects.filter(
         migration_request_id=project.migration_request_id
     ).exists()
+    default_location = "Manila"
+    if opportunity_scope and (opportunity_scope.state or {}).get("mode") == "cat":
+        setup = _build_setup_context(project)
+        default_location = setup["location_options"][0] if setup["location_options"] else "Manila"
+    oa_status = opportunity_status(opportunity_scope, has_assessments, default_location)
     set_state(
         "phase-opportunity-assessment",
-        complete=bool(opportunity_scope and opportunity_scope.locked_at),
-        started=bool(opportunity_scope or has_assessments),
+        complete=oa_status == "secured",
+        started=oa_status == "in_progress",
         completed_at=opportunity_scope.locked_at if opportunity_scope else None,
     )
 
     scope = ScopeStatement.objects.filter(project=project).first()
-    scope_data = scope_source(project)
+    from api.services.scope_status import scope_status
+    scope_state = scope_status(scope)
     set_state(
         "phase-scope-statement",
-        complete=bool(scope_data["ready"]),
-        started=bool(scope),
-        completed_at=scope.submitted_at or scope.updated_at if scope else None,
+        complete=scope_state == "secured",
+        started=scope_state == "in_progress",
+        completed_at=max((line.locked_at for line in scope.lines.all() if line.locked_at), default=None) if scope else None,
     )
 
     business_case = BusinessCase.objects.filter(project=project).first()
@@ -181,8 +192,9 @@ def _phase_tracker_states(project, plan=None):
         business_case_state = case_status(
             business_case, fingerprint, approval_progress(project)
         )
-        business_case_complete = business_case_state in {"submitted", "approved"}
-        business_case_started = True
+        completion = business_case_completion(business_case)
+        business_case_complete = completion == "secured"
+        business_case_started = completion == "in_progress"
         business_case_date = business_case.submitted_at or business_case.updated_at
     else:
         business_case_complete = bool(project.business_case_submission_date)
@@ -194,19 +206,36 @@ def _phase_tracker_states(project, plan=None):
         started=business_case_started,
         completed_at=business_case_date,
     )
-
-    charter = ProjectCharter.objects.filter(project=project).first()
-    set_state("phase-project-charter", started=bool(charter))
-
-    checklist = PeopleConsultationChecklist.objects.filter(project=project).first()
-    set_state(
-        "phase-people-consultation",
-        complete=bool(checklist and checklist.version and checklist.confirmed_revision == checklist.revision),
-        started=bool(checklist),
-        completed_at=checklist.updated_at if checklist else None,
+    states["phase-business-case"]["needsReview"] = bool(
+        business_case and business_case_state == "needs_review"
     )
 
+    charter = ProjectCharter.objects.filter(project=project).first()
+    set_state(
+        "phase-project-charter",
+        complete=bool(charter and charter.locked_at),
+        started=bool(charter and not charter.locked_at),
+        completed_at=charter.locked_at if charter else None,
+    )
+    if charter and charter.locked_at and include_charter_review:
+        from api.services.project_charter import build_charter_sources
+        states["phase-project-charter"]["needsReview"] = (
+            charter.source_fingerprint != build_charter_sources(project)[1]
+        )
+
+    from api.services.people_consultation import checklist_started
+    checklist = PeopleConsultationChecklist.objects.filter(project=project).prefetch_related("items").first()
+    set_state(
+        "phase-people-consultation",
+        complete=bool(checklist and checklist.locked_at),
+        started=checklist_started(checklist),
+        completed_at=checklist.locked_at if checklist else None,
+    )
+    if checklist and checklist.locked_at:
+        states["phase-people-consultation"]["openItems"] = checklist.items.filter(applicable=True).exclude(status="confirmed").count()
+
     resources = ProjectResources.objects.filter(project=project).first()
+    scope_data = scope_source(project)
     set_state(
         "phase-resources",
         complete=bool(
@@ -507,6 +536,8 @@ def build_template_tasks(
                 "comments": [],
                 "phaseTracked": True,
                 "phaseStatus": phase_status,
+                "phaseNeedsReview": bool(phase_state.get("needsReview")),
+                "phaseOpenItems": phase_state.get("openItems", 0),
             })
         if stage in COHORT_LIFECYCLE_STAGES:
             for cohort_name in cohort_names:
@@ -847,6 +878,17 @@ def project_gantt(request, project_id: int):
         plan = ProjectGanttPlan.objects.filter(project=project).first()
         return Response(_serialize_plan(plan, project))
 
+    return _save_project_gantt(request, project_id)
+
+
+@transaction.atomic
+def _save_project_gantt(request, project_id):
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required."}, status=401)
+    project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+    if not project:
+        return Response({"error": "Project not found."}, status=404)
     try:
         phase_states = _phase_tracker_states(project)
         if phase_states.get("phase-resources", {}).get("status") != "secured":
@@ -854,6 +896,8 @@ def project_gantt(request, project_id: int):
                 {"error": "Confirm and lock Resources before saving the Gantt."},
                 status=status.HTTP_409_CONFLICT,
             )
+        if blocked := require_write(request, project, "gantt", email):
+            return blocked
         tasks = _normalize_tasks(
             request.data.get("tasks"),
             cohort_names=_resource_cohort_names(project),

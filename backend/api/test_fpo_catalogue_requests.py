@@ -7,9 +7,12 @@ from api.models import (
     ServiceCatalogue,
     StakeholderRegistration,
 )
+from api.test_page_edit_helpers import PageEditTestMixin
 
 
-class FpoCatalogueReminderTests(TestCase):
+class FpoCatalogueReminderTests(PageEditTestMixin, TestCase):
+    edit_page = "opportunity-assessment"
+
     def setUp(self):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="FPO-REMINDER-TEST",
@@ -55,7 +58,7 @@ class FpoCatalogueReminderTests(TestCase):
 
         with self.settings(FPO_CATALOGUE_APPROVER_EMAIL="someone-else@example.com"):
             with patch("api.views.fpo_catalogue_requests._send_request_email"):
-                response = self.client.post(self.request_url, self.payload, format="json")
+                response = self.edit_post(self.request_url, self.payload)
 
         self.assertEqual(response.status_code, 201, response.data)
         request = FpoCatalogueRequest.objects.get(pk=response.data["id"])
@@ -73,10 +76,10 @@ class FpoCatalogueReminderTests(TestCase):
 
         acknowledge_url = f"{self.request_url}{request.pk}/acknowledge/"
         mismatch = {**self.payload, "l4": "Different L4"}
-        self.assertEqual(self.client.post(acknowledge_url, mismatch, format="json").status_code, 400)
+        self.assertEqual(self.edit_post(acknowledge_url, mismatch).status_code, 400)
         self.assertEqual(self.client.get(self.scope_url).data["catalogue_requests"][0]["status"], "approved")
 
-        acknowledged = self.client.post(acknowledge_url, self.payload, format="json")
+        acknowledged = self.edit_post(acknowledge_url, self.payload)
         self.assertEqual(acknowledged.status_code, 200, acknowledged.data)
         self.assertIsNotNone(request.__class__.objects.get(pk=request.pk).catalogue_updated_at)
         self.assertEqual(self.client.get(self.scope_url).data["catalogue_requests"], [])
@@ -86,7 +89,7 @@ class FpoCatalogueReminderTests(TestCase):
         registration.assignments = {"fpo": {"personIds": []}}
         registration.save(update_fields=["assignments"])
 
-        response = self.client.post(self.request_url, self.payload, format="json")
+        response = self.edit_post(self.request_url, self.payload)
 
         self.assertEqual(response.status_code, 409)
         self.assertIn("exactly one FPO", response.data["error"])
@@ -100,7 +103,7 @@ class FpoCatalogueReminderTests(TestCase):
             **self.payload,
         )
         url = f"{self.request_url}{request.pk}/acknowledge/"
-        response = self.client.post(url, self.payload, format="json")
+        response = self.edit_post(url, self.payload)
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.client.get(self.scope_url).data["catalogue_requests"][0]["status"], "pending")
@@ -110,7 +113,7 @@ class FpoCatalogueReminderTests(TestCase):
 
         with patch("api.views.fpo_catalogue_requests._request_table_available", return_value=False):
             scope_response = self.client.get(self.scope_url)
-            submit_response = self.client.post(self.request_url, self.payload, format="json")
+            submit_response = self.edit_post(self.request_url, self.payload)
 
         self.assertEqual(scope_response.status_code, 200, scope_response.data)
         self.assertEqual(scope_response.data["catalogue_requests"], [])
@@ -119,11 +122,12 @@ class FpoCatalogueReminderTests(TestCase):
 
     def test_request_reason_is_required(self):
         payload = {key: value for key, value in self.payload.items() if key != "request_comment"}
-        response = self.client.post(self.request_url, payload, format="json")
+        response = self.edit_post(self.request_url, payload)
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("reason", response.data["error"].lower())
 
+    @override_settings(SENDGRID_API_KEY="test-key")
     def test_approval_inserts_and_exposes_catalogue_entry(self):
         request = FpoCatalogueRequest.objects.create(
             project=self.project,
@@ -156,6 +160,7 @@ class FpoCatalogueReminderTests(TestCase):
         additions = self.client.get(self.scope_url).data["catalogue_additions"]
         self.assertIn(["LCL", "New L1", "New L2", "New L3", "New L4", "", "", "", "New L4"], additions)
 
+    @override_settings(SENDGRID_API_KEY="test-key")
     def test_rejection_notifies_requester_without_catalogue_insert(self):
         request = FpoCatalogueRequest.objects.create(
             project=self.project,
@@ -184,6 +189,7 @@ class FpoCatalogueReminderTests(TestCase):
         self.assertIn("rejected", email["content"][0]["value"])
         self.assertIn("Please clarify scope.", email["content"][0]["value"])
 
+    @override_settings(SENDGRID_API_KEY="test-key")
     def test_decision_is_saved_when_applicant_notification_fails(self):
         request = FpoCatalogueRequest.objects.create(
             project=self.project,
@@ -241,7 +247,7 @@ class FpoCatalogueReminderTests(TestCase):
         ]
         payload = {"product": "LCL", "entries": entries, "request_comment": self.payload["request_comment"]}
         with patch("api.views.fpo_catalogue_requests._send_request_batch_email") as send:
-            response = self.client.post(self.request_url, payload, format="json")
+            response = self.edit_post(self.request_url, payload)
 
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["count"], 2)
@@ -254,10 +260,9 @@ class FpoCatalogueReminderTests(TestCase):
             {"l1": "New L1", "l2": "New L2", "l3": "New L3", "l4": "New L4"},
             {"l1": "New L1", "l2": "", "l3": "New L3", "l4": "Another L4"},
         ]
-        response = self.client.post(
+        response = self.edit_post(
             self.request_url,
             {"product": "LCL", "entries": entries, "request_comment": self.payload["request_comment"]},
-            format="json",
         )
 
         self.assertEqual(response.status_code, 400)
