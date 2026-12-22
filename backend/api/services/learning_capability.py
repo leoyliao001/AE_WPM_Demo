@@ -67,6 +67,33 @@ def validate_learning_state(raw):
     return state
 
 
+def _valid_score(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        return 0 <= float(value) <= 100
+    except (ValueError, OverflowError):
+        return False
+
+
+def training_scores_complete(state, cohort_sizes):
+    # Check every current FTE, not the rounded project-wide score percentage.
+    plans, scores = state.get("plans"), state.get("scores")
+    if not cohort_sizes or not isinstance(plans, dict) or not isinstance(scores, dict):
+        return False
+    for name, count in cohort_sizes.items():
+        plan, rows = plans.get(name), scores.get(name)
+        if not name or not isinstance(plan, dict) or not isinstance(rows, list) or len(rows) != count:
+            return False
+        foundation_required = _number(plan.get("fdays")) > 0
+        for row in rows:
+            if not isinstance(row, dict) or not all(str(row.get(k) or "").strip() for k in ("name", "apmm")):
+                return False
+            if not _valid_score(row.get("kt")) or (foundation_required and not _valid_score(row.get("foundation"))):
+                return False
+    return True
+
+
 def learning_progress_summary(state=None, evidence_present=False):
     state = state if isinstance(state, dict) else {}
     plans = state.get("plans") if isinstance(state.get("plans"), dict) else {}

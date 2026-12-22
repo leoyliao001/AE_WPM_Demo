@@ -1,7 +1,11 @@
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.utils import timezone
 
 from api.models import (
+    BaselineKpiRecord,
+    LearningCapabilityRecord,
     MigrationIntakeSubmission,
     MigrationTeam,
     OpportunityAssessmentScope,
@@ -10,6 +14,7 @@ from api.models import (
     ProjectResources,
     StakeholderRegistration,
 )
+from api.services.lifecycle_stage import INITIATE_PHASES, project_lifecycle_status
 from api.services.migration_dashboard import build_dashboard_summary, serialize_project_overview
 
 
@@ -73,6 +78,148 @@ class LeadershipHealthTests(TestCase):
         self.assertEqual([person["email"] for person in row["gscLead"]], ["gsc1@example.com", "gsc2@example.com"])
         self.assertEqual(row["wpmFocal"][0]["email"], focal.email)
         self.assertEqual(row["manager"][0]["email"], manager.email)
+        self.assertEqual(row["lifecycleStage"], "initiate")
+        self.assertIs(row["lifecycleCompleted"], False)
+
+
+class LifecycleStageTests(TestCase):
+    def setUp(self):
+        self.project = MigrationIntakeSubmission.objects.create(
+            migration_request_id="STAGE-1", requestor="requestor@example.com", project_name="Stage", program="Stage",
+        )
+        self.source = {"ready": True, "population": 2, "version": "v1"}
+        self.rows = [
+            {"hiringType": "External", "hiringStatus": "Onboarded", "requisitionId": "R1", "cohort": "Cohort A"},
+            {"hiringType": "Internal", "hiringStatus": "", "requisitionId": "", "cohort": "Cohort A"},
+        ]
+        ProjectResources.objects.create(project=self.project, rows=self.rows, status="confirmed", source_version="v1")
+        # People Consultation and Access & Enablement are intentionally left incomplete.
+        self.states = {phase: {"status": "secured"} for phase in INITIATE_PHASES}
+
+    def lifecycle(self, learning_stages=(100, 100, 100, 0, 0)):
+        with patch("api.views.project_gantt._phase_tracker_states", return_value=self.states), \
+                patch("api.services.lifecycle_stage.scope_source", return_value=self.source), \
+                patch("api.services.lifecycle_stage.learning_progress_summary",
+                      return_value={"stages": list(learning_stages)}):
+            return project_lifecycle_status(self.project)
+
+    def stage(self, *args, **kwargs):
+        return self.lifecycle(*args, **kwargs)["lifecycleStage"]
+
+    def complete_plan(self):
+        ProjectGanttPlan.objects.create(project=self.project, tasks=[])
+        LearningCapabilityRecord.objects.create(project=self.project, state={})
+        BaselineKpiRecord.objects.create(project=self.project, state={"cohorts": {"Cohort A": {"setupSubmitted": True}}})
+
+    def test_initiate_requires_core_items_and_submitted_resources(self):
+        self.assertEqual(self.stage(), "plan")
+        self.states["phase-approvals"] = {"status": "in_progress"}
+        self.assertEqual(self.stage(), "initiate")
+        self.states["phase-approvals"] = {"status": "secured"}
+        ProjectResources.objects.filter(project=self.project).update(source_version="old")
+        self.assertEqual(self.stage(), "initiate")
+
+    def test_execute_requires_access_and_all_training_scores_with_evidence(self):
+        self.complete_plan()
+        learning = LearningCapabilityRecord.objects.get(project=self.project)
+        rows = [{"name": "A", "apmm": "1", "kt": 90, "foundation": 85}]
+        learning.state = {"plans": {"Cohort A": {"fdays": 2}}, "scores": {"Cohort A": rows}}
+        learning.evidence = "evidence.pdf"
+        learning.save()
+        self.states["phase-access-enablement"] = {"status": "secured"}
+        self.assertEqual(self.stage(), "execute")
+        rows.append({"name": "B", "apmm": "2", "kt": 0, "foundation": ""})
+        learning.save()
+        self.assertEqual(self.stage(), "execute")
+        rows[1]["foundation"] = 75
+        learning.save()
+        self.assertEqual(self.stage(), "monitor_control")
+        self.assertEqual(self.stage((100, 90, 100, 100, 100)), "plan")
+        self.states["phase-access-enablement"]["status"] = "in_progress"
+        self.assertEqual(self.stage(), "execute")
+        self.states["phase-access-enablement"]["status"] = "secured"
+        learning.evidence = ""
+        learning.save()
+        self.assertEqual(self.stage(), "execute")
+
+    def complete_monitor(self):
+        self.complete_plan()
+        self.states["phase-access-enablement"] = {"status": "secured"}
+        self.states["phase-safety-resilience"] = {"status": "in_progress"}
+        self.rows[1]["cohort"] = "Cohort B"
+        ProjectResources.objects.filter(project=self.project).update(rows=self.rows)
+        LearningCapabilityRecord.objects.filter(project=self.project).update(
+            evidence="scores.pdf",
+            state={
+                "plans": {"Cohort A": {"fdays": 0}, "Cohort B": {"fdays": 0}},
+                "scores": {
+                    "Cohort A": [{"name": "A", "apmm": "1", "kt": 88}],
+                    "Cohort B": [{"name": "B", "apmm": "2", "kt": 90}],
+                },
+            },
+        )
+        baseline = BaselineKpiRecord.objects.get(project=self.project)
+        extended = [90] * 9
+        baseline.state = {"cohorts": {
+            "Cohort A": {"setupSubmitted": True, "weeks": 4, "kpis": [{"weeklyValues": [0, 1, 2, 3]}]},
+            "Cohort B": {"setupSubmitted": True, "weeks": 9, "kpis": [
+                {"weeklyValues": [80] * 9}, {"weeklyValues": extended},
+            ]},
+        }}
+        baseline.save()
+        self.states["phase-safety-resilience"]["status"] = "secured"
+        return baseline
+
+    def test_close_requires_both_items_and_stays_in_phase_five(self):
+        self.complete_monitor()
+        for lesson, agreement, completed in [
+            ("not_started", "not_started", False),
+            ("secured", "in_progress", False),
+            ("not_started", "secured", False),
+            ("secured", "secured", True),
+        ]:
+            with self.subTest(lesson=lesson, agreement=agreement):
+                self.states["phase-lessons-learnt"] = {"status": lesson}
+                self.states["phase-decisions-agreements"] = {"status": agreement}
+                self.assertEqual(self.lifecycle(), {
+                    "lifecycleStage": "close_realize_value", "lifecycleCompleted": completed,
+                })
+        self.states["phase-safety-resilience"]["status"] = "in_progress"
+        self.assertEqual(self.lifecycle(), {"lifecycleStage": "monitor_control", "lifecycleCompleted": False})
+
+    def test_monitor_requires_safety_and_every_week_of_each_kpi(self):
+        baseline = self.complete_monitor()
+        extended = baseline.state["cohorts"]["Cohort B"]["kpis"][1]["weeklyValues"]
+        self.assertEqual(self.stage(), "close_realize_value")
+        extended.pop()
+        baseline.save()
+        self.assertEqual(self.stage(), "monitor_control")
+        extended.append(None)
+        baseline.save()
+        self.assertEqual(self.stage(), "monitor_control")
+
+    def test_training_scores_apply_foundation_exemption_per_cohort(self):
+        from api.services.learning_capability import training_scores_complete
+
+        state = {
+            "plans": {"A": {"fdays": 1}, "B": {"fdays": 0}},
+            "scores": {
+                "A": [{"name": "A", "apmm": "1", "kt": 85, "foundation": 90}],
+                "B": [{"name": "B", "apmm": "2", "kt": 80}],
+            },
+        }
+        self.assertTrue(training_scores_complete(state, {"A": 1, "B": 1}))
+        for field in ("name", "apmm", "kt"):
+            with self.subTest(field=field), patch.dict(state["scores"]["B"][0], {field: " "}):
+                self.assertFalse(training_scores_complete(state, {"A": 1, "B": 1}))
+
+    def test_plan_completes_with_hr_taa_kt_and_kpi_definitions(self):
+        self.complete_plan()
+        self.assertEqual(self.stage(), "execute")
+        self.assertEqual(self.stage(learning_stages=(100, 100, 90, 0, 0)), "plan")
+        self.rows[0]["hiringStatus"] = "Offer"
+        ProjectResources.objects.filter(project=self.project).update(rows=self.rows)
+        self.assertEqual(self.stage(), "plan")
 
 
 class MigrationPortfolioOverviewTests(TestCase):

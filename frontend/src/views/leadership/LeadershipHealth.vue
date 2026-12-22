@@ -30,6 +30,23 @@
       </article>
     </div>
 
+    <section class="leadership-panel health-section health-lifecycle" aria-labelledby="health-lifecycle-title">
+      <h3 id="health-lifecycle-title">WPM Lifecycle Phase Distribution</h3>
+      <div class="health-phases">
+        <article v-for="stage in stageDistribution" :key="stage.key" class="health-phase">
+          <div class="health-phase__top">
+            <span class="health-phase__icon" aria-hidden="true"><mc-icon :icon="stage.icon" size="20" /></span>
+            <span>{{ stage.label }}</span>
+          </div>
+          <div class="health-phase__value"><strong>{{ stage.count }}</strong><small>{{ stage.percent }}%</small></div>
+          <div class="health-phase__bar" role="progressbar" :aria-label="`${stage.label} share of projects`"
+               aria-valuemin="0" aria-valuemax="100" :aria-valuenow="stage.percent">
+            <span :style="{ width: `${stage.percent}%` }"></span>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <section class="leadership-panel health-overview">
       <div class="leadership-panel-heading">
         <h3>{{ showAll ? 'All Projects | Project Health Details' : 'Project Health Overview' }}</h3>
@@ -47,7 +64,12 @@
             <tr v-for="project in displayed" :key="project.id">
               <td>{{ project.program }}</td><td>{{ project.products.join(', ') || '—' }}</td>
               <td>{{ project.region || '—' }}</td><td>{{ project.areas.join(', ') || '—' }}</td>
-              <th scope="row">{{ project.project }}</th><td>—</td><td>{{ project.fte }}</td>
+              <th scope="row">{{ project.project }}</th>
+              <td>
+                {{ stageLabels[project.lifecycleStage] || '—' }}
+                <mc-tag v-if="project.lifecycleCompleted" appearance="success-weak" fit="small" label="Completed" />
+              </td>
+              <td>{{ project.fte }}</td>
               <td><span class="status-pill">Not assessed</span></td>
               <td>{{ project.targetStartDate || '—' }}</td><td>{{ project.targetEndDate || '—' }}</td>
             </tr>
@@ -55,7 +77,7 @@
           </tbody>
         </table>
       </div>
-      <p class="leadership-feedback">Lifecycle phases, health ratings and intervention priorities are not yet reported here.</p>
+      <p class="leadership-feedback">Health ratings and intervention priorities are not yet reported here.</p>
     </section>
   </template>
 </template>
@@ -64,8 +86,10 @@
 import { computed, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import '@maersk-global/mds-components-core/mc-button'
+import '@maersk-global/mds-components-core/mc-icon'
 import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
+import '@maersk-global/mds-components-core/mc-tag'
 import { functions, getProductsForFunction } from '../../data/functionProductMapping.js'
 import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
 
@@ -115,6 +139,18 @@ const filtered = computed(() => projects.value.filter(project =>
   roleFields.every(([key]) => !filters[key] || project[key].some(person => person.email === filters[key]))
 ))
 const totalFte = computed(() => filtered.value.reduce((sum, project) => sum + project.fte, 0))
+const lifecycleStages = [
+  { key: 'initiate', label: '1. Initiate', icon: 'mi-flag' },
+  { key: 'plan', label: '2. Plan', icon: 'mi-map' },
+  { key: 'execute', label: '3. Execute', icon: 'mi-play-circle' },
+  { key: 'monitor_control', label: '4. Monitor & Control', icon: 'mi-chart-bars-vertical' },
+  { key: 'close_realize_value', label: '5. Close & Realise Value', icon: 'mi-check-circle' },
+]
+const stageLabels = Object.fromEntries(lifecycleStages.map(stage => [stage.key, stage.label.replace(/^\d\.\s/, '')]))
+const stageDistribution = computed(() => lifecycleStages.map(stage => {
+  const count = filtered.value.filter(project => project.lifecycleStage === stage.key).length
+  return { ...stage, count, percent: filtered.value.length ? Math.round(count / filtered.value.length * 100) : 0 }
+}))
 const displayed = computed(() => showAll.value ? filtered.value : filtered.value.slice(0, 5))
 
 watch([() => props.active, retry], async ([active], _, onCleanup) => {

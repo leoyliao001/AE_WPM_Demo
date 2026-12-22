@@ -45,6 +45,14 @@
 .leadership-table .leadership-empty { color: var(--muted); padding: 20px; text-align: center; }
 .health-kpis, .health-phases, .health-priorities { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .health-phases { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.health-phase { background: #fff; border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 8px; padding: 12px; }
+.health-phase__top { align-items: center; color: var(--ink); display: flex; font-size: 13px; font-weight: 600; gap: 8px; }
+.health-phase__icon { align-items: center; background: #e6f2f8; border-radius: 50%; color: #0073ab; display: inline-flex; height: 32px; justify-content: center; width: 32px; }
+.health-phase__value { align-items: baseline; display: flex; gap: 8px; }
+.health-phase__value strong { font-size: 24px; line-height: 1; }
+.health-phase__value small { color: var(--muted); font-size: 12px; }
+.health-phase__bar { background: #edf0f2; border-radius: 4px; height: 6px; overflow: hidden; }
+.health-phase__bar span { background: #0073ab; display: block; height: 100%; }
 .health-priorities { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .leadership-dashboard .health-tile { align-content: start; background: #fff; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); display: grid; gap: 4px; justify-items: start; padding: 10px; text-align: left; }
 .health-tile[aria-pressed="true"] { outline: 2px solid #0073ab; outline-offset: -2px; }

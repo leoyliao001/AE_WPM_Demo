@@ -3,6 +3,7 @@ from rest_framework.response import Response
 
 from api.models import MigrationIntakeSubmission
 from api.permissions.attributes_access import get_request_email, normalize_email
+from api.services.lifecycle_stage import project_lifecycle_status
 from api.services.migration_dashboard import _parse_fte, _serialize_assigned_team_people
 from api.services.project_artefacts import visible_resource_projects
 from api.views.stakeholder_registration import _migration_team_people
@@ -49,6 +50,7 @@ def leadership_health(request):
                 "region": project.region,
                 "areas": project.areas or [],
                 "fte": _parse_fte(project.fte_number),
+                **project_lifecycle_status(project),
                 "targetStartDate": project.target_start_date,
                 "targetEndDate": project.target_end_date,
                 **{
