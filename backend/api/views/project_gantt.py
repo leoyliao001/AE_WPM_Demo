@@ -294,16 +294,18 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
     workflow = ApprovalWorkflow.objects.filter(
         migration_request_id=project.migration_request_id
     ).first()
+    from api.views.approval_cycle import pid_complete
     workflow_progress = approval_progress(project)
     approvals_complete = bool(
-        workflow_progress
+        workflow and workflow_progress
         and workflow_progress["completed"]
-        and workflow_progress["step"] > workflow_progress["seqLen"]
+        and (business_case_state == "approved" if business_case else business_case_complete)
+        and pid_complete(project, workflow)
     )
     set_state(
         "phase-approvals",
         complete=approvals_complete,
-        started=bool(workflow),
+        started=bool(workflow and (workflow.business_case_submitted_date or workflow.area_head_status)),
         completed_at=getattr(workflow, "updated_at", None) if workflow else None,
     )
 

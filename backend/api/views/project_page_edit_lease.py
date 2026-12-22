@@ -7,6 +7,7 @@ from api.permissions.attributes_access import get_request_email, is_super_admin,
 from api.services.business_impact_analysis import context as impact_context
 from api.services.project_artefacts import project_permissions
 from api.services import project_page_edit_lease as leases
+from api.views.approval_cycle import approval_lease_permissions
 from api.views.baseline_kpis import _permissions as baseline_permissions
 from api.views.business_case import _permissions as case_permissions
 from api.views.learning_capability import _record_permissions
@@ -18,6 +19,8 @@ from api.views.stakeholder_registration import _can_edit_registration
 
 
 def _permission_flags(request, project, page, email):
+    if page == "approvals":
+        return approval_lease_permissions(project, email)
     if page == "baseline-kpis":
         permissions = baseline_permissions(project, email)
         return permissions["view"], any(permissions[key] for key in ("setup", "weekly", "unlock", "extend"))
@@ -62,7 +65,7 @@ def _permission_flags(request, project, page, email):
 PAGES = {
     "baseline-kpis", "learning-capability", "stakeholder-registration", "opportunity-assessment",
     "scope-statement", "business-case", "project-charter", "people-consultation-compliance",
-    "resources", "access-enablement", "business-impact-analysis", "gantt", "bau-controls",
+    "resources", "access-enablement", "business-impact-analysis", "gantt", "bau-controls", "approvals",
 }
 
 

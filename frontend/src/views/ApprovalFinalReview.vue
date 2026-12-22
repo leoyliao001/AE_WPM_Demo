@@ -63,7 +63,7 @@ const route = useRoute()
 const router = useRouter()
 const approvalCycleReturnTo = computed(() => ({
   path: '/approval-cycle',
-  query: route.query
+  query: { ...route.query, request: route.params.migrationRequestId }
 }))
 const loading = ref(true)
 const error = ref('')
@@ -72,10 +72,11 @@ const comment = ref('')
 const submitting = ref(false)
 const role = computed(() => route.params.role === 'gsc_head' ? 'gsc_head' : 'elt')
 const roleLabel = computed(() => role.value === 'gsc_head' ? 'GSC Head' : 'ELT')
-const parallelKey = computed(() => role.value === 'gsc_head' ? 'gscHead' : 'elt')
-const canDecide = computed(() => row.value?.parallel?.[parallelKey.value] === 'pending' && (row.value?.myRoles || []).includes(role.value))
+const canDecide = computed(() => row.value?.actionable && row.value.currentRole === role.value)
 const history = computed(() => [
-  ['Area Head', 'area_head'], ['PMO', 'pmo'], ['BPM', 'bpm'], ['FBP', 'fbp'], ['WPM', 'wpm'], ['ELT', 'elt'], ['GSC Head', 'gsc_head']
+  ['BPM Budget Review', 'bpm'],
+  ...(row.value?.manual ? [['Manual Email Approval', 'manual']] :
+    (row.value?.finalOrder || []).map(key => [key === 'elt' ? 'ELT' : 'GSC Head-1', key]))
 ].map(([label, key]) => ({ label, status: row.value?.decisions?.[key]?.status || 'Pending', date: row.value?.decisions?.[key]?.date || '' })))
 
 async function submit(action) {
@@ -104,7 +105,7 @@ onMounted(async () => {
   try {
     const scope = route.query.scope === 'all' ? 'all' : 'mine'
     const { data } = await axios.get(`/api/approval-cycle/queue/?scope=${scope}`)
-    const source = (data.rows || []).find((item) => item.migration_request_id === route.params.migrationRequestId)
+    const source = (data.rows || []).find((item) => item.projectApproval && item.migration_request_id === route.params.migrationRequestId)
     if (!source) throw new Error('Migration request not found.')
     row.value = {
       id: source.migration_request_id,
@@ -117,9 +118,12 @@ onMounted(async () => {
       fte: Number(source.fte_number) || 0,
       scope: source.proposed_scope || '-',
       budgetStatus: source.budgetStatus,
-      parallel: source.parallel,
+      actionable: source.actionable,
+      currentRole: source.currentRole,
+      finalOrder: source.finalOrder,
       myRoles: source.myRoles,
-      decisions: source.decisions
+      manual: source.projectApproval?.manualApproval,
+      decisions: { ...source.decisions, manual: { status: 'Recorded', date: source.projectApproval?.manualApproval?.at } }
     }
   } catch (requestError) {
     error.value = requestError?.response?.data?.error || requestError.message || 'Please try again.'

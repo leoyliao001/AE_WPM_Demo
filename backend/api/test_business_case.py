@@ -2,12 +2,13 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from api.models import (
     ApprovalInput, ApprovalWorkflow, BusinessCase, BusinessCaseCostRate,
-    MigrationIntakeSubmission, MigrationTeam, ProjectAttributesAccess, ScopeStatement, ScopeStatementLine,
+    MigrationIntakeSubmission, MigrationTeam, OpportunityAssessment, ProjectAttributesAccess, ScopeStatement, ScopeStatementLine,
     StakeholderRegistration, UserNameList,
 )
 from api.test_page_edit_helpers import PageEditTestMixin
@@ -46,6 +47,24 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
                     currency="USD", usd_rate=1, year=2027, version="FY2027 v1",
                 )
 
+    def complete_pid_request(self, site="GSC Mumbai", levels=None):
+        if levels is None:
+            levels = ["JL2"] * 58 + ["JL3"] * 30 + ["JL4"] * 10
+        return {
+            "site": site, "customer": "Maersk Line", "unit": "HQ",
+            "product": "Documentation", "area": "NEU", "subProcess": "Booking",
+            "activity": "Process bookings", "manager": "Test manager", "releaseDate": "2027-02-01",
+            "nature": "Permanent", "budgeted": "Yes", "confidential": "No",
+            "numbers": [f"{i:03d}" for i in range(1, len(levels) + 1)],
+            "fteDetails": [
+                {"jobLevel": level, "country": "India", "jobRole": "Analyst", "businessUnit": "Operations",
+                 "hireDate": "2027-03-01", "l1Manager": "Test manager", "workerType": "Permanent",
+                 "costCenter": "CC1", "company": "Test company", "postingTitle": "Analyst",
+                 "jobProfile": "Operations analyst", "frontlinePid": f"FL-{i}"}
+                for i, level in enumerate(levels, 1)
+            ],
+        }
+
     def save(self, **overrides):
         self.project.refresh_from_db()
         record = BusinessCase.objects.filter(project=self.project).first()
@@ -59,6 +78,34 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         }
         data.update(overrides)
         return self.edit_post(self.url + "save/", data)
+
+    def test_budget_review_requires_transfer_before_final_routing_not_fbp(self):
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation", bpm="review@example.com")
+        workflow = ApprovalWorkflow.objects.create(migration_request_id=self.project.migration_request_id)
+        queue = "/api/approval-cycle/queue/?scope=bpm"
+        self.assertEqual(self.client.get(queue).data["rows"], [])
+        self.client.credentials(HTTP_X_USER_EMAIL="review@example.com")
+        row, = self.client.get(queue).data["rows"]
+        self.assertEqual(row["reviewFte"], 98)
+        decision = "/api/approval-cycle/decision/"
+        payload = {"migration_request_id": workflow.migration_request_id, "role": "bpm", "action": "approved",
+                   "budget_status": "beyond", "version": row["projectApproval"]["version"]}
+        self.assertEqual(self.client.post(decision, payload, format="json").status_code, 400)
+        self.assertEqual(self.client.post(decision, {**payload, "version": "old"}, format="json").status_code, 409)
+        payload["evidence"] = SimpleUploadedFile("transfer.pdf", b"invalid")
+        self.assertEqual(self.client.post(decision, payload, format="multipart").status_code, 400)
+        payload["evidence"] = SimpleUploadedFile("transfer.eml", b"From: finance@example.com\r\n\r\nConfirmed")
+        result = self.client.post(decision, payload, format="multipart")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertIsNone(result.data["row"]["currentRole"])
+        self.assertFalse(result.data["row"]["completed"])
+        evidence = result.data["row"]["transferEvidence"]
+        url = f"/api/approval-cycle/projects/{self.project.pk}/transfer/{evidence['id']}/"
+        self.assertIn(b"Confirmed", self.client.get(url).content)
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertEqual(self.client.get(url).status_code, 403)
 
     def test_get_is_read_only_and_missing_rates_are_not_sample_values(self):
         response = self.client.get(self.url)
@@ -343,6 +390,42 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.save().status_code, 409)
         self.assertEqual(self.edit_post(self.url + "submit/", {}).status_code, 409)
 
+    def test_request_details_summary_uses_submitted_case_and_assessed_processes(self):
+        url = f"/api/approval-cycle/projects/{self.project.pk}/summary/"
+        self.assertEqual(self.client.get(url).data["exceptionFte"], None)
+        self.rates()
+        self.assertEqual(self.save(action="submit").status_code, 200)
+        for task, eligible, fte in (("Booking", "Yes", "3.5"), ("Escalation", "No", "1.25")):
+            OpportunityAssessment.objects.create(
+                migration_request_id=self.project.migration_request_id, l2="Orders", l3="Booking",
+                task_name=task, fte_calculation=fte, scope_details={"mgsc": eligible, "exc": "Language Barrier"},
+            )
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        data = response.data
+        self.assertEqual(data["caseStatus"], "submitted")
+        self.assertEqual(data["details"]["recommendation"], "Proceed")
+        self.assertEqual(data["metrics"]["annualGrossBenefit"], "7350000.00")
+        self.assertEqual(data["finalFte"], 98)
+        self.assertEqual(data["exceptionFte"], "1.25")
+        process, = data["processes"]
+        self.assertEqual((process["l3"], process["tasks"], process["migratableFte"], process["exceptions"]),
+                         ("Booking", 2, "3.5", ["Language Barrier"]))
+        self.assertEqual([(g["exception"], g["fteCalculation"]) for g in data["exceptionGroups"]],
+                         [("Language Barrier", "1.25")])
+        self.assertEqual([(g["l3"], g["tasks"]) for g in data["exceptionL2L3Groups"]], [("Booking", 1)])
+        self.assertEqual(data["ambitionFte"], "98")
+
+        self.project.proposed_scope = "Changed scope"
+        self.project.save(update_fields=["proposed_scope"])
+        stale = self.client.get(url).data
+        self.assertEqual(stale["caseStatus"], "needs_review")
+        self.assertEqual(stale["metrics"], {})
+        self.assertEqual(stale["details"], {})
+
+        self.client.credentials(HTTP_X_USER_EMAIL="unrelated@example.com")
+        self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_cost_change_flags_review_and_blocks_approval(self):
         self.rates()
         self.save(action="submit")
@@ -488,7 +571,8 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         submitted = self.save(action="submit")
         self.assertEqual(submitted.status_code, 200, submitted.data)
         self.assertTrue(submitted.data["locked"])
-        self.assertEqual(submitted.data["approval"]["statuses"]["area_head"], "pending")
+        self.assertEqual(submitted.data["approval"]["seqRoles"], ["bpm"])
+        self.assertEqual(submitted.data["approval"]["statuses"]["bpm"], "pending")
         assert_completion("secured")
         row = resource_row()
         self.assertEqual(row["approvalStatus"], "Pipeline")
@@ -568,24 +652,118 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.client.delete(url + str(item["id"]) + "/", {"updatedAt": item["updatedAt"]}, format="json").status_code, 409)
         self.assertEqual(self.client.delete(url + str(item["id"]) + "/", {"updatedAt": updated.data["updatedAt"]}, format="json").status_code, 200)
 
+    def assign_approval_manager(self):
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        registration = StakeholderRegistration.objects.get(project=self.project)
+        registration.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.pk}"]}
+        registration.save()
+
+    def approval_action(self, action, **fields):
+        workflow = ApprovalWorkflow.objects.get(migration_request_id=self.project.migration_request_id)
+        return self.edit_post(f"/api/approval-cycle/projects/{self.project.pk}/", {
+            "action": action, "version": workflow.updated_at.isoformat(), **fields,
+        }, page="approvals")
+
     @patch("api.views.approval_cycle._notify_next_approvers")
-    def test_existing_role_chain_approves_the_online_record_and_charter(self, notify):
+    def test_project_approval_lease_excludes_other_sessions_but_not_decisions(self, notify):
+        self.assign_approval_manager()
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation",
+                                     bpm="bpm@example.com", elt="review@example.com")
+        workflow = ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id, area_head_status="approved",
+            pmo_status="approved", bpm_status="approved", bpm_budget_status="within", wpm_review_status="approved",
+        )
+        url = f"/api/migration-dashboard/projects/{self.project.pk}/edit-lease/approvals/"
+        write_url = f"/api/approval-cycle/projects/{self.project.pk}/"
+        self.assertFalse(self.client.get(url).data["canEdit"])
+        self.assertEqual(self.client.post(url, {"action": "acquire"}, format="json").status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        payload = {"action": "send", "first": "elt", "version": workflow.updated_at.isoformat()}
+        token = self.client.post(url, {"action": "acquire"}, format="json").data["token"]
+        for action in ("send", "request", "update"):
+            result = self.client.post(write_url, {**payload, "action": action}, format="json")
+            self.assertEqual(result.data["code"], "edit_lease_lost")
+        other = APIClient()
+        other.credentials(HTTP_X_USER_EMAIL="bpm@example.com")
+        self.assertEqual(other.post(url, {"action": "acquire"}, format="json").status_code, 423)
+        self.assertEqual(other.post(write_url, {"action": "update"}, format="json",
+                                    HTTP_X_PROJECT_EDIT_TOKEN=token).data["code"], "edit_lease_lost")
+        sent = self.client.post(write_url, payload, format="json", HTTP_X_PROJECT_EDIT_TOKEN=token)
+        self.assertEqual(sent.status_code, 200, sent.data)
+        other.credentials(HTTP_X_USER_EMAIL="review@example.com")
+        decision = other.post("/api/approval-cycle/decision/", {
+            "migration_request_id": workflow.migration_request_id, "role": "elt", "action": "approved",
+        }, format="json")
+        self.assertEqual(decision.status_code, 200, decision.data)
+        self.assertEqual(self.client.post(url, {"action": "release", "token": token}, format="json").status_code, 200)
+        other.credentials(HTTP_X_USER_EMAIL="bpm@example.com")
+        self.assertEqual(other.post(url, {"action": "acquire"}, format="json").status_code, 200)
+        stale = self.client.post(write_url, payload, format="json", HTTP_X_PROJECT_EDIT_TOKEN=token)
+        self.assertEqual(stale.data["code"], "edit_lease_lost")
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_bpm_and_ordered_final_reviews_approve_the_online_record_and_charter(self, notify):
         self.rates()
         self.save(action="submit")
+        self.assign_approval_manager()
         ApprovalInput.objects.create(
             activity_function="Ocean", product="Documentation", area_head="approver@example.com",
             pmo="approver@example.com", bpm="approver@example.com", wpm="approver@example.com",
             elt="approver@example.com", gsc_head="approver@example.com",
         )
         self.client.credentials(HTTP_X_USER_EMAIL="approver@example.com")
-        for role in ("area_head", "pmo", "bpm", "wpm", "elt", "gsc_head"):
+        for retired_role in ("area_head", "pmo", "fbp", "wpm"):
+            result = self.client.post("/api/approval-cycle/decision/", {
+                "migration_request_id": self.project.migration_request_id, "role": retired_role, "action": "approved",
+            }, format="json")
+            self.assertEqual(result.status_code, 409)
+        for role in ("bpm", "elt", "gsc_head"):
             with self.subTest(role=role):
-                response = self.client.post("/api/approval-cycle/decision/", {
-                    "migration_request_id": self.project.migration_request_id, "role": role,
-                    "action": "approved", "budget_status": "within",
-                }, format="json")
+                if role == "elt":
+                    self.assertEqual(self.approval_action("send", first="elt").status_code, 403)
+                    self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+                    notify.reset_mock()
+                    with self.captureOnCommitCallbacks(execute=True):
+                        sent = self.approval_action("send", first="elt")
+                    self.assertEqual(sent.status_code, 200, sent.data)
+                    self.assertEqual(sent.data["row"]["currentRole"], "elt")
+                    notify.assert_not_called()
+                    self.assertEqual(self.approval_action("request").status_code, 409)
+                    self.client.credentials(HTTP_X_USER_EMAIL="approver@example.com")
+                    early = self.client.post("/api/approval-cycle/decision/", {
+                        "migration_request_id": self.project.migration_request_id,
+                        "role": "gsc_head", "action": "approved",
+                    }, format="json")
+                    self.assertEqual(early.status_code, 409)
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.post("/api/approval-cycle/decision/", {
+                        "migration_request_id": self.project.migration_request_id, "role": role,
+                        "action": "approved", "budget_status": "within",
+                    }, format="json")
                 self.assertEqual(response.status_code, 200, response.data)
+                if role == "elt":
+                    self.assertEqual(response.data["row"]["currentRole"], "gsc_head")
+                    notify.assert_called_once()
         self.assertEqual(self.client.get(self.url).data["status"], "approved")
+        from api.views.project_gantt import _phase_tracker_states
+        self.project.refresh_from_db()
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        request_fields = {**self.complete_pid_request(), "project": "PID project"}
+        self.assertEqual(self.approval_action("request", **{**request_fields, "numbers": ["1"] * 98}).status_code, 400)
+        requested = self.approval_action("request", **request_fields)
+        self.assertEqual(requested.status_code, 200, requested.data)
+        self.assertEqual(requested.data["row"]["projectApproval"]["pid"]["numbers"][0], "001")
+        self.assertEqual(requested.data["row"]["projectApproval"]["pid"]["project"], "PID project")
+        self.assertEqual(requested.data["row"]["projectApproval"]["filled"], 98)
+        self.assertEqual(requested.data["row"]["projectApproval"]["pid"]["levels"].count("JL2"), 58)
+        numbers = [str(i) for i in range(98)]
+        self.assertEqual(self.approval_action("update", numbers=["1"] * 98).status_code, 400)
+        self.assertEqual(self.approval_action("update", numbers=numbers[:-1] + [""]).status_code, 200)
+        self.assertEqual(_phase_tracker_states(self.project)["phase-approvals"]["status"], "in_progress")
+        self.assertEqual(self.approval_action("update", numbers=numbers).status_code, 200)
+        self.assertEqual(_phase_tracker_states(self.project)["phase-approvals"]["status"], "secured")
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         charter = self.client.get(f"/api/migration-dashboard/projects/{self.project.pk}/project-charter/").data
         self.assertTrue(charter["sources"]["completeness"][1]["complete"])
@@ -604,6 +782,269 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(workflow.gsc_head_status, "")
         charter = self.client.get(f"/api/migration-dashboard/projects/{self.project.pk}/project-charter/").data
         self.assertFalse(charter["sources"]["completeness"][1]["complete"])
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_manual_approval_requires_evidence_and_locks_route(self, notify):
+        self.assign_approval_manager()
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        workflow = ApprovalWorkflow.objects.create(migration_request_id=self.project.migration_request_id)
+        self.assertEqual(self.approval_action("send", first="manual").status_code, 409)
+        workflow.bpm_status = "approved"
+        workflow.bpm_budget_status = "within"
+        workflow.save()
+        self.assertEqual(self.approval_action("send", first="manual").status_code, 400)
+        url = f"/api/approval-cycle/projects/{self.project.pk}/"
+        content = b"From: approvals@example.com\r\n\r\nApproved"
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.edit_post(url, {
+                "action": "send", "first": "manual", "version": workflow.updated_at.isoformat(),
+                "evidence": SimpleUploadedFile("approval.eml", content),
+            }, page="approvals", format="multipart")
+        self.assertEqual(result.status_code, 200, result.data)
+        notify.assert_not_called()
+        row = result.data["row"]
+        self.assertTrue(row["completed"])
+        self.assertEqual(row["finalOrder"], [])
+        self.assertIsNone(row["currentRole"])
+        self.assertEqual(row["step"], row["totalSteps"])
+        for role in ("elt", "gsc_head"):
+            self.assertFalse(row["decisions"][role]["status"])
+        evidence = row["projectApproval"]["manualApproval"]
+        download = f"{url}manual/{evidence['id']}/"
+        self.assertEqual(self.client.get(download).content, content)
+        self.assertEqual(self.approval_action("send", first="elt").status_code, 409)
+        self.assertEqual(self.approval_action("request", **self.complete_pid_request()).status_code, 200)
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertEqual(self.client.get(download).status_code, 403)
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_admin_pid_edit_requires_final_approval_and_lease_without_manager_rights(self, notify):
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        workflow = ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id, area_head_status="approved",
+            pmo_status="approved", bpm_status="approved", bpm_budget_status="within", wpm_review_status="approved",
+        )
+        fields = self.complete_pid_request()
+        self.assertEqual(self.approval_action("send", first="elt").status_code, 200)
+        self.assertEqual(self.approval_action("send", first="manual").status_code, 409)
+        workflow.refresh_from_db()
+        self.assertEqual(self.approval_action("request", **fields).status_code, 409)
+        self.assertEqual(self.approval_action("update", numbers=["1"] * 98).status_code, 409)
+        workflow.elt_status = workflow.gsc_head_status = "approved"
+        workflow.save()
+        row = self.client.get("/api/approval-cycle/queue/?scope=all").data["rows"][0]["projectApproval"]
+        self.assertFalse(row["manager"])
+        self.assertTrue(row["canRequest"] and row["canUpdate"])
+        missing = self.client.post(f"/api/approval-cycle/projects/{self.project.pk}/", {
+            "action": "request", "version": row["version"], **fields,
+        }, format="json")
+        self.assertEqual(missing.data["code"], "edit_lease_lost")
+        self.assertEqual(self.approval_action("request", **fields).status_code, 200)
+        result = self.approval_action("update", numbers=[str(i) for i in range(98)])
+        self.assertEqual(result.status_code, 200, result.data)
+        pid = result.data["row"]["projectApproval"]["pid"]
+        self.assertEqual(pid["requestedBy"], "admin@example.com")
+        self.assertEqual(pid["updatedBy"], "admin@example.com")
+
+    def test_single_site_pid_request_drafts_and_validates_locked_scope_rows(self):
+        self.assign_approval_manager()
+        self.project.business_case_submission_date = timezone.now()
+        self.project.location_strategy_custom = True
+        self.project.custom_location_strategies = ["Manila"]
+        self.project.save()
+        self.scope.final_project_fte = 3
+        self.scope.save()
+        for line in self.scope.lines.all():
+            line.final_fte = {"JL2": 2, "JL3": 1}.get(line.job_level, 0)
+            line.save()
+        ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id, area_head_status="approved",
+            pmo_status="approved", bpm_status="approved", bpm_budget_status="within", wpm_review_status="approved",
+            elt_status="approved", gsc_head_status="approved", project_approval={"first": "gsc_head"},
+        )
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        details = [{"jobLevel": "JL2", "jobRole": "Analyst", "frontlinePid": "00001"},
+                   {"jobLevel": "JL2"}, {"jobLevel": "JL3", "hireDate": "2027-03-01"}]
+        fields = {"site": "Manila", "subProcess": "Booking", "fteDetails": details, "migrationType": "Other"}
+        saved = self.approval_action("request_draft", **fields)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        approval = saved.data["row"]["projectApproval"]
+        self.assertFalse(approval["hasPidRequest"])
+        self.assertEqual(approval["pidSites"], ["Manila"])
+        self.assertEqual(approval["pidDraft"]["fteDetails"][0]["frontlinePid"], "00001")
+        self.assertEqual(approval["pidDraft"]["migrationType"], self.project.migration_type)
+        self.assertEqual(approval["pidDraft"]["levels"], ["JL2", "JL2", "JL3"])
+        reloaded = self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"][0]["projectApproval"]
+        self.assertEqual(reloaded["pidDraft"], approval["pidDraft"])
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertIsNone(self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"][0]["projectApproval"]["pidDraft"])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.approval_action("request", **fields).status_code, 400)
+        fields = self.complete_pid_request(site="Manila", levels=["JL2", "JL2", "JL3"])
+        self.assertEqual(self.approval_action("request", **{**fields, "site": "GSC Mumbai"}).status_code, 400)
+        complete_rows = fields["fteDetails"]
+        for wrong in (complete_rows[:2], list(reversed(complete_rows))):
+            self.assertEqual(self.approval_action("request", **{**fields, "fteDetails": wrong}).status_code, 400)
+        # Simulate legacy Intake data with no corresponding Scope invalidation.
+        intake = MigrationIntakeSubmission.objects.filter(pk=self.project.pk)
+        for sites in ([], ["Manila", "Pune"]):
+            intake.update(custom_location_strategies=sites)
+            invalid = self.approval_action("request", **fields)
+            self.assertEqual(invalid.status_code, 400)
+            self.assertIn("exactly one destination GSC site", invalid.data["error"])
+            self.assertEqual(self.approval_action("request_draft", **fields).status_code, 400)
+        intake.update(custom_location_strategies=["Manila"])
+        incomplete = [
+            ({**fields, "confidential": " "}, "Confidentiality"),
+            ({**fields, "releaseDate": ""}, "Expected date of release"),
+            ({**fields, "fteDetails": [*fields["fteDetails"][:2], {**fields["fteDetails"][2], "jobProfile": ""}]},
+             "FTE 3: Job profile"),
+            ({**fields, "numbers": ["001", "002", ""]}, "FTE 3: New GSC PID"),
+        ]
+        for payload, label in incomplete:
+            with self.subTest(field=label):
+                rejected = self.approval_action("request", **payload)
+                self.assertEqual(rejected.status_code, 400, rejected.data)
+                self.assertIn(label, rejected.data["error"])
+                partial = self.approval_action("request_draft", **payload)
+                self.assertEqual(partial.status_code, 200, partial.data)
+                self.assertFalse(partial.data["row"]["projectApproval"]["hasPidRequest"])
+        submitted = self.approval_action("request", **fields)
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+        approval = submitted.data["row"]["projectApproval"]
+        self.assertTrue(approval["hasPidRequest"])
+        self.assertIsNone(approval["pidDraft"])
+        request_number = approval["pid"]["request"]
+        self.assertRegex(request_number, r"^REQ_MNL_[A-Z]{2}[0-9]{3}_[0-9]{6}$")
+        self.assertEqual(approval["pid"]["site"], "Manila")
+        self.assertEqual(approval["pid"]["subProcess"], "Booking")
+        self.assertEqual(approval["pid"]["migrationType"], self.project.migration_type)
+        self.assertEqual(approval["pid"]["numbers"], ["001", "002", "003"])
+        self.assertEqual(approval["filled"], 3)
+        self.assertEqual(approval["pid"]["fteDetails"][2]["hireDate"], "2027-03-01")
+        self.assertEqual(self.approval_action("request", **fields).status_code, 400)
+        self.assertEqual(self.approval_action("request_draft", **fields).status_code, 400)
+        reloaded = self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"][0]["projectApproval"]
+        self.assertEqual(reloaded["pid"]["request"], request_number)
+
+    def test_locked_scope_fte_and_pid_draft_before_business_case_and_final_approval(self):
+        self.assign_approval_manager()
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        url = f"/api/approval-cycle/projects/{self.project.pk}/"
+        row = self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"][0]
+        self.assertTrue(row["businessCaseBlocked"])
+        self.assertEqual(row["projectApproval"]["count"], 98)
+        self.assertTrue(row["projectApproval"]["scopeLocked"])
+        draft = {"action": "request_draft", "version": "", "site": "GSC Mumbai", "customer": "Demo"}
+        invalid = self.edit_post(url, {**draft, "site": "Other"}, page="approvals")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertFalse(ApprovalWorkflow.objects.filter(migration_request_id=self.project.migration_request_id).exists())
+        saved = self.edit_post(url, draft, page="approvals")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        approval = saved.data["row"]["projectApproval"]
+        self.assertEqual(approval["count"], 98)
+        self.assertEqual(approval["pidDraft"]["customer"], "Demo")
+        self.assertFalse(approval["hasPidRequest"])
+        self.assertEqual(self.client.post(url, {
+            **draft, "version": approval["version"],
+        }, format="json").data["code"], "edit_lease_lost")
+        stale = self.edit_post(url, draft, page="approvals")
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.approval_action("request", site="GSC Mumbai", customer="Demo", unit="HQ").status_code, 409)
+        self.assertEqual(self.approval_action("update", numbers=["1"] * 98).status_code, 409)
+        self.scope.lines.filter(job_level="JL2").update(locked_at=None)
+        row = self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"][0]["projectApproval"]
+        self.assertFalse(row["scopeLocked"])
+        self.assertEqual(row["count"], 0)
+        self.assertIsNone(row["pidDraft"])
+        self.assertEqual(self.approval_action("request_draft", site="GSC Mumbai").status_code, 400)
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_authorized_approach_cancellation_archives_decisions_and_manual_evidence(self, notify):
+        self.assign_approval_manager()
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        now = timezone.now()
+        workflow = ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id, area_head_status="approved",
+            pmo_status="approved", bpm_status="approved", bpm_budget_status="within", wpm_review_status="approved",
+            elt_status="approved", elt_comment="ELT signed", elt_approved_by="elt@example.com", elt_date=now,
+            gsc_head_status="approved", gsc_head_approved_by="gsc@example.com", gsc_head_date=now,
+            project_approval={"first": "elt", "sentBy": "manager@example.com", "pidDraft": {"site": "GSC Mumbai"}},
+        )
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        denied = self.client.post(f"/api/approval-cycle/projects/{self.project.pk}/", {
+            "action": "cancel_approach", "version": workflow.updated_at.isoformat(),
+        }, format="json")
+        self.assertEqual(denied.status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        with self.captureOnCommitCallbacks(execute=True):
+            cancelled = self.approval_action("cancel_approach")
+        self.assertEqual(cancelled.status_code, 200, cancelled.data)
+        notify.assert_not_called()
+        workflow.refresh_from_db()
+        self.assertEqual(workflow.elt_status, "")
+        self.assertEqual(workflow.gsc_head_status, "")
+        self.assertEqual(workflow.wpm_review_status, "approved")
+        self.assertEqual(workflow.project_approval["pidDraft"]["site"], "GSC Mumbai")
+        history = workflow.project_approval["approachHistory"][0]
+        self.assertEqual(history["order"], ["elt", "gsc_head"])
+        self.assertEqual(history["decisions"]["elt"]["comment"], "ELT signed")
+        self.assertEqual(history["decisions"]["gsc_head"]["by"], "gsc@example.com")
+        self.assertEqual(history["cancelledBy"], "manager@example.com")
+        self.assertEqual(cancelled.data["row"]["finalOrder"], [])
+        self.assertFalse(cancelled.data["row"]["completed"])
+        self.assertEqual(self.approval_action("cancel_approach").status_code, 409)
+        upload = SimpleUploadedFile("approval.eml", b"From: reviewer@example.com\r\n\r\nApproved")
+        result = self.edit_post(f"/api/approval-cycle/projects/{self.project.pk}/", {
+            "action": "send", "first": "manual", "version": workflow.updated_at.isoformat(), "evidence": upload,
+        }, page="approvals", format="multipart")
+        self.assertEqual(result.status_code, 200, result.data)
+        evidence = result.data["row"]["projectApproval"]["manualApproval"]
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        cancelled = self.approval_action("cancel_approach")
+        self.assertEqual(cancelled.status_code, 200, cancelled.data)
+        history = cancelled.data["row"]["projectApproval"]["approachHistory"]
+        self.assertEqual(history[-1]["manualApproval"], evidence)
+        self.assertEqual(history[-1]["cancelledBy"], "admin@example.com")
+        download = f"/api/approval-cycle/projects/{self.project.pk}/manual/{evidence['id']}/"
+        self.assertEqual(self.client.get(download).content, b"From: reviewer@example.com\r\n\r\nApproved")
+        self.assertEqual(self.approval_action("send", first="gsc_head").status_code, 200)
+        workflow.refresh_from_db()
+        workflow.elt_status = workflow.gsc_head_status = "approved"
+        workflow.save()
+        self.assertEqual(self.approval_action("request", **self.complete_pid_request()).status_code, 200)
+        self.assertEqual(self.approval_action("cancel_approach").status_code, 409)
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        viewer = self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"][0]["projectApproval"]
+        self.assertFalse(viewer["canCancelApproach"])
+        self.assertEqual(viewer["approachHistory"], [])
+        notify.assert_not_called()
+        from api.views.business_case import _reset_workflow
+        _reset_workflow(self.project)
+        workflow.refresh_from_db()
+        self.assertEqual(workflow.project_approval["approachHistory"], history)
+
+    def test_external_pid_update_prevents_approach_cancellation(self):
+        self.assign_approval_manager()
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id, area_head_status="approved",
+            pmo_status="approved", bpm_status="approved", bpm_budget_status="within", wpm_review_status="approved",
+            elt_status="approved", gsc_head_status="approved", project_approval={"first": "elt"},
+        )
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        update = self.approval_action("update", rtm="RTM-123", numbers=["P001"] + [""] * 97)
+        self.assertEqual(update.status_code, 200, update.data)
+        self.assertFalse(update.data["row"]["projectApproval"]["canCancelApproach"])
+        self.assertEqual(self.approval_action("cancel_approach").status_code, 409)
 
     def test_scope_boundaries_persist_only_in_scope_and_unlock_flags_review(self):
         self.rates()
@@ -648,7 +1089,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.save(action="submit")
         self.project.project_name = "Review-required project"
         self.project.save()
-        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation", area_head="approver@example.com")
+        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation", bpm="approver@example.com")
         self.client.credentials(HTTP_X_USER_EMAIL="approver@example.com")
         response = self.client.get("/api/approval-cycle/queue/")
         self.assertEqual(response.status_code, 200)
@@ -689,13 +1130,23 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(len(response.data["rows"]), 1)
         self.assertTrue(response.data["rows"][0]["approvedByMe"])
         self.assertFalse(response.data["rows"][0]["submittedByMe"])
+        self.assertTrue(response.data["rows"][0]["businessCaseBlocked"])
+        self.assertEqual(self.client.post("/api/approval-cycle/decision/", {
+            "migration_request_id": self.project.migration_request_id,
+            "role": "pmo", "action": "approved",
+        }, format="json").status_code, 409)
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
         response = self.client.post("/api/approval-cycle/decision/", {
             "migration_request_id": self.project.migration_request_id,
             "role": "pmo",
             "action": "approved",
         }, format="json")
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertTrue(response.data["row"]["approvedByMe"])
+        self.assertEqual(response.status_code, 409, response.data)
+        row, = self.client.get("/api/approval-cycle/queue/").data["rows"]
+        self.assertTrue(row["approvedByMe"])
+        self.assertFalse(row["actionable"])
+        self.assertEqual(row["currentRole"], "bpm")
 
         ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
         self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
@@ -703,3 +1154,47 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["scope"], "all")
         self.assertEqual(response.data["count"], 2)
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
+    @patch("api.views.approval_cycle._notify_return_owner")
+    def test_gsc_first_return_and_external_rtm(self, notify, notify_next):
+        self.assign_approval_manager()
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation",
+                                     gsc_head="review@example.com", elt="review@example.com")
+        workflow = ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id,
+            area_head_status="approved", pmo_status="approved", bpm_status="approved",
+            bpm_budget_status="within", wpm_review_status="approved",
+        )
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.client.get("/api/approval-cycle/queue/").data["rows"][0]["currentRole"], None)
+        with self.captureOnCommitCallbacks(execute=True):
+            sent = self.approval_action("send", first="gsc_head")
+        self.assertEqual(sent.status_code, 200, sent.data)
+        self.assertEqual(sent.data["row"]["currentRole"], "gsc_head")
+        notify_next.assert_not_called()
+        self.assertEqual(self.approval_action("send", first="elt").status_code, 409)
+        self.client.credentials(HTTP_X_USER_EMAIL="review@example.com")
+
+        def decide(role, action="approved"):
+            result = self.client.post("/api/approval-cycle/decision/", {
+                "migration_request_id": workflow.migration_request_id, "role": role,
+                "action": action, "comment": "Review",
+            }, format="json")
+            self.assertEqual(result.status_code, 200, result.data)
+            return result.data["row"]
+
+        self.assertEqual(decide("gsc_head")["currentRole"], "elt")
+        self.assertEqual(decide("elt", "returned")["currentRole"], "gsc_head")
+        self.assertEqual(notify.call_args.args[1], "gsc_head")
+        self.assertEqual(decide("gsc_head")["currentRole"], "elt")
+        self.assertTrue(decide("elt")["completed"])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        numbers = [str(i) for i in range(98)]
+        self.assertEqual(self.approval_action("update", numbers=numbers).status_code, 400)
+        saved = self.approval_action("update", numbers=numbers, rtm="RTM-1")
+        self.assertEqual(saved.data["row"]["projectApproval"]["filled"], 98)
+        self.assertEqual(self.approval_action("update", numbers=numbers, rtm="RTM-1",
+                                              version=sent.data["row"]["projectApproval"]["version"]).status_code, 409)

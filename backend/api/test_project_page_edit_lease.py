@@ -93,7 +93,7 @@ class ProjectPageEditLeaseTests(TestCase):
         outsider.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         self.assertEqual(outsider.get(self.lease_url).status_code, 200)
         self.assertEqual(outsider.post(self.lease_url, {"action": "acquire"}, format="json").status_code, 403)
-        for excluded in ("approvals", "lessons-learnt", "not-a-page"):
+        for excluded in ("lessons-learnt", "not-a-page"):
             self.assertEqual(self.a.post(self.lease_url.replace("baseline-kpis", excluded), {"action": "acquire"}, format="json").status_code, 404)
 
     def test_project_pages_have_independent_sessions_and_audited_super_admin_override(self):

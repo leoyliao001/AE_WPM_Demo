@@ -188,13 +188,13 @@ def submit_business_case(request, project_id: int):
     workflow.business_case_submitted_date = submitted_at
     workflow.save(update_fields=["business_case_submitted_date", "updated_at"])
 
-    def notify_area_head():
+    def notify_bpm():
         try:
-            send_next_stage_notification(submission, "area_head")
+            send_next_stage_notification(submission, "bpm")
         except Exception:
-            logger.exception("Failed to notify Area Head for %s", submission.migration_request_id)
+            logger.exception("Failed to notify BPM for %s", submission.migration_request_id)
 
-    transaction.on_commit(lambda: threading.Thread(target=notify_area_head, daemon=True).start())
+    transaction.on_commit(lambda: threading.Thread(target=notify_bpm, daemon=True).start())
     return Response(
         {
             "status": "success",

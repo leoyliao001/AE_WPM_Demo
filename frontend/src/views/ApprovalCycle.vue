@@ -150,7 +150,8 @@
                   </td>
                   <td>
                     <span class="ac-row-title">{{ stageNameFor(row) }}</span>
-                    <span class="ac-row-sub">Step {{ row.step }} of {{ totalStepsFor(row) }}</span>
+                    <span v-if="row.completed && row.projectApproval" class="ac-row-sub">PID: {{ row.projectApproval.filled }} / {{ row.projectApproval.count }}</span>
+                    <span v-else class="ac-row-sub">Step {{ row.step }} of {{ totalStepsFor(row) }}</span>
                   </td>
                   <td>
                     <span class="ac-tag" :class="row.slaBreached ? 'ac-tag-error' : 'ac-tag-neutral'">
@@ -181,14 +182,24 @@
       </section>
 
       <!-- ===================== VIEW 2 — REQUEST DETAILS ===================== -->
-      <section v-else class="ac-shell" aria-labelledby="ac-detail-title">
-        <nav class="ac-crumbs" aria-label="Breadcrumb">
+      <section v-else-if="detail" class="ac-shell" :class="{ 'ac-project': detail.projectApproval }" aria-labelledby="ac-detail-title">
+        <ProjectApprovalPanel v-if="detail.projectApproval" ref="projectPanel" :key="detail.id" :row="detail"
+          :stage="stageNameFor(detail)" :reload="reloadProjectApproval" @saved="replaceRow">
+          <template #review>
+            <router-link v-if="detail.actionable && detail.currentRole === 'bpm'" to="/test1">Open BPM Budget Review</router-link>
+            <router-link v-if="detail.actionable && ['elt', 'gsc_head'].includes(detail.currentRole)"
+              :to="{ path: `/approval-cycle/review/${detail.id}/${detail.currentRole}`, query: route.query }">
+              Review as {{ stageNameFor(detail) }}
+            </router-link>
+          </template>
+        </ProjectApprovalPanel>
+        <nav v-if="!detail.projectApproval" class="ac-crumbs" aria-label="Breadcrumb">
           <a href="#" @click.prevent="view = 'inbox'">Approvals</a>
           <span aria-hidden="true">/</span>
           <span class="ac-crumbs-current">{{ detail.id }}</span>
         </nav>
 
-        <div class="ac-detail-head">
+        <div v-if="!detail.projectApproval" class="ac-detail-head">
           <div>
             <h1 id="ac-detail-title" class="ac-title">{{ detail.title }}</h1>
             <p class="ac-subtitle">
@@ -283,266 +294,6 @@
           </aside>
         </div>
 
-        <div v-if="detail.businessCaseBlocked" class="ac-banner" role="alert">
-          <span class="ac-banner-mark" aria-hidden="true">!</span>
-          <div><strong>{{ businessCaseWarning(detail) }}</strong><p>Business Case must be reviewed and resubmitted before approval decisions can continue.</p></div>
-        </div>
-        <div v-if="detail.beyondBudget" class="ac-banner" role="status">
-          <span class="ac-banner-mark" aria-hidden="true">!</span>
-          <div>
-            <strong>Beyond budget — FBP approval is mandatory.</strong>
-            <p>
-              Annualised cost is {{ money(detail.transitionCost) }} above the approved area budget, so the
-              FBP Approve step in the chain below cannot be waived.
-            </p>
-          </div>
-        </div>
-
-        <div v-if="!['fpo_catalogue', 'gsc_site'].includes(detail.requestKind)" class="ac-detail-grid">
-          <div class="ac-detail-col">
-            <!-- Slot 1 — approval chain -->
-            <div class="ac-card">
-              <h2 class="ac-card-title">Approval chain — {{ detail.type }}</h2>
-              <p class="ac-card-sub">
-                Pre-requisite: {{ detail.prerequisite }} —
-                <span class="ac-met">met</span>
-              </p>
-
-              <ol class="ac-chain">
-                <li
-                  v-for="(step, i) in chainFor(detail)"
-                  :key="step.name"
-                  class="ac-chain-step"
-                  :class="`is-${step.state}`"
-                >
-                  <span
-                    class="ac-chain-line"
-                    :class="{ 'is-done': i > 0 && chainFor(detail)[i - 1].state === 'done' }"
-                    aria-hidden="true"
-                  ></span>
-                  <span class="ac-chain-dot">
-                    <template v-if="step.state === 'done'">✓</template>
-                    <template v-else>{{ i + 1 }}</template>
-                  </span>
-                  <span class="ac-chain-name">{{ step.name }}</span>
-                  <span class="ac-chain-meta">{{ step.meta }}</span>
-                </li>
-              </ol>
-            </div>
-
-            <!-- Slot 2 — business case -->
-            <div class="ac-card">
-              <h2 class="ac-card-title">Business case</h2>
-              <div class="ac-metrics">
-                <div v-for="m in detail.businessCase" :key="m.label" class="ac-metric">
-                  <span class="ac-metric-label">{{ m.label }}</span>
-                  <span class="ac-metric-value">{{ m.value }}</span>
-                  <span class="ac-metric-note">{{ m.note }}</span>
-                </div>
-              </div>
-              <p class="ac-case-text">{{ detail.rationale }}</p>
-              <p class="ac-doc">
-                <a
-                  v-if="detail.businessCaseDoc"
-                  class="ac-doc-link"
-                  :href="detail.businessCaseDoc.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <svg viewBox="0 0 20 20" aria-hidden="true">
-                    <path
-                      d="M11.5 2.5H5.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6.5l-4-4Z"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.4"
-                      stroke-linejoin="round"
-                    />
-                    <path d="M11.5 2.5v4h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                  </svg>
-                  {{ detail.businessCaseDoc.name }}
-                </a>
-                <span v-else class="ac-doc-empty">No business case document attached.</span>
-              </p>
-            </div>
-
-            <!-- Slot 3 — request details -->
-            <div class="ac-card">
-              <h2 class="ac-card-title">Opportunity summary</h2>
-              <dl class="ac-defs">
-                <div><dt>Project Name</dt><dd>{{ detail.title }}</dd></div>
-                <div><dt>Migration Type</dt><dd>{{ detail.type }}</dd></div>
-                <div><dt>Brief Description</dt><dd>{{ detail.briefDescription }}</dd></div>
-                <div><dt>Org Unit</dt><dd>{{ detail.orgUnit }}</dd></div>
-                <div><dt>Product</dt><dd>{{ detail.product }}</dd></div>
-                <div><dt>Function</dt><dd>{{ detail.functionName }}</dd></div>
-                <div><dt>Region</dt><dd>{{ detail.region }}</dd></div>
-                <div><dt>Migration Ambition</dt><dd>{{ detail.migrationAmbition }} FTE</dd></div>
-                <div><dt>No of PIDs to be released from Area</dt><dd>{{ detail.pidsReleased }}</dd></div>
-              </dl>
-            </div>
-
-            <!-- Slot 4 — attachments -->
-            <div class="ac-card">
-              <h2 class="ac-card-title">Intake Attachments</h2>
-              <div v-if="detail.attachments && detail.attachments.length" class="ac-attachments-list">
-                <a
-                  v-for="att in detail.attachments"
-                  :key="att.id"
-                  :href="att.url"
-                  class="ac-doc-link"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download
-                >
-                  <svg viewBox="0 0 20 20" aria-hidden="true" width="16" height="16">
-                    <path
-                      d="M11.5 2.5H5.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6.5l-4-4Z"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.4"
-                      stroke-linejoin="round"
-                    />
-                    <path d="M11.5 2.5v4h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                  </svg>
-                  <span>{{ att.name }}</span>
-                  <span v-if="att.size" class="ac-metric-note">({{ Math.round(att.size / 1024) }} KB)</span>
-                </a>
-              </div>
-              <p v-else class="ac-doc-empty">No intake attachments uploaded.</p>
-            </div>
-
-            <div class="ac-card">
-              <h2 class="ac-card-title">Activity</h2>
-              <ol class="ac-activity">
-                <li v-for="item in activityFor(detail)" :key="item.title" :class="`is-${item.state}`">
-                  <span class="ac-activity-dot" aria-hidden="true"></span>
-                  <p class="ac-activity-head">
-                    <strong>{{ item.title }}</strong>
-                    <span v-if="item.by"> — {{ item.by }}</span>
-                    <span v-if="item.at" class="ac-activity-at"> · {{ item.at }}</span>
-                  </p>
-                  <p v-if="item.note" class="ac-activity-note">{{ item.note }}</p>
-                </li>
-              </ol>
-            </div>
-          </div>
-
-          <aside class="ac-decision-col">
-            <div v-if="detail.businessCaseBlocked" class="ac-card ac-decision">
-              <h2 class="ac-card-title">Approval paused</h2>
-              <p class="ac-card-sub">Business Case must be reviewed and resubmitted. Previous approval statuses do not indicate completion of the current Business Case.</p>
-            </div>
-            <!-- Sequential phase: Area Head / PMO Review / BPM Review / FBP Approve -->
-            <div v-else-if="!isParallelPhase(detail)" class="ac-card ac-decision">
-              <h2 class="ac-card-title">Your decision</h2>
-              <p class="ac-card-sub">Step {{ detail.step }} of {{ totalStepsFor(detail) }} — {{ stageNameFor(detail) }}</p>
-
-              <template v-if="!detail.actionable">
-                <p class="ac-card-sub">
-                  {{ myEmail || 'Your account' }} is not listed as the <strong>{{ stageNameFor(detail) }}</strong> approver for this
-                  function/product in approval_input, so this stage isn't actionable from your account.
-                </p>
-              </template>
-              <template v-else>
-                <textarea
-                  v-model="comment"
-                  class="ac-textarea"
-                  rows="4"
-                  placeholder="Add a comment (required when rejecting or returning)"
-                  aria-label="Decision comment"
-                ></textarea>
-
-                <!-- BPM Review: budget call decides whether FBP Approve is required next -->
-                <template v-if="stageNameFor(detail) === 'BPM Review'">
-                  <label class="ac-select ac-budget-select">
-                    <span class="ac-select-label">Budget status</span>
-                    <select v-model="budgetChoice" aria-label="Select budget status">
-                      <option value="within">Within budget</option>
-                      <option value="beyond">Beyond budget</option>
-                    </select>
-                  </label>
-                  <p class="ac-card-sub">
-                    {{ budgetChoice === 'beyond' ? 'Beyond budget \u2192 routes to FBP Approve next.' : 'Within budget \u2192 routes straight to ELT & GSC Head.' }}
-                  </p>
-                  <button class="ac-btn ac-btn-primary ac-btn-block" type="button" @click="decideBpm()">
-                    Approve
-                  </button>
-                  <button class="ac-btn ac-btn-ghost ac-btn-block" type="button" @click="decide('returned')">
-                    Return for more information
-                  </button>
-                  <button class="ac-btn ac-btn-danger ac-btn-block" type="button" @click="decide('rejected')">
-                    Reject
-                  </button>
-                </template>
-
-                <!-- PMO Review -->
-                <template v-else-if="stageNameFor(detail) === 'PMO Review'">
-                  <button class="ac-btn ac-btn-primary ac-btn-block" type="button" @click="decide('approved')">
-                    Approve
-                  </button>
-                  <button class="ac-btn ac-btn-ghost ac-btn-block" type="button" @click="decide('returned')">
-                    Return for more information
-                  </button>
-                  <button class="ac-btn ac-btn-danger ac-btn-block" type="button" @click="decide('rejected')">
-                    Reject
-                  </button>
-                </template>
-
-                <!-- Area Head / FBP Approve / WPM Review: full decision panel -->
-                <template v-else>
-                  <button class="ac-btn ac-btn-primary ac-btn-block" type="button" @click="decide('approved')">
-                    Approve
-                  </button>
-                  <button v-if="stageNameFor(detail) !== 'Area Head'" class="ac-btn ac-btn-ghost ac-btn-block" type="button" @click="decide('returned')">
-                    Return for more information
-                  </button>
-                  <button class="ac-btn ac-btn-danger ac-btn-block" type="button" @click="decide('rejected')">
-                    Reject
-                  </button>
-                </template>
-              </template>
-
-              <p class="ac-card-sub">Next after you: {{ nextApproverFor(detail) }}</p>
-              <p v-if="decisionMessage" class="ac-decision-msg" role="status">{{ decisionMessage }}</p>
-            </div>
-
-            <!-- Parallel phase: ELT and GSC Head decide independently, neither waits on the other -->
-            <template v-else>
-              <div v-if="detail.completed" class="ac-card ac-decision">
-                <h2 class="ac-card-title">Fully approved</h2>
-                <p class="ac-card-sub">ELT and GSC Head have both signed off.</p>
-              </div>
-              <div v-for="role in ['elt', 'gscHead']" v-else :key="role" class="ac-card ac-decision">
-                <h2 class="ac-card-title">{{ role === 'elt' ? 'ELT decision' : 'GSC Head decision' }}</h2>
-                <p class="ac-card-sub">
-                  {{ detail.parallel[role] === 'pending' ? 'Waiting on this approver' : `Status: ${detail.parallel[role]}` }}
-                </p>
-                <template v-if="detail.parallel[role] === 'pending' && myRoleFor(detail, role)">
-                  <textarea
-                    v-model="parallelComment[role]"
-                    class="ac-textarea"
-                    rows="3"
-                    placeholder="Add a comment (required when rejecting or returning)"
-                    :aria-label="`${role} decision comment`"
-                  ></textarea>
-                  <button class="ac-btn ac-btn-primary ac-btn-block" type="button" @click="openFinalReview(role)">
-                    Approve
-                  </button>
-                  <button class="ac-btn ac-btn-ghost ac-btn-block" type="button" @click="decideParallel(role, 'returned')">
-                    Return for more information
-                  </button>
-                  <button class="ac-btn ac-btn-danger ac-btn-block" type="button" @click="decideParallel(role, 'rejected')">
-                    Reject
-                  </button>
-                </template>
-                <p v-else-if="detail.parallel[role] === 'pending'" class="ac-card-sub">
-                  You are not listed as this approver for this function/product.
-                </p>
-              </div>
-              <p v-if="decisionMessage" class="ac-decision-msg" role="status">{{ decisionMessage }}</p>
-            </template>
-          </aside>
-        </div>
       </section>
     </main>
 
@@ -552,7 +303,7 @@
         :class="{ 'is-active': view === 'inbox' }"
         type="button"
         :aria-pressed="view === 'inbox'"
-        @click="view = 'inbox'"
+        @click="showInbox"
       >
         Approval Inbox
       </button>
@@ -573,6 +324,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
+import ProjectApprovalPanel from '../components/ProjectApprovalPanel.vue'
 import { regionAreaMapping } from '../data/regionAreaMapping.js'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
@@ -636,8 +388,6 @@ const selected = ref(new Set())
 const comment = ref('')
 const fpoSubmitting = ref(false)
 const gscSubmitting = ref(false)
-const budgetChoice = ref('within')
-const parallelComment = ref({ elt: '', gscHead: '' })
 const decisionMessage = ref('')
 
 const tabs = computed(() => [
@@ -650,11 +400,7 @@ const tabs = computed(() => [
 const typeOptions = ['All types', '1:1 Migration', 'Co-location', 'New business', 'FPO Catalogue', 'GSC Site']
 const budgetOptions = ['Any budget status', 'Pending', 'Within budget', 'Beyond budget']
 
-// Approval flow is the same shape for every migration type: three sequential
-// roles, an optional FBP Approve gate for beyond-budget requests, then WPM
-// Review, followed by ELT and GSC Head approvals in parallel.
-const SEQUENTIAL_STEPS = ['Area Head', 'PMO Review', 'BPM Review']
-const PARALLEL_STEPS = ['ELT', 'GSC Head-1']
+const finalName = (role) => role === 'elt' ? 'ELT' : 'GSC Head-1'
 
 const PREREQUISITES = {
   '1:1 Migration': 'Opportunity Assessment (≥ 1 FTE)',
@@ -662,14 +408,7 @@ const PREREQUISITES = {
   'New business': 'Opportunity Assessment'
 }
 
-const stepsFor = (beyondBudget) =>
-  beyondBudget ? [...SEQUENTIAL_STEPS, 'FBP Approve', 'WPM Review', ...PARALLEL_STEPS] : [...SEQUENTIAL_STEPS, 'WPM Review', ...PARALLEL_STEPS]
-
-const sequentialLength = (beyondBudget) => (beyondBudget ? 5 : 4)
-
-const totalStepsFor = (row) => ['fpo_catalogue', 'gsc_site'].includes(row.requestKind) ? 1 : stepsFor(row.beyondBudget).length
-
-const isParallelPhase = (row) => row.step > sequentialLength(row.beyondBudget)
+const totalStepsFor = (row) => ['fpo_catalogue', 'gsc_site'].includes(row.requestKind) ? 1 : row.totalSteps
 const businessCaseWarning = (row) => row.businessCaseStatus === 'needs_review'
   ? 'Business Case needs review.'
   : 'Business Case is not currently submitted for approval.'
@@ -677,77 +416,11 @@ const businessCaseWarning = (row) => row.businessCaseStatus === 'needs_review'
 const stageNameFor = (row) => {
   if (row.requestKind === 'fpo_catalogue') return 'FPO Review'
   if (row.requestKind === 'gsc_site') return 'Migration Manager'
-  const seqLen = sequentialLength(row.beyondBudget)
-  if (row.step <= seqLen) return stepsFor(row.beyondBudget)[row.step - 1]
-  return 'ELT & GSC Head'
+  if (row.businessCaseBlocked) return 'Business Case'
+  if (row.currentRole === 'bpm') return 'BPM Budget Review'
+  if (row.completed) return 'Approved'
+  return row.currentRole ? finalName(row.currentRole) : 'Approval approach'
 }
-
-const chainFor = (row) => {
-  const steps = stepsFor(row.beyondBudget)
-  const seqLen = sequentialLength(row.beyondBudget)
-  return steps.map((name, i) => {
-    if (row.businessCaseBlocked) return { name, state: 'todo', meta: 'Paused · Business Case must be reviewed and resubmitted' }
-    const n = i + 1
-    if (n <= seqLen) {
-      if (n < row.step) return { name, state: 'done', meta: 'Approved' }
-      if (n === row.step) return { name, state: 'current', meta: 'You · pending' }
-      return { name, state: 'todo', meta: 'Not started' }
-    }
-    const key = name === 'ELT' ? 'elt' : 'gscHead'
-    const status = row.parallel?.[key] ?? 'pending'
-    if (row.step <= seqLen) return { name, state: 'todo', meta: 'Runs in parallel once BPM/FBP is done' }
-    if (status === 'pending') return { name, state: 'current', meta: 'You · pending (parallel)' }
-    if (status === 'approved') return { name, state: 'done', meta: 'Approved' }
-    return { name, state: 'todo', meta: status.charAt(0).toUpperCase() + status.slice(1) }
-  })
-}
-
-const nextApproverFor = (row) => {
-  const chain = chainFor(row)
-  const todo = chain.find((s) => s.state === 'todo')
-  if (todo) return todo.name
-  const current = chain.filter((s) => s.state === 'current').map((s) => s.name)
-  if (current.length) return current.join(' & ')
-  return 'Final sign-off complete'
-}
-
-const activityFor = (row) => {
-  const chain = chainFor(row)
-  return chain.map((s, i) => {
-    const role = approvalRoleForStep(s.name)
-    const decision = row.decisions?.[role] || {}
-    const responsible = (row.responsibleApprovers?.[role] || []).join(', ') || 'Not configured in Input for Approval'
-    if (s.state === 'done') {
-      return {
-        title: `${s.name} ${decision.status || 'approved'}`,
-        by: decision.approvedBy || responsible,
-        at: formatDateTime(decision.date),
-        note: decision.comment || `Responsible: ${responsible}`,
-        state: 'done'
-      }
-    }
-    if (s.state === 'current') {
-      return {
-        title: `Waiting for ${s.name}`,
-        by: responsible,
-        at: '',
-        note: `${row.waitingDetail} · Responsible: ${responsible}`,
-        state: 'current'
-      }
-    }
-    return { title: s.name, at: '', note: `${s.meta || 'Not started'} · Responsible: ${responsible}`, state: 'todo' }
-  })
-}
-
-const approvalRoleForStep = (step) => ({
-  'Area Head': 'area_head',
-  'PMO Review': 'pmo',
-  'BPM Review': 'bpm',
-  'FBP Approve': 'fbp',
-  'WPM Review': 'wpm',
-  ELT: 'elt',
-  'GSC Head-1': 'gsc_head'
-}[step] || '')
 
 function money(value) {
   return `USD ${value.toLocaleString('en-US')}`
@@ -772,12 +445,6 @@ const formatDate = (value) => {
   const parsed = new Date(value)
   if (!value || Number.isNaN(parsed.getTime())) return String(value || '—')
   return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-}
-
-const formatDateTime = (value) => {
-  const parsed = new Date(value)
-  if (!value || Number.isNaN(parsed.getTime())) return ''
-  return parsed.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 const first = (value) => (Array.isArray(value) ? value[0] : value) || ''
@@ -816,16 +483,13 @@ const formatDueDate = (value) => value.toLocaleDateString('en-GB', {
 
 const activeApprovalRoles = (row) => {
   if (row.currentRole) return [row.currentRole]
-  return ['elt', 'gsc_head'].filter((role) => row.parallel?.[role === 'gsc_head' ? 'gscHead' : role] === 'pending')
+  return []
 }
 
 const stageStartFor = (row, role) => {
-  if (role === 'area_head') return row.businessCaseSubmittedAt
-  if (role === 'pmo') return row.decisions.area_head?.date
-  if (role === 'bpm') return row.decisions.pmo?.date
-  if (role === 'fbp') return row.decisions.bpm?.date
-  if (role === 'wpm') return row.decisions[row.beyondBudget ? 'fbp' : 'bpm']?.date
-  return row.decisions.wpm?.date
+  if (role === 'bpm') return row.businessCaseSubmittedAt
+  if (row.finalOrder?.[1] === role) return row.decisions[row.finalOrder[0]]?.date
+  return row.projectApproval?.sentAt || row.decisions.bpm?.date
 }
 
 const approvalTimeline = (row) => {
@@ -836,7 +500,7 @@ const approvalTimeline = (row) => {
   const roles = activeApprovalRoles(row)
   const timelines = roles.map((role) => {
     const start = stageStartFor(row, role)
-    const allowedDays = role === 'pmo' ? 1 : 2
+    const allowedDays = 2
     if (!start) return null
     const elapsed = businessDaysElapsed(start)
     const dueDate = addBusinessDays(start, allowedDays)
@@ -870,7 +534,6 @@ const budgetTagClass = (row) => ({
 }[row.budgetStatus] || 'ac-tag-neutral')
 
 // GSC_ROLE_KEY -> template parallel key, used to check access for the ELT/GSC Head cards.
-const myRoleFor = (row, role) => (row?.myRoles || []).includes(role === 'gscHead' ? 'gsc_head' : 'elt')
 
 // Server already computed step/beyondBudget/parallel/myRoles/actionable; this only
 // shapes the fields the template's business-case & summary sections read.
@@ -972,15 +635,21 @@ const toRow = (r) => {
     }
   }
   const fte = Number.parseFloat(r.fte_number) || 0
-  const annualSaving = Math.round(fte * 44000) || 1
-  const transitionCost = Math.round(fte * 12000)
+  const metrics = r.caseMetrics || {}
+  const cost = (value) => value == null ? '—' : money(Number(value))
   const type = normaliseType(r.migration_type_value || r.migration_type)
   const row = {
     id: r.migration_request_id,
+    projectId: r.projectId,
+    finalOrder: r.finalOrder || [],
+    projectApproval: r.projectApproval,
+    transferEvidence: r.transferEvidence,
     title: r.project_name || r.migration_request_id,
     type,
     requester: r.requestor || 'Unknown requester',
     area: first(r.areas) || r.region || '—',
+    areas: r.areas || [],
+    countries: r.countries || [],
     region: r.region || '—',
     fte,
     scope: r.proposed_scope || r.function_name || '—',
@@ -1005,8 +674,6 @@ const toRow = (r) => {
     waitingDetail: '',
     slaBreached: false,
     submitted: formatDate(r.requested_date),
-    annualSaving,
-    transitionCost,
     prerequisite: PREREQUISITES[type] ?? PREREQUISITES['1:1 Migration'],
     briefDescription: r.proposed_scope || '—',
     orgUnit: [r.region, first(r.areas)].filter(Boolean).join(' / ') || '—',
@@ -1016,16 +683,16 @@ const toRow = (r) => {
     migrationAmbition: fte,
     pidsReleased: Math.round(fte),
     businessCase: [
-      { label: 'Annualised saving', value: money(annualSaving), note: 'Net of GSC delivery cost' },
-      { label: 'Transition cost', value: money(transitionCost), note: 'One-off, incl. knowledge transfer' },
+      { label: 'Annualised saving', value: cost(metrics.annualGrossBenefit), note: 'Net of GSC delivery cost' },
+      { label: 'Transition cost', value: cost(metrics.adjustedOneTimeCost), note: 'Adjusted one-time cost' },
       {
         label: 'Payback',
-        value: `${Math.max(1, Math.round((transitionCost / annualSaving) * 12))} months`,
+        value: metrics.paybackMonths == null ? '—' : `${metrics.paybackMonths} months`,
         note: 'From go-live'
       },
       { label: 'FTE released', value: `${fte.toFixed(1)} FTE`, note: 'Sending entity' }
     ],
-    rationale: `${r.proposed_scope || 'This request'} moves to GSC under a ${type.toLowerCase()} model. Process maps, SOPs and quality gates are signed off by the sending entity; ramp-up is phased to protect customer service levels.`,
+    rationale: r.caseRationale || '',
     status: r.status || ''
   }
   const timeline = approvalTimeline(row)
@@ -1063,17 +730,25 @@ function groupFpoBatches(mappedRows) {
 
 const rows = ref([])
 const detail = ref(null)
-const myEmail = ref('')
+const projectPanel = ref(null)
+function showInbox() {
+  if (!projectPanel.value || projectPanel.value.canLeave()) view.value = 'inbox'
+}
+
+async function reloadProjectApproval(id) {
+  const scope = isAdminHistory.value ? 'all' : 'mine'
+  const { data } = await axios.get(`/api/approval-cycle/queue/?scope=${scope}`)
+  const row = data.rows.find(item => item.projectApproval && item.migration_request_id === id)
+  if (!row) throw new Error('This project is no longer available in your approval queue.')
+  replaceRow(row)
+}
 useTopbarNotice(computed(() => {
   const current = detail.value
   if (route.query.from !== 'toll-gates' || view.value !== 'details' || !current || loading.value) return null
   const blockers = current.businessCaseBlocked
     ? [{ key: 'business-case', message: `${businessCaseWarning(current)} Business Case must be reviewed and resubmitted before approval decisions can continue.` }]
     : []
-  const warnings = current.beyondBudget
-    ? [{ key: 'budget', message: `Beyond budget: annualised cost is ${money(current.transitionCost)} above the approved area budget. FBP approval is mandatory and cannot be waived.` }]
-    : []
-  return blockers.length || warnings.length ? { heading: 'Approvals need attention', blockers, warnings } : null
+  return blockers.length ? { heading: 'Approvals need attention', blockers } : null
 }))
 
 async function loadQueue() {
@@ -1082,7 +757,6 @@ async function loadQueue() {
   try {
     const scope = isAdminHistory.value ? 'all' : 'mine'
     const { data } = await axios.get(`/api/approval-cycle/queue/?scope=${scope}`)
-    myEmail.value = data?.email || ''
     const mapped = groupFpoBatches((data?.rows || []).filter((r) => r.migration_request_id).map(toRow))
     const requestId = String(route.query.request || '')
     const projectRows = requestId
@@ -1126,7 +800,12 @@ const filteredRows = computed(() => {
   })
 })
 
-const waitingRows = computed(() => rows.value.filter((row) => row.actionable && !row.completed))
+const needsAction = (row) => {
+  if (row.businessCaseBlocked) return false
+  if (row.completed) return row.projectApproval?.canUpdate && row.projectApproval.filled < row.projectApproval.count
+  return row.actionable || (row.projectApproval?.canRoute && !row.currentRole)
+}
+const waitingRows = computed(() => rows.value.filter(needsAction))
 const delegatedRows = computed(() => rows.value.filter((row) => row.myRoles.length > 0 || row.approvedByMe))
 const submittedRows = computed(() => rows.value.filter((row) => row.submittedByMe))
 const completedRows = computed(() => rows.value.filter(
@@ -1145,7 +824,7 @@ const queueSummary = computed(() => isAdminHistory.value
 const tabFilteredRows = computed(() => {
   if (route.query.request) return filteredRows.value
   if (isAdminHistory.value) return filteredRows.value
-  if (activeTab.value === 'waiting') return filteredRows.value.filter((row) => row.actionable && !row.completed)
+  if (activeTab.value === 'waiting') return filteredRows.value.filter(needsAction)
   if (activeTab.value === 'delegated') return filteredRows.value.filter((row) => row.myRoles.length > 0 || row.approvedByMe)
   if (activeTab.value === 'submitted') return filteredRows.value.filter((row) => row.submittedByMe)
   if (activeTab.value === 'completed') {
@@ -1188,17 +867,7 @@ function openDetails(row) {
   detail.value = row
   comment.value = ''
   decisionMessage.value = ''
-  budgetChoice.value = row.budgetStatus === 'beyond' ? 'beyond' : 'within'
-  parallelComment.value = { elt: '', gscHead: '' }
   view.value = 'details'
-}
-
-function openFinalReview(role) {
-  const backendRole = role === 'gscHead' ? 'gsc_head' : role
-  router.push({
-    path: `/approval-cycle/review/${detail.value.id}/${backendRole}`,
-    query: route.query
-  })
 }
 
 function approveSelected() {
@@ -1305,81 +974,13 @@ async function submitGscDecision(action) {
 
 // Posts a decision to the backend, which re-checks approval_input access server-side,
 // then swaps in the fresh row it returns so step/parallel/actionable stay in sync.
-async function postDecision(role, action, commentText, extra = {}) {
-  if (detail.value?.businessCaseBlocked) {
-    decisionMessage.value = 'Business Case must be reviewed and resubmitted.'
-    return { ok: false }
-  }
-  try {
-    const { data } = await axios.post('/api/approval-cycle/decision/', {
-      migration_request_id: detail.value.id,
-      role,
-      action,
-      comment: commentText,
-      ...extra
-    })
-    const updated = toRow(data.row)
-    const idx = rows.value.findIndex((r) => r.id === updated.id)
-    if (idx !== -1) rows.value[idx] = updated
-    detail.value = updated
-    return { ok: true }
-  } catch (e) {
-    decisionMessage.value = e?.response?.data?.error || 'Unable to record decision.'
-    return { ok: false }
-  }
+function replaceRow(source) {
+  const updated = toRow(source)
+  const idx = rows.value.findIndex((r) => r.id === updated.id)
+  if (idx !== -1) rows.value[idx] = updated
+  if (detail.value?.id === updated.id) detail.value = updated
 }
 
-const STAGE_ROLE_KEY = {
-  'Area Head': 'area_head',
-  'PMO Review': 'pmo',
-  'BPM Review': 'bpm',
-  'FBP Approve': 'fbp',
-  'WPM Review': 'wpm'
-}
-
-async function decide(action) {
-  if (action !== 'approved' && !comment.value.trim()) {
-    decisionMessage.value = 'A comment is required for this action.'
-    return
-  }
-  const role = STAGE_ROLE_KEY[stageNameFor(detail.value)]
-  const id = detail.value.id
-  const { ok } = await postDecision(role, action, comment.value)
-  if (ok) {
-    decisionMessage.value = `${id} ${action}.`
-    comment.value = ''
-  }
-}
-
-async function decideBpm() {
-  const id = detail.value.id
-  const { ok } = await postDecision('bpm', 'approved', comment.value, { budget_status: budgetChoice.value })
-  if (ok) {
-    decisionMessage.value = `${id} approved — ${
-      budgetChoice.value === 'beyond' ? 'beyond budget, routed to FBP Approve.' : 'within budget, routed to ELT & GSC Head.'
-    }`
-    comment.value = ''
-  }
-}
-
-async function decideParallel(role, action) {
-  if (action !== 'approved' && !parallelComment.value[role].trim()) {
-    decisionMessage.value = 'A comment is required for this action.'
-    return
-  }
-  const backendRole = role === 'gscHead' ? 'gsc_head' : 'elt'
-  const roleLabel = role === 'elt' ? 'ELT' : 'GSC Head'
-  const id = detail.value.id
-  const { ok } = await postDecision(backendRole, action, parallelComment.value[role])
-  if (ok) {
-    const other = role === 'elt' ? detail.value.parallel.gscHead : detail.value.parallel.elt
-    decisionMessage.value =
-      detail.value.completed && !detail.value.businessCaseBlocked && action === 'approved' && other === 'approved'
-        ? `${id} fully approved — ELT and GSC Head have both signed off.`
-        : `${id}: ${roleLabel} ${action}.`
-    parallelComment.value[role] = ''
-  }
-}
 </script>
 
 <style scoped>
@@ -1401,6 +1002,7 @@ async function decideParallel(role, action) {
 
 /* ---------- layout ---------- */
 .ac-main {
+  box-sizing: border-box;
   flex: 1;
   padding: 14px 24px 40px;
   width: 100%;
@@ -1411,6 +1013,14 @@ async function decideParallel(role, action) {
   max-width: 1400px;
   width: 100%;
 }
+
+.ac-shell.ac-project { max-width: none; }
+.ac-project :is(h1, h2) { font-family: 'Maersk Headline', Arial, sans-serif; }
+.ac-project .ac-card { box-shadow: none; border-radius: 8px; }
+.ac-project .ac-chain-step { min-width: 96px; }
+.ac-project .ac-btn-primary { background: #00243d; border-color: #00243d; }
+.ac-project .ac-btn-primary:hover { background: #003d6d; }
+.ac-project :focus-visible { outline: 3px solid #b5e0f5; outline-offset: 2px; }
 
 .ac-back {
   color: var(--ac-blue);

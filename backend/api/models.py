@@ -1065,6 +1065,25 @@ class MigrationTeam(models.Model):
         return f"{self.role} <{self.email}>"
 
 
+class ApprovalEvidence(models.Model):
+    project = models.ForeignKey(MigrationIntakeSubmission, on_delete=models.CASCADE)
+    filename = models.CharField(max_length=255)
+    content = models.BinaryField()
+    uploaded_by = models.CharField(max_length=255)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        abstract = True
+
+
+class BudgetTransferEvidence(ApprovalEvidence):
+    pass
+
+
+class ManualEmailEvidence(ApprovalEvidence):
+    pass
+
+
 class ApprovalWorkflow(models.Model):
     """Approval Workflow statuses — synced automatically; UI is read-only."""
 
@@ -1080,6 +1099,7 @@ class ApprovalWorkflow(models.Model):
     pmo_status = models.CharField(max_length=64, blank=True, default="")
     pmo_approved_by = models.CharField(max_length=255, blank=True, default="")
     bpm_budget_status = models.CharField(max_length=64, blank=True, default="")
+    project_approval = models.JSONField(default=dict, blank=True)
     bpm_status = models.CharField(max_length=64, blank=True, default="")
     bpm_comment = models.TextField(blank=True, default="")
     bpm_review_date = models.DateTimeField(null=True, blank=True)
