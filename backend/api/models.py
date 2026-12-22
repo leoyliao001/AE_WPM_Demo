@@ -10,6 +10,7 @@ class MigrationIntakeSubmission(models.Model):
     status = models.CharField(max_length=32, default="new")
 
     project_name = models.CharField(max_length=255)
+    program = models.CharField(max_length=255, null=True, blank=True)
     migration_type = models.CharField(max_length=128)
     migration_type_value = models.CharField(max_length=64)
     region = models.CharField(max_length=16)

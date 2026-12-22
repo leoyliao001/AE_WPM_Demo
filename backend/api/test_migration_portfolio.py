@@ -13,6 +13,68 @@ from api.models import (
 from api.services.migration_dashboard import build_dashboard_summary, serialize_project_overview
 
 
+class LeadershipHealthTests(TestCase):
+    url = "/api/migration-dashboard/health/"
+
+    def test_requires_sign_in(self):
+        self.assertEqual(self.client.get(self.url).status_code, 401)
+
+    def test_returns_visible_intake_projects_and_saved_stakeholder_roles(self):
+        project = MigrationIntakeSubmission.objects.create(
+            migration_request_id="HEALTH-VISIBLE",
+            requestor="requestor@example.com",
+            project_name="Migration One",
+            program="  Shared Program  ",
+            products=["Ocean", "Air"],
+            region="APA",
+            areas=["SEA", "NEA"],
+            fte_number="12",
+            target_start_date="2027-01-01",
+            target_end_date="2027-10-31",
+        )
+        MigrationIntakeSubmission.objects.create(
+            migration_request_id="HEALTH-HIDDEN",
+            requestor="someone-else@example.com",
+            project_name="Hidden project",
+            program="Hidden Program",
+        )
+        MigrationIntakeSubmission.objects.create(
+            migration_request_id="HEALTH-LEGACY",
+            requestor=project.requestor,
+            project_name="Legacy Project",
+            program=" ",
+        )
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        focal = MigrationTeam.objects.create(role="Wpm_Focal", email="focal@example.com")
+        StakeholderRegistration.objects.create(
+            project=project,
+            team_members=[
+                {"id": "gpl", "email": "gpl@example.com", "fullName": "Project GPL"},
+                {"id": "gsc1", "email": "gsc1@example.com", "fullName": "GSC Lead One"},
+                {"id": "gsc2", "email": "gsc2@example.com", "fullName": "GSC Lead Two"},
+            ],
+            assignments={
+                "gpl": {"personIds": ["gpl"]},
+                "gsc_leaders": {"personIds": ["gsc1", "gsc2"]},
+                "wpm_focals": {"personIds": [f"migration-team-{focal.pk}"]},
+                "migration_manager": {"personIds": [f"migration-team-{manager.pk}"]},
+            },
+        )
+
+        response = self.client.get(self.url, HTTP_X_USER_EMAIL=project.requestor)
+        self.assertEqual(response.status_code, 200)
+        projects = {row["program"]: row for row in response.json()["projects"]}
+        self.assertEqual(set(projects), {"Shared Program", "Legacy Project"})
+        self.assertEqual(projects["Legacy Project"]["manager"], [])
+        row = projects["Shared Program"]
+        self.assertEqual((row["products"], row["region"], row["areas"]), (["Ocean", "Air"], "APA", ["SEA", "NEA"]))
+        self.assertEqual((row["fte"], row["targetStartDate"], row["targetEndDate"]), (12, "2027-01-01", "2027-10-31"))
+        self.assertEqual(row["gpl"], [{"email": "gpl@example.com", "name": "Project GPL"}])
+        self.assertEqual([person["email"] for person in row["gscLead"]], ["gsc1@example.com", "gsc2@example.com"])
+        self.assertEqual(row["wpmFocal"][0]["email"], focal.email)
+        self.assertEqual(row["manager"][0]["email"], manager.email)
+
+
 class MigrationPortfolioOverviewTests(TestCase):
     def test_dashboard_summary_handles_project_with_resource_record(self):
         project = MigrationIntakeSubmission.objects.create(

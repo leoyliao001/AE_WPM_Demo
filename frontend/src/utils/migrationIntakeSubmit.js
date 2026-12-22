@@ -155,6 +155,8 @@ export const buildSubmissionPreview = ({
 
     projectName: form.projectName.trim(),
 
+    program: form.program?.trim() || form.projectName.trim(),
+
     migrationType: resolveMigrationTypeLabel(form.migrationType, migrationTypes),
 
     migrationTypeValue: form.migrationType,
@@ -246,6 +248,8 @@ export const previewSections = (preview) => [
     items: [
 
       { label: 'Project name', value: preview.projectName },
+
+      { label: 'Program', value: preview.program },
 
       { label: 'Migration type', value: preview.migrationType },
 

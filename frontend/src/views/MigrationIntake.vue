@@ -56,15 +56,25 @@
           </div>
 
           <div class="section-body">
-            <mc-input
-              ref="projectNameRef"
-              class="field-required"
-              label="Project name"
-              placeholder="Enter project name"
-              :value="form.projectName"
-              width="full-width"
-              @input="onTextInput('projectName', $event)"
-            />
+            <div class="field-row field-row--two">
+              <mc-input
+                ref="projectNameRef"
+                class="field-required"
+                label="Project name"
+                placeholder="Enter project name"
+                :value="form.projectName"
+                width="full-width"
+                @input="onTextInput('projectName', $event)"
+              />
+              <mc-input
+                label="Program"
+                placeholder="Defaults to project name if left blank"
+                :value="form.program"
+                maxlength="255"
+                width="full-width"
+                @input="onTextInput('program', $event)"
+              />
+            </div>
 
             <div class="field-row field-row--two">
               <mc-select
@@ -854,6 +864,7 @@ const submissionPreview = ref(null)
 
 const form = reactive({
   projectName: '',
+  program: '',
   migrationType: '',
   region: '',
   areas: [],
@@ -1308,6 +1319,7 @@ const loadDraft = () => {
     const saved = JSON.parse(raw)
     Object.assign(form, {
       projectName: saved.projectName ?? '',
+      program: saved.program ?? '',
       migrationType: saved.migrationType ?? '',
       region: regions.includes(saved.region) ? saved.region : '',
       areas: [],

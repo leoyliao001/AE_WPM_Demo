@@ -63,7 +63,47 @@
         <p>{{ manual.by }} · {{ new Date(manual.at).toLocaleString('en-GB') }}</p>
         <mc-button v-if="state.canRoute" variant="outlined" :label="`Download ${manual.filename}`" @click="downloadEvidence(manual)" />
       </div>
+      <div v-if="isSuperAdmin || (pidReady && state.canUpdate)">
+        <mc-button :disabled="!canUpdate" :appearance="existing ? 'primary' : 'neutral'" :variant="existing ? 'filled' : 'outlined'"
+          label="Update PID" @click="openUpdate" />
+        <p v-if="pid.rtm">RTM: {{ pid.rtm }}</p>
+      </div>
     </div>
+    <mc-dialog :open="updateOpen" heading="Update PID Numbers" dimension="large"
+      :showclosebutton="!busy" hasfooterslot @closing="closeUpdate">
+      <p v-if="session.error.value" role="alert">{{ session.error.value }}</p>
+      <p v-else-if="session.canEdit.value" role="status">Editing · {{ Math.floor(session.remaining.value / 60) }}:{{ String(session.remaining.value % 60).padStart(2, '0') }} remaining</p>
+      <p>{{ pid.request || row.id }} · {{ state.count }} FTEs</p>
+      <mc-input class="rtm" :label="`RTM Request Number ${pid.request ? '(optional)' : '(required)'}`"
+        placeholder="Enter RTM Request Number" maxlength="100" fit="medium" :value.prop="rtm" :disabled="readOnly"
+        @input="rtm = $event.target.value.trim(); formDirty = true" />
+      <div class="actions update-actions">
+        <mc-button variant="outlined" appearance="neutral" label="Download Template" @click="templateCsv" />
+        <mc-button variant="outlined" appearance="neutral" label="Upload Completed Template" :disabled="readOnly" @click="upload.click()" />
+        <input ref="upload" hidden type="file" accept=".csv" @change="readTemplate">
+      </div>
+      <div class="positions">
+        <table>
+          <thead><tr><th scope="col">FTE</th><th scope="col">JL</th><th scope="col">PID Number</th></tr></thead>
+          <tbody>
+            <tr v-for="(level, index) in state.levels" :key="index">
+              <td>{{ index + 1 }}</td><td>{{ level }}</td>
+              <td>
+                <mc-input hiddenlabel :label="`PID for FTE ${index + 1}`" placeholder="PID Number" maxlength="100" fit="small"
+                  :value.prop="numbers[index]" :disabled="readOnly"
+                  @input="numbers[index] = $event.target.value.trim(); formDirty = true" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>You can save partial updates. Every position needs a unique PID to secure Approvals.</p>
+      <mc-notification v-if="error" appearance="error" :body="error" role="alert" />
+      <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel"
+        :disabled="busy" @click="closeUpdate" />
+      <mc-button slot="primaryAction" appearance="primary" label="Submit"
+        :disabled="readOnly || (!pid.request && !rtm)" @click="save('update')" />
+    </mc-dialog>
     <mc-dialog :open="confirmingApproach" :heading="`${approvalActionLabel}?`" dimension="small"
       :showclosebutton="!busy" hasfooterslot @closing="closeApprovalConfirmation">
       <p><strong>{{ approaches[first] }}</strong></p>
@@ -141,9 +181,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { fetchMyAttributesAccess } from '../utils/attributesAccess.js'
-import { downloadApprovalEvidence } from '../utils/budgetReview.js'
+import { downloadApprovalEvidence, exportCsv } from '../utils/budgetReview.js'
+import { read, utils } from 'xlsx'
 import ProjectEditSessionBar from './ProjectEditSessionBar.vue'
 import ProjectApprovalSummary from './ProjectApprovalSummary.vue'
 import PidCreationRequestDialog from './PidCreationRequestDialog.vue'
@@ -152,6 +193,7 @@ import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import '@maersk-global/mds-components-core/mc-tag'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-dialog'
+import '@maersk-global/mds-components-core/mc-input'
 import '@maersk-global/mds-components-core/mc-notification'
 import '@maersk-global/mds-components-core/mc-step-indicator'
 
@@ -207,7 +249,7 @@ const message = computed(() => {
   if (!row.completed) return `Responsible: ${row.responsibleApprovers[row.currentRole]?.join(', ') || 'Not assigned'}`
   if (!state.value.count) return 'Confirm the final FTE and lock the job levels in Scope Statement.'
   if (secured.value) return 'The approval chain and PID updates are complete.'
-  return 'The Migration Manager or a Super Admin can request PID creation.'
+  return 'The Migration Manager or a Super Admin can request and update PIDs. BPM reviewers can also update PIDs.'
 })
 
 async function downloadEvidence(evidence) {
@@ -218,12 +260,46 @@ const mode = ref('')
 const busy = ref(false)
 const error = ref('')
 const success = ref('')
+const updateOpen = ref(false)
+const rtm = ref('')
+const numbers = ref([])
+const upload = ref(null)
+function templateCsv() {
+  exportCsv(`${props.row.id}-PID.csv`, [['FTE No', 'JL', 'PID Number'],
+    ...state.value.levels.map((level, i) => [i + 1, level, numbers.value[i]])])
+}
+async function readTemplate(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (!file) return
+  const current = numbers.value
+  try {
+    if (file.size > 1024 * 1024) throw new Error('Use a CSV smaller than 1 MB.')
+    const csv = await file.text()
+    if (!/^"?FTE No"?,"?JL"?,"?PID Number"?\r?\n/.test(csv)) throw new Error('Use the downloaded CSV template.')
+    const book = read(csv, { type: 'string', raw: true, FS: ',' })
+    const [, ...rows] = utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, defval: '', blankrows: false })
+    const values = rows.map(row => String(row[2] ?? '').trim())
+    if (rows.length !== state.value.count || rows.some(([n, level, ...rest], i) =>
+      Number(n) !== i + 1 || level !== state.value.levels[i] || rest.length > 1) ||
+      values.some((v, i) => v.length > 100 || (!v && current[i]))) {
+      throw new Error('Check the row count, FTE order, job levels and existing PID numbers.')
+    }
+    if (mode.value !== 'update' || numbers.value !== current || readOnly.value) return
+    numbers.value = values
+    formDirty.value = true
+    error.value = ''
+  } catch (e) {
+    error.value = e.message || 'Unable to read CSV.'
+  }
+}
 const formDirty = ref(false)
 const dirty = computed(() => !!first.value || formDirty.value)
 const session = useArtefactEditSession('approvals', {
   project: computed(() => props.row.projectId), reload, dirty, pending: busy,
   eligible: () => (choose.value && state.value.canRoute) || state.value.canCancelApproach ||
-    (state.value.canRequest && state.value.count > 0),
+    (state.value.canRequest && state.value.count > 0) ||
+    (props.row.completed && state.value.count > 0 && state.value.canUpdate),
 })
 const readOnly = computed(() => !session.canEdit.value || session.busy.value)
 const canChangeApproach = computed(() => choose.value && state.value.canRoute && !lockedApproach.value && !readOnly.value)
@@ -254,6 +330,7 @@ const requestHint = computed(() => {
   return ''
 })
 const canRequest = computed(() => !!requestSite.value && state.value.count > 0 && state.value.canRequest && !existing.value && !readOnly.value)
+const canUpdate = computed(() => pidReady.value && state.value.canUpdate && !readOnly.value)
 const { canLeave } = useUnsavedChanges(dirty, session.busy)
 defineExpose({ canLeave })
 
@@ -307,6 +384,29 @@ function openRequestDetails() {
   error.value = success.value = ''
 }
 
+function openUpdate() {
+  if (!canUpdate.value) return
+  mode.value = 'update'
+  error.value = success.value = ''
+  rtm.value = pid.value.rtm || ''
+  numbers.value = state.value.levels.map((_, index) => pid.value.numbers?.[index] || '')
+  updateOpen.value = true
+}
+
+async function closeUpdate() {
+  if (busy.value || mode.value !== 'update') return
+  if (!canLeave()) {
+    // mc-dialog has already closed itself; reopen it to keep the unsaved edits visible.
+    updateOpen.value = false
+    await nextTick()
+    updateOpen.value = true
+    return
+  }
+  updateOpen.value = false
+  formDirty.value = false
+  mode.value = error.value = success.value = ''
+}
+
 function close() {
   if (!canLeave()) return
   formDirty.value = false
@@ -319,9 +419,11 @@ async function save(action, requestFields) {
   if (action === 'request' && (!pidReady.value || props.row.businessCaseBlocked)) return
   if (action === 'cancel_approach' && !canCancelApproach.value) return
   if (action === 'send' && (!confirmingApproach.value || !canConfirmApproach.value)) return
+  if (action === 'update' && (!canUpdate.value || mode.value !== 'update')) return
   busy.value = true
   error.value = success.value = ''
-  const fields = action === 'send' ? { first: first.value } : requestFields || {}
+  const fields = action === 'send' ? { first: first.value }
+    : action === 'update' ? { numbers: [...numbers.value], rtm: rtm.value } : requestFields || {}
   try {
     let payload = { action, version: state.value.version, ...fields }
     const uploading = action === 'send' && first.value === 'manual'
@@ -340,11 +442,13 @@ async function save(action, requestFields) {
     }
     clearApproach()
     confirmingCancellation.value = false
+    updateOpen.value = false
     mode.value = ''
     success.value = {
       send: uploading ? 'Manual email approval recorded.' : 'Approval approach saved. Review started in the Approval Inbox.',
       cancel_approach: 'Approval approach cancelled. Select a new approach when ready.',
       request: `PID request ${data.row.projectApproval.pid.request} submitted.`,
+      update: 'PID numbers saved.',
     }[action]
   } catch (e) {
     error.value = e.response?.data?.error || e.message || 'Unable to save. Please try again.'
@@ -397,11 +501,14 @@ a { color: #005487; font-weight: 700; }
 .actions label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 input[type=radio] { accent-color: #0073ab; width: 18px; height: 18px; margin: 0; }
 mc-notification { margin-top: 16px; }
+.rtm { display: block; max-width: 440px; margin-top: 16px; }
+.update-actions { margin-top: 16px; }
+.positions { max-height: 340px; overflow: auto; margin: 12px 0; background: white; }
 input:not([type=radio]) { box-sizing: border-box; width: 100%; font: inherit; border: 1px solid #cfcfcf; border-radius: 4px; padding: 8px 12px; margin-top: 4px; }
 input:focus-visible { outline: 3px solid #b5e0f5; border-color: #0ca0ce; }
 td:last-child { width: 74%; }
 td input:not([type=radio]) { margin: 0; }
 table { border-collapse: collapse; width: 100%; text-align: left; }
 th, td { padding: 8px 16px; border-bottom: 1px solid #ededed; }
-th { position: sticky; top: 0; background: #ededed; }
+th { position: sticky; top: 0; z-index: 1; background: #ededed; }
 </style>

@@ -46,13 +46,15 @@ def _normalize_pairs(pairs, keys):
 @transaction.atomic
 def create_submission_from_payload(payload: dict, files=None) -> MigrationIntakeSubmission:
     approval_file = payload.get("customApprovalFile") or {}
+    project_name = payload.get("projectName", "")
 
     submission = MigrationIntakeSubmission.objects.create(
         migration_request_id=payload["migrationRequestId"],
         requested_date=payload.get("requestedDate", ""),
         requestor=payload.get("requestor", ""),
         status=payload.get("status", "new"),
-        project_name=payload.get("projectName", ""),
+        project_name=project_name,
+        program=(payload.get("program") or "").strip() or project_name,
         migration_type=payload.get("migrationType", ""),
         migration_type_value=payload.get("migrationTypeValue", ""),
         region=payload.get("region", ""),

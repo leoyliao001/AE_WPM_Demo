@@ -1,128 +1,153 @@
 <template>
-  <header class="leadership-section-heading">
-    <div><h2>WPM Project Health Status Dashboard</h2><p>Lifecycle, portfolio health and intervention priorities.</p></div>
-    <small>Sample reporting date: {{ months[demoMonth] }} {{ demoYear }}</small>
+  <header class="leadership-section-heading health-section">
+    <div><h2>WPM Project Health Status Dashboard</h2><p>Project portfolio based on submitted Migration Intake records.</p></div>
   </header>
 
   <div class="leadership-panel leadership-filters health-filters">
-    <label v-for="[key, label] in fields" :key="key">
-      {{ label }}<select v-model="filters[key]">
-        <option value="">All</option><option v-for="value in options[key]" :key="value">{{ value }}</option>
-      </select>
-    </label>
-    <button type="button" class="leadership-button" @click="reset">Reset filters</button>
+    <div v-for="[key, label] in fields" :key="key" class="health-filter">
+      <mc-select :key="options[key].map(option => option.value).join('|')" :label="label" fit="small" width="full-width"
+                 :listsearch="options[key].length > 8" optionsheight="320px" :value.prop="filters[key] || ALL"
+                 @optionselected="setFilter(key, $event.detail?.value ?? $event.currentTarget.value)">
+        <mc-option :value="ALL">All</mc-option>
+        <mc-option v-for="option in options[key]" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
+      </mc-select>
+    </div>
+    <mc-button class="health-reset" appearance="neutral" variant="outlined" fit="small" label="Reset filters" @click="reset"></mc-button>
   </div>
 
-  <div class="health-kpis">
-    <button v-for="card in kpis" :key="card.label" type="button" class="leadership-panel health-tile" :aria-pressed="status === card.value" @click="status = card.value">
-      <span class="status-pill" :class="tone(card.value)">{{ card.label }}</span>
-      <strong>{{ card.count }}</strong><small>Projects · {{ card.fte }} FTE</small>
-    </button>
+  <p v-if="loading" class="leadership-feedback" role="status">Loading project data...</p>
+  <div v-else-if="loadError" class="leadership-feedback" role="alert">
+    {{ loadError }} <button type="button" class="leadership-button" @click="retry++">Retry</button>
   </div>
-  <section class="leadership-panel health-section">
-    <h3>WPM Lifecycle Phase Distribution</h3>
-    <div class="health-phases">
-      <button v-for="item in lifecycle" :key="item.label" type="button" class="health-tile" :aria-pressed="phase === item.label"
-        @click="phase = phase === item.label ? '' : item.label">
-        <span>{{ item.label }}</span><strong>{{ item.count }}</strong><small>{{ item.percent }}% of filtered projects</small>
-        <progress :value="item.percent" max="100" :aria-label="`${item.label}: ${item.percent}%`" />
-      </button>
-    </div>
-  </section>
-
-  <section class="leadership-panel health-overview">
-    <div class="leadership-panel-heading">
-      <h3>{{ showAll ? 'All Projects | Project Health Details' : 'Project Health Overview' }}</h3>
-      <button type="button" class="leadership-button" @click="showAll = !showAll">{{ showAll ? 'Back to overview' : 'View all projects' }}</button>
-    </div>
-    <div class="leadership-scroll" tabindex="0" role="region" aria-label="Project health and timeline table">
-      <table class="leadership-table health-table">
-        <thead><tr>
-          <th v-for="label in ['Program', 'Product', 'Region', 'Area', 'Project Name', 'Current Phase', 'FTE', 'Health']" :key="label" scope="col">{{ label }}</th>
-          <th v-if="showAll" scope="col">FTE gap</th>
-          <th scope="col" class="timeline-heading"><span>{{ demoYear + 1 }} timeline</span><div class="timeline-grid"><span v-for="month in months" :key="month">{{ month }}</span></div></th>
-        </tr></thead>
-        <tbody>
-          <tr v-for="project in displayed" :key="project.project">
-            <td>{{ project.program }}</td><td>{{ project.product }}</td><td>{{ project.region }}</td><td>{{ project.area }}</td>
-            <th scope="row">{{ project.project }}</th><td>{{ project.phase }}</td><td>{{ project.fte }}</td>
-            <td><span class="status-pill" :class="tone(project.health)">{{ project.health }}</span></td>
-            <td v-if="showAll">{{ project.gap }}</td>
-            <td><div class="timeline-grid timeline-track" role="img" :aria-label="`${months[project.start]} to ${months[project.start + project.length - 1]} ${demoYear + 1}`">
-              <span class="timeline-bar" :class="tone(project.health)" :style="{ gridColumn: `${project.start + 1} / span ${project.length}` }" />
-            </div></td>
-          </tr>
-          <tr v-if="!displayed.length"><td :colspan="showAll ? 10 : 9" class="leadership-empty">No projects match these filters.</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="leadership-panel health-section">
-    <h3>Intervention Priority</h3>
-    <div class="health-priorities">
-      <article><h4>Top Critical Projects</h4>
-        <p v-for="project in critical" :key="project.project"><strong>{{ project.project }}</strong><span>{{ project.gap }} FTE gap</span></p>
-        <p v-if="!critical.length">No delayed projects.</p>
+  <template v-else>
+    <div class="health-kpis">
+      <article class="leadership-panel health-tile">
+        <span class="status-pill">All Projects</span>
+        <strong>{{ filtered.length }}</strong><small>Projects · {{ totalFte }} FTE</small>
       </article>
-      <article><h4>Decisions Required</h4>
-        <p v-for="project in decisions" :key="project.project"><strong>{{ project.decision }} · {{ project.project }}</strong><span>Due {{ project.due }}</span></p>
-        <p v-if="!decisions.length">No decisions flagged.</p>
-      </article>
-      <article><h4>Recent Actions</h4>
-        <p v-for="project in recent" :key="project.project"><strong>{{ project.project }}</strong><span>Health review recorded</span></p>
-        <p v-if="!recent.length">No sample actions match these filters.</p>
-        <button type="button" class="leadership-button" @click="actionLog.showModal()">Open Action Log</button>
+      <article v-for="label in ['On Track', 'At Risk', 'Delayed']" :key="label" class="leadership-panel health-tile">
+        <span class="status-pill">{{ label }}</span><strong aria-hidden="true">&mdash;</strong><small>Not assessed</small>
       </article>
     </div>
-  </section>
 
-  <dialog ref="actionLog" class="leadership-panel action-dialog" aria-label="Sample Action Log">
-    <div class="leadership-panel-heading"><h3>Sample Action Log</h3>
-      <form method="dialog"><button class="leadership-button">Close</button></form>
-    </div>
-    <ul v-if="ordered.length"><li v-for="project in ordered" :key="project.project">{{ project.project }} — Health review recorded ({{ project.health }})</li></ul>
-    <p v-else>No sample actions match these filters.</p>
-  </dialog>
+    <section class="leadership-panel health-overview">
+      <div class="leadership-panel-heading">
+        <h3>{{ showAll ? 'All Projects | Project Health Details' : 'Project Health Overview' }}</h3>
+        <button v-if="filtered.length > 5" type="button" class="leadership-button" @click="showAll = !showAll">
+          {{ showAll ? 'Back to overview' : 'View all projects' }}
+        </button>
+      </div>
+      <div class="leadership-scroll" tabindex="0" role="region" aria-label="Project health and target dates table">
+        <table class="leadership-table health-table">
+          <thead><tr>
+            <th v-for="label in ['Program', 'Product', 'Region', 'Area', 'Project Name', 'Current Phase', 'FTE', 'Health', 'Target Start', 'Target End']"
+                :key="label" scope="col">{{ label }}</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="project in displayed" :key="project.id">
+              <td>{{ project.program }}</td><td>{{ project.products.join(', ') || '—' }}</td>
+              <td>{{ project.region || '—' }}</td><td>{{ project.areas.join(', ') || '—' }}</td>
+              <th scope="row">{{ project.project }}</th><td>—</td><td>{{ project.fte }}</td>
+              <td><span class="status-pill">Not assessed</span></td>
+              <td>{{ project.targetStartDate || '—' }}</td><td>{{ project.targetEndDate || '—' }}</td>
+            </tr>
+            <tr v-if="!displayed.length"><td colspan="10" class="leadership-empty">No projects match these filters.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="leadership-feedback">Lifecycle phases, health ratings and intervention priorities are not yet reported here.</p>
+    </section>
+  </template>
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
-import { demoMonth, demoProjects, demoYear, months, phases, statuses } from '../../data/leadershipDashboardDemo.js'
+import { computed, reactive, ref, watch } from 'vue'
+import axios from 'axios'
+import '@maersk-global/mds-components-core/mc-button'
+import '@maersk-global/mds-components-core/mc-option'
+import '@maersk-global/mds-components-core/mc-select'
+import { functions, getProductsForFunction } from '../../data/functionProductMapping.js'
+import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
 
-const fields = [
-  ['program', 'Program'], ['product', 'Product'], ['region', 'Region'], ['area', 'Area'],
-  ['gpl', 'GPL'], ['gscLead', 'GSC Lead'], ['wpmFocal', 'WPM Focal'], ['manager', 'Migration Manager']
-]
+const props = defineProps({ active: Boolean })
+// mc-select cannot represent an empty-string selection, so "All" uses a sentinel value.
+const ALL = '__all__'
+const roleFields = [['gpl', 'GPL'], ['gscLead', 'GSC Lead'], ['wpmFocal', 'WPM Focal'], ['manager', 'Migration Manager']]
+const fields = [['program', 'Program'], ['product', 'Product'], ['region', 'Region'], ['area', 'Area'], ...roleFields]
 const defaults = Object.fromEntries(fields.map(([key]) => [key, '']))
-const options = Object.fromEntries(fields.map(([key]) => [key, [...new Set(demoProjects.map(project => project[key]))].sort()]))
+const sortedUnique = values => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b))
+const asOptions = values => values.map(value => ({ value, label: value }))
+const products = sortedUnique(functions.flatMap(getProductsForFunction))
+const allAreas = sortedUnique(regions.flatMap(getAreasForRegion))
 const filters = reactive({ ...defaults })
-const status = ref('')
-const phase = ref('')
+const projects = ref([])
+const loading = ref(true)
+const loadError = ref('')
+const retry = ref(0)
 const showAll = ref(false)
-const actionLog = ref(null)
-const tone = value => ({ 'On Track': 'good', 'At Risk': 'warn', Delayed: 'bad' })[value]
+const areas = computed(() => filters.region ? getAreasForRegion(filters.region) : allAreas)
 
-const filtered = computed(() => demoProjects.filter(project => fields.every(([key]) => !filters[key] || filters[key] === project[key])))
-const kpis = computed(() => ['', ...statuses].map(value => {
-  const rows = filtered.value.filter(project => !value || project.health === value)
-  return { value, label: value || 'All Projects', count: rows.length, fte: rows.reduce((sum, project) => sum + project.fte, 0) }
+function roleOptions(key) {
+  const people = new Map(projects.value.flatMap(project => project[key].map(person => [person.email, person.name])))
+  const duplicateNames = new Set()
+  const seen = new Set()
+  for (const name of people.values()) {
+    if (seen.has(name)) duplicateNames.add(name)
+    seen.add(name)
+  }
+  return [...people].map(([value, name]) => ({ value, label: duplicateNames.has(name) ? `${name} (${value})` : name }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+}
+
+const options = computed(() => ({
+  program: asOptions(sortedUnique(projects.value.map(project => project.program))),
+  product: asOptions(products),
+  region: asOptions(regions),
+  area: asOptions(areas.value),
+  ...Object.fromEntries(roleFields.map(([key]) => [key, roleOptions(key)])),
 }))
-const statusFiltered = computed(() => filtered.value.filter(project => !status.value || project.health === status.value))
-const lifecycle = computed(() => phases.map(label => {
-  const count = statusFiltered.value.filter(project => project.phase === label).length
-  return { label, count, percent: statusFiltered.value.length ? Math.round(count / statusFiltered.value.length * 100) : 0 }
-}))
-const ordered = computed(() => statusFiltered.value.filter(project => !phase.value || project.phase === phase.value)
-  .sort((a, b) => statuses.indexOf(b.health) - statuses.indexOf(a.health) || b.gap - a.gap))
-const displayed = computed(() => showAll.value ? ordered.value : ordered.value.slice(0, 5))
-const critical = computed(() => ordered.value.filter(project => project.health === 'Delayed').slice(0, 3))
-const decisions = computed(() => ordered.value.filter(project => project.health !== 'On Track').slice(0, 3))
-const recent = computed(() => ordered.value.slice(0, 3))
+
+const filtered = computed(() => projects.value.filter(project =>
+  (!filters.program || filters.program === project.program) &&
+  (!filters.product || project.products.includes(filters.product)) &&
+  (!filters.region || filters.region === project.region) &&
+  (!filters.area || project.areas.includes(filters.area)) &&
+  roleFields.every(([key]) => !filters[key] || project[key].some(person => person.email === filters[key]))
+))
+const totalFte = computed(() => filtered.value.reduce((sum, project) => sum + project.fte, 0))
+const displayed = computed(() => showAll.value ? filtered.value : filtered.value.slice(0, 5))
+
+watch([() => props.active, retry], async ([active], _, onCleanup) => {
+  if (!active) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  loading.value = true
+  loadError.value = ''
+  try {
+    const { data } = await axios.get('/api/migration-dashboard/health/', { signal: controller.signal })
+    if (!Array.isArray(data?.projects)) throw new Error('Invalid project health response')
+    if (controller.signal.aborted) return
+    projects.value = data.projects
+    for (const [key] of fields) {
+      if (filters[key] && !options.value[key].some(option => option.value === filters[key])) filters[key] = ''
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) loadError.value = error.response?.data?.error || 'Unable to load project data.'
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
+  }
+}, { immediate: true })
+
+function setFilter(key, value) {
+  value = value === ALL ? '' : value || ''
+  if (filters[key] === value) return
+  filters[key] = value
+  if (key === 'region' && !areas.value.includes(filters.area)) filters.area = ''
+  showAll.value = false
+}
 
 function reset() {
   Object.assign(filters, defaults)
-  status.value = ''
-  phase.value = ''
+  showAll.value = false
 }
 </script>

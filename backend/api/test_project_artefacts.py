@@ -471,6 +471,53 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="outsider@example.com")
         self.assertEqual(self.client.get("/api/migration-dashboard/resources/").data["count"], 0)
 
+    def test_bowler_uses_locked_scope_capacity_and_resource_dates_across_years(self):
+        self.scope.final_project_fte = 3
+        self.scope.save(update_fields=["final_project_fte"])
+        self.scope.lines.filter(job_level="JL2").update(final_fte=3)
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"cohort": "Wave 1", "tentativeDoj": "2025-12-15", "actualDoj": "2026-01-03", "apmmId": "PRIVATE-ID"},
+            {"cohort": "Wave 2", "tentativeDoj": "2026-02-01", "actualDoj": "2026-03-01", "apmmId": ""},
+        ])
+        url = "/api/migration-dashboard/bowlers/"
+        response = self.client.get(url, {"year": 2026})
+        self.assertEqual(response.status_code, 200)
+        report, = response.data["projects"]
+        self.assertEqual((report["product"], report["region"], report["area"]), ("General Ocean", "EUR", "EME"))
+        self.assertEqual((report["planStatus"], report["unscheduled"]), ("ready", 1))
+        wave_one, wave_two = report["cohorts"]
+        self.assertEqual((wave_one["cohort"], sum(wave_one["planned"]), wave_one["actual"][0]), ("Wave 1", 0, 1))
+        self.assertEqual((wave_two["cohort"], wave_two["planned"][1], sum(wave_two["actual"])), ("Wave 2", 1, 0))
+        self.assertNotContains(response, "PRIVATE-ID")
+        previous, = self.client.get(url, {"year": 2025}).data["projects"][0]["cohorts"]
+        self.assertEqual((previous["planned"][11], sum(previous["actual"])), (1, 0))
+
+    def test_bowler_excludes_over_capacity_plan_but_keeps_actual(self):
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"tentativeDoj": "2026-01-05", "actualDoj": "2026-02-10", "apmmId": "ID-1"},
+            {"tentativeDoj": "2025-12-03"},
+        ])
+        report, = self.client.get("/api/migration-dashboard/bowlers/", {"year": 2026}).data["projects"]
+        self.assertEqual((report["planStatus"], report["excessScheduled"]), ("overbooked", 1))
+        cohort, = report["cohorts"]
+        self.assertIsNone(cohort["cohort"])
+        self.assertIsNone(cohort["planned"])
+        self.assertEqual(cohort["actual"][1], 1)
+
+    def test_bowler_does_not_expose_planned_without_scope_access_or_projects_to_outsiders(self):
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"cohort": "Wave 1", "tentativeDoj": "2026-01-05", "actualDoj": "2026-01-24", "apmmId": "ID-1"},
+        ])
+        url = "/api/migration-dashboard/bowlers/"
+        self.client.credentials(HTTP_X_USER_EMAIL="viewer@example.com")
+        report, = self.client.get(url, {"year": 2026}).data["projects"]
+        self.assertEqual(report["planStatus"], "unavailable")
+        self.assertIsNone(report["cohorts"][0]["planned"])
+        self.assertEqual(report["cohorts"][0]["actual"][0], 1)
+        self.client.credentials(HTTP_X_USER_EMAIL="outsider@example.com")
+        self.assertEqual(self.client.get(url, {"year": 2026}).data["projects"], [])
+        self.assertEqual(self.client.get(url, {"year": "2026-01"}).status_code, 400)
+
     def test_resource_landing_returns_safe_project_date_and_hiring_aggregates(self):
         self.project.target_start_date = "2026-11-01"
         self.project.target_end_date = "2027-02-01"

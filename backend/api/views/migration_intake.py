@@ -60,6 +60,10 @@ def _validate_payload(payload: dict) -> str | None:
         if value is None or (isinstance(value, str) and not value.strip()):
             return f"{field} is required."
 
+    program = payload.get("program")
+    if program is not None and (not isinstance(program, str) or len(program.strip()) > 255):
+        return "Program must be text with up to 255 characters."
+
     list_fields = {
         "areas": "At least one area is required.",
         "countries": "At least one country is required.",

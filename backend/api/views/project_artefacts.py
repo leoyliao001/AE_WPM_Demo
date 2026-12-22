@@ -4,19 +4,18 @@ import re
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from api.models import AccessEnablement, ApprovalWorkflow, BusinessCase, LearningCapabilityRecord, MigrationIntakeSubmission, MigrationTeam, ProjectResources, StakeholderRegistration
-from api.permissions.attributes_access import build_access_snapshot, get_request_email, normalize_email
+from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.business_case import approval_progress, build_business_case, case_status, online_case_is_approved
 from api.services.project_artefacts import (
     AREA_FIELDS, BARRIER_TYPES, EXECUTION_FIELDS, HIRING_STATUSES, HIRING_TYPES, JOB_LEVELS,
     HR_FIELDS, IT_ITEMS, LANGUAGES, SYSTEM_CATALOGUE, access_summary, date_value,
     integer, hiring_types_for_site, migration_manager_emails, project_permissions, resource_audit_changes, resource_ready, resource_sites,
-    rows_list, scope_source, text,
+    rows_list, scope_source, text, visible_resource_projects,
 )
 from api.views.gsc_site_requests import project_gsc_site_requests
 from api.services.intake_options import all_location_strategy_options
@@ -448,12 +447,7 @@ def resource_projects(request):
     projects = MigrationIntakeSubmission.objects.select_related(
         "resources", "scope_statement", "learning_capability",
     ).prefetch_related("scope_statement__lines")
-    if not build_access_snapshot(email)["tables"]["resources"]:
-        member_projects = [
-            registration.project_id for registration in StakeholderRegistration.objects.only("project_id", "team_members")
-            if any(normalize_email(person.get("email")) == email for person in registration.team_members)
-        ]
-        projects = projects.filter(Q(requestor__iexact=email) | Q(pk__in=member_projects))
+    projects = visible_resource_projects(projects, email)
     online = {case.project_id: case for case in BusinessCase.objects.select_related("project")}
     from api.views.approval_cycle import _progress
     legacy_progress = {

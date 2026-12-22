@@ -392,6 +392,13 @@ Backend URL: **http://127.0.0.1:8001**
 > `manage.py runserver` therefore defaults to **8001** and refuses to start if
 > the port is already taken. See **Port policy** below.
 
+### Migration Intake Program
+
+The optional **Program** field sits beside **Project name** and is shown in the
+submission preview. Leaving it blank saves the Project name as the Program.
+Migration `0097_intake_program` also fills missing Program values on existing
+submissions without overwriting populated values.
+
 ### Migration Intake submit email notification (SendGrid)
 
 When a Migration Intake request is submitted, backend now sends an email notification.
@@ -815,16 +822,16 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 | **Welcome** | http://localhost:3002/ | Landing page with tool cards and entry to the Project Attributes Database |
 | **Future Service Model** | http://localhost:3002/future-service-model | Cost, capability, and country-level analytics for GSC transition planning — includes expandable process and country task tables |
 | **Migration Intake** | http://localhost:3002/migration-intake | Submit a new migration request and capture intake details |
-| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Leadership Hub preview: Bowlers and Project Health Status use sample data; Executive Overview is coming soon |
+| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Bowlers reports saved onboarding totals. When enabled, Project Health Status shows visible Intake projects with Intake catalog and Stakeholder role filters. Health ratings are not yet reported; Executive Overview is coming soon |
 | **L&D Dashboard** | http://localhost:3002/ld-dashboard | Learning, scoping tasks, and training timeline by project |
 | **Project Dashboard** | http://localhost:3002/project-dashboard | Individual project opportunity assessment and milestone hub |
 | **Milestone detail** | http://localhost:3002/project-dashboard/:section | Drill-down for a specific milestone (e.g. `gantt`, `approvals`, `business-case`, `cost`, `training`) |
 | **Migration Chatbot** | http://localhost:3002/migration-chatbot | Guided Q&A and migration support chatbot demo |
 | **Scope Statement** | http://localhost:3002/migration-dashboard/:id/scope-statement | Project-linked scope workspace, opened from Toll Gates → Initiate → Scope Statement |
 
-The Leadership Hub preview does not call the legacy dashboard APIs. Migration [0096](./backend/api/migrations/0096_remove_executive_summary_note.py) drops the old Executive Summary notes table and its data when applied. Export any notes that need to be retained before running it on a shared database.
+Migration [0096](./backend/api/migrations/0096_remove_executive_summary_note.py) drops the old Executive Summary notes table and its data when applied. Export any notes that need to be retained before running it on a shared database.
 
-Bowlers reuses the Intake Form's Product and Region/Area options. The preview defaults to the current year and month, supports the previous year, and uses the selected reporting month to update YTD totals, visible actuals, and RAG.
+Bowlers reuses the Intake Form's Product and Region/Area options and drills down from Product → Region → Area → Project → Resources Cohort. The read-only `/api/migration-dashboard/bowlers/?year=YYYY` endpoint uses the same visibility as the Resources list, with Planned restricted to projects whose Scope Statement the viewer can access. Each saved Resources position with a Tentative DOJ counts once against locked Scope Final FTE; unmatched FTE stays unscheduled, and over-capacity projects are excluded from Planned. Actual counts saved Resources positions with an Actual DOJ and APMM ID by their Actual DOJ month, regardless of hiring status. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated. The reporting month controls YTD, visible actuals, and RAG. HyperCare Exit and Area PID Deletion are not reported yet.
 
 #### Scope Statement workspace
 
@@ -1024,7 +1031,7 @@ The API is split by **frontend feature area**. Each page has a matching pair of 
 | Welcome | `/` | — | — | (no API yet) |
 | Future Service Model | `/future-service-model` | `views/future_service_model.py` | `routes/future_service_model.py` | `/api/future-service-model/` |
 | Migration Intake | `/migration-intake` | `views/migration_intake.py` | `routes/migration_intake.py` | `/api/migration-intake/` |
-| Shared migration project APIs | Used by project workspaces, not the Leadership Hub preview | `views/migration_dashboard.py` and project-specific views | `routes/migration_dashboard.py` | `/api/migration-dashboard/` |
+| Migration project and Bowler APIs | Used by project workspaces and the Bowlers tab | `views/migration_dashboard.py`, `views/leadership_bowlers.py`, and project-specific views | `routes/migration_dashboard.py` | `/api/migration-dashboard/` |
 | L&D Dashboard | `/ld-dashboard` | `views/ld_dashboard.py` | `routes/ld_dashboard.py` | `/api/ld-dashboard/` |
 | Project Dashboard | `/project-dashboard` | `views/project_dashboard.py` | `routes/project_dashboard.py` | `/api/project-dashboard/` |
 | Migration Chatbot | `/migration-chatbot` | `views/migration_chatbot.py` | `routes/migration_chatbot.py` | `/api/migration-chatbot/` |

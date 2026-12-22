@@ -16,25 +16,9 @@ const portfolio = [
   ['Logistics', 'Asia Pacific', 'Oceania', 'Inventory Operations', 'At Risk', 3, 24, 6]
 ]
 
-export const bowlerMetrics = [
-  { kpi: 'Onboarding', label: 'Planned' }, { kpi: 'Onboarding', label: 'Actual' },
-  { kpi: 'HyperCare Exit', label: 'Planned' }, { kpi: 'HyperCare Exit', label: 'Actual' },
-  { kpi: 'Area PID', label: 'Deletion' }
-]
-
-export const demoCohorts = portfolio.map(([product, region, area, project, health, phase, fte, gap], index) => {
-  const start = index % 5
-  const monthly = entries => months.map((_, month) => entries.find(([position]) => month === position)?.[1] ?? 0)
-  return {
-    product, region, area, project, health, phase: phases[phase], fte, gap,
-    cohort: index === 1 ? 'Cohort 2' : 'Cohort 1',
-    values: [
-      monthly([[start, fte], [10, 4]]), monthly([[start, fte - gap]]),
-      monthly([[start + 2, fte], [11, 4]]), monthly([[start + 2, fte - gap]]),
-      monthly([[start + 3, fte - gap]])
-    ]
-  }
-})
+const demoCohorts = portfolio.map(([product, region, area, project, health, phase, fte, gap]) => ({
+  product, region, area, project, health, phase: phases[phase], fte, gap
+}))
 
 export const demoProjects = demoCohorts.filter((_, index) => index !== 1).map((cohort, index) => {
   const extra = index === 0 ? demoCohorts[1] : null
@@ -54,25 +38,3 @@ export const demoProjects = demoCohorts.filter((_, index) => index !== 1).map((c
   }
 })
 
-const bowlerProducts = { Ocean: 'General Ocean', Air: 'General Air', Logistics: 'General L&S' }
-const bowlerGeography = {
-  'North Europe': ['EUR', 'NDC'],
-  'South Europe': ['EUR', 'SWE'],
-  'Southeast Asia': ['APA', 'SEA'],
-  'North America': ['NAM', 'USA'],
-  'Latin America': ['LAM', 'ECSA'],
-  Oceania: ['APA', 'Oceania']
-}
-
-export function getDemoBowlerCohorts(isPriorYear) {
-  return demoCohorts.map(cohort => {
-    const [region, area] = bowlerGeography[cohort.area]
-    return {
-      ...cohort,
-      product: bowlerProducts[cohort.product],
-      region,
-      area,
-      values: isPriorYear ? cohort.values.map(series => series.map(value => Math.round(value * 0.8))) : cohort.values
-    }
-  })
-}

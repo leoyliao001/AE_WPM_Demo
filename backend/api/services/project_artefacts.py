@@ -3,6 +3,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+from django.db.models import Q
+
 from api.models import MigrationTeam, ScopeStatement, StakeholderRegistration
 from api.permissions.attributes_access import build_access_snapshot, normalize_email
 
@@ -137,6 +139,17 @@ def project_permissions(project, email, key):
         "it": admin or bool(roles.intersection({"gsc_leaders", "gsc_head_1"})),
         "reopen": key == "resources" and can_reopen_resources,
     }
+
+
+def visible_resource_projects(projects, email):
+    if build_access_snapshot(email)["tables"]["resources"]:
+        return projects
+    member_projects = [
+        registration.project_id
+        for registration in StakeholderRegistration.objects.only("project_id", "team_members")
+        if any(normalize_email(person.get("email")) == email for person in registration.team_members)
+    ]
+    return projects.filter(Q(requestor__iexact=email) | Q(pk__in=member_projects))
 
 
 def scope_source(project):

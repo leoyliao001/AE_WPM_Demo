@@ -1,3 +1,6 @@
+import json
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -15,6 +18,54 @@ from api.views.project_gantt import _phase_tracker_states
 from api.views.stakeholder_registration import ROLE_DEFINITIONS
 from api.services.migration_intake import create_submission_from_payload
 from api.test_page_edit_helpers import PageEditTestMixin
+
+
+class MigrationIntakeProgramTests(TestCase):
+	def setUp(self):
+		self.client = APIClient()
+		self.url = "/api/migration-intake/submit/"
+		self.payload = {
+			"migrationRequestId": "WPM_PRJ_TEST_PROGRAM",
+			"projectName": "Intake project",
+			"migrationType": "Other",
+			"region": "APA",
+			"areas": ["GCA"],
+			"countries": ["China"],
+			"defaultLocationStrategies": ["Chengdu"],
+			"function": "Operations",
+			"products": ["Ocean"],
+			"proposedScope": "Test scope",
+			"languageDependencies": ["English"],
+			"fteNumber": "1",
+		}
+
+	@patch("api.views.migration_intake.threading.Thread")
+	def test_submit_saves_program_separately_from_project_name(self, _thread):
+		payload = {**self.payload, "program": "  Asia Program  "}
+		response = self.client.post(self.url, {"payload": json.dumps(payload)}, format="multipart")
+		self.assertEqual(response.status_code, 201, response.data)
+		submission = MigrationIntakeSubmission.objects.get(pk=response.data["id"])
+		self.assertEqual(submission.program, "Asia Program")
+		self.assertEqual(submission.project_name, "Intake project")
+
+	@patch("api.views.migration_intake.threading.Thread")
+	def test_submit_fills_missing_or_blank_program(self, _thread):
+		for i, fields in enumerate(({}, {"program": "  "})):
+			with self.subTest(fields=fields):
+				payload = {**self.payload, "migrationRequestId": f"WPM_PRJ_TEST_PROGRAM{i}", **fields}
+				response = self.client.post(self.url, payload, format="json")
+				self.assertEqual(response.status_code, 201, response.data)
+				self.assertEqual(MigrationIntakeSubmission.objects.get(pk=response.data["id"]).program, "Intake project")
+
+	def test_submit_rejects_invalid_program(self):
+		for program in (123, "x" * 256):
+			with self.subTest(program=program):
+				response = self.client.post(self.url, {**self.payload, "program": program}, format="json")
+				self.assertEqual(response.status_code, 400, response.data)
+				self.assertIn("Program", response.data["error"])
+		self.assertFalse(MigrationIntakeSubmission.objects.filter(
+			migration_request_id=self.payload["migrationRequestId"],
+		).exists())
 
 
 class ScopeStatementAccessTests(TestCase):

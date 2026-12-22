@@ -17,9 +17,8 @@
         </div>
         <section v-for="tab in tabs" v-show="activeTab === tab.id" :id="`leadership-panel-${tab.id}`" :key="tab.id"
           role="tabpanel" :aria-labelledby="`leadership-tab-${tab.id}`" tabindex="0">
-          <p v-if="tab.id !== 'executive'" class="demo-notice"><strong>Sample data</strong> · For UI preview only. Not connected to live migration data.</p>
-          <LeadershipBowlers v-if="tab.id === 'bowler'" />
-          <LeadershipHealth v-else-if="tab.id === 'health'" />
+          <LeadershipBowlers v-if="tab.id === 'bowler'" :active="activeTab === 'bowler'" />
+          <LeadershipHealth v-else-if="tab.id === 'health'" :active="activeTab === 'health'" />
           <div v-else class="leadership-panel executive-placeholder">
             <span class="status-pill">Coming soon</span>
             <h2>Executive Overview</h2>
