@@ -1,9 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Welcome from '../views/Welcome.vue'
 import MigrationIntake from '../views/MigrationIntake.vue'
-import MigrationDashboard from '../views/MigrationDashboard.vue'
 import MigrationPortfolio from '../views/MigrationPortfolio.vue'
-import MigrationDashboard2 from '../views/MigrationDashboard2.vue'
+import LeadershipDashboard from '../views/LeadershipDashboard.vue'
 import MigrationChatbot from '../views/MigrationChatbot.vue'
 import FpoMapping from '../views/FpoMapping.vue'
 import ProductOwnership from '../views/ProductOwnership.vue'
@@ -118,7 +117,7 @@ const routes = [
   { path: '/welcome2', redirect: '/' },
   { path: '/final-ci-review', redirect: '/' },
   { path: '/migration-intake', name: 'MigrationIntake', component: MigrationIntake },
-  { path: '/migration-dashboard', name: 'MigrationDashboard', component: MigrationDashboard2 },
+  { path: '/migration-dashboard', name: 'MigrationDashboard', component: LeadershipDashboard },
   {
     path: '/migration-dashboard/:id/opportunity-assessment',
     name: 'OpportunityAssessment',

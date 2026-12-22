@@ -972,27 +972,6 @@ class BpmActual(models.Model):
         return f"{self.project_name or 'BPM Actual'} ({self.year or self.onboarding_month})"
 
 
-class ExecutiveSummaryNote(models.Model):
-    """Editable notes displayed in the Executive Summary side panels."""
-
-    section = models.CharField(max_length=32, blank=True, default="")
-    year = models.PositiveSmallIntegerField(default=0)
-    title = models.CharField(max_length=64, blank=True, default="")
-    body = models.TextField(blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "executive_summary_note"
-        ordering = ["year", "section", "id"]
-        indexes = [
-            models.Index(fields=["year", "section"], name="exec_summary_year_section_idx"),
-        ]
-
-    def __str__(self):
-        return f"{self.section or 'summary'} ({self.year})"
-
-
 class ProjectAttributesAccess(models.Model):
     """SSO email-based access control for Project Attributes Database tables."""
 

@@ -815,12 +815,16 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 | **Welcome** | http://localhost:3002/ | Landing page with tool cards and entry to the Project Attributes Database |
 | **Future Service Model** | http://localhost:3002/future-service-model | Cost, capability, and country-level analytics for GSC transition planning — includes expandable process and country task tables |
 | **Migration Intake** | http://localhost:3002/migration-intake | Submit a new migration request and capture intake details |
-| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Product-level migration summary and tracking overview |
+| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Leadership Hub preview: Bowlers and Project Health Status use sample data; Executive Overview is coming soon |
 | **L&D Dashboard** | http://localhost:3002/ld-dashboard | Learning, scoping tasks, and training timeline by project |
 | **Project Dashboard** | http://localhost:3002/project-dashboard | Individual project opportunity assessment and milestone hub |
 | **Milestone detail** | http://localhost:3002/project-dashboard/:section | Drill-down for a specific milestone (e.g. `gantt`, `approvals`, `business-case`, `cost`, `training`) |
 | **Migration Chatbot** | http://localhost:3002/migration-chatbot | Guided Q&A and migration support chatbot demo |
 | **Scope Statement** | http://localhost:3002/migration-dashboard/:id/scope-statement | Project-linked scope workspace, opened from Toll Gates → Initiate → Scope Statement |
+
+The Leadership Hub preview does not call the legacy dashboard APIs. Migration [0096](./backend/api/migrations/0096_remove_executive_summary_note.py) drops the old Executive Summary notes table and its data when applied. Export any notes that need to be retained before running it on a shared database.
+
+Bowlers reuses the Intake Form's Product and Region/Area options. The preview defaults to the current year and month, supports the previous year, and uses the selected reporting month to update YTD totals, visible actuals, and RAG.
 
 #### Scope Statement workspace
 
@@ -1020,7 +1024,7 @@ The API is split by **frontend feature area**. Each page has a matching pair of 
 | Welcome | `/` | — | — | (no API yet) |
 | Future Service Model | `/future-service-model` | `views/future_service_model.py` | `routes/future_service_model.py` | `/api/future-service-model/` |
 | Migration Intake | `/migration-intake` | `views/migration_intake.py` | `routes/migration_intake.py` | `/api/migration-intake/` |
-| Migration Dashboard | `/migration-dashboard` | `views/migration_dashboard.py` | `routes/migration_dashboard.py` | `/api/migration-dashboard/` |
+| Shared migration project APIs | Used by project workspaces, not the Leadership Hub preview | `views/migration_dashboard.py` and project-specific views | `routes/migration_dashboard.py` | `/api/migration-dashboard/` |
 | L&D Dashboard | `/ld-dashboard` | `views/ld_dashboard.py` | `routes/ld_dashboard.py` | `/api/ld-dashboard/` |
 | Project Dashboard | `/project-dashboard` | `views/project_dashboard.py` | `routes/project_dashboard.py` | `/api/project-dashboard/` |
 | Migration Chatbot | `/migration-chatbot` | `views/migration_chatbot.py` | `routes/migration_chatbot.py` | `/api/migration-chatbot/` |
