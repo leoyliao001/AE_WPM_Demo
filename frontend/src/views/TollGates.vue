@@ -350,7 +350,7 @@ const milestoneStateById = computed(() => {
     business_case: p.businessCaseCompletionStatus === 'secured' ? 'complete'
       : p.businessCaseCompletionStatus === 'in_progress' ? 'active' : 'pending',
     opportunity: ganttStateById.value['phase-opportunity-assessment'] ?? 'pending',
-    approvals: ganttStateById.value['phase-approvals'] === 'complete' ? 'complete' : 'pending',
+    approvals: ganttStateById.value['phase-approvals'] ?? 'pending',
     gantt: ganttSaved.value ? 'complete' : 'pending',
     training: ganttStateById.value['phase-knowledge-transfer'] === 'complete' ? 'complete' : 'pending',
   }
@@ -360,7 +360,7 @@ const ganttStateById = computed(() => {
   const map = {}
   for (const task of ganttTasks.value) {
     let state = 'pending'
-    if (task.phaseStatus === 'secured' || task.actual) state = 'complete'
+    if (task.phaseStatus === 'secured' || (task.id !== 'phase-approvals' && task.actual)) state = 'complete'
     else if (task.phaseStatus === 'in_progress') state = 'active'
     else if (task.actualStatus === 'late') state = 'at_risk'
     map[task.id] = state

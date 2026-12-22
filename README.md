@@ -236,8 +236,8 @@ Project Phases uses one edit lease per project and page, shared across every
 phase that links to that page. It covers Baseline & KPIs and Knowledge Transfer,
 plus Stakeholder Registration, Opportunity Assessment, Scope Statement, Business
 Case, Project Charter, People Consultation & Compliance, Resources, Access &
-Enablement, Safety & Resilience, Gantt, and Decisions & Agreements (BAU Controls).
-Approvals and Lessons Learnt are not covered. Opening a covered page is read-only;
+Enablement, Safety & Resilience, Gantt, Decisions & Agreements (BAU Controls),
+and project-side Approvals. Lessons Learnt is not covered. Opening a covered page is read-only;
 an eligible editor chooses **Edit**, and **Finish editing** releases the lease.
 The existing setup locks, Group source rules, role permissions, and revision
 checks still apply. The page shows the current editor's email and remaining time.
@@ -267,7 +267,7 @@ It provides status plus acquire, heartbeat and release actions. For pages other
 than Baseline, a Super Admin can end another session by supplying an audited
 reason; this does not bypass page permissions or business locks. In-page writes
 (including evidence uploads, comments, reviews, and sign-off) require the token.
-The eleven added pages use `X-Project-Edit-Token`; Baseline and Knowledge Transfer
+The additional pages use `X-Project-Edit-Token`; Baseline and Knowledge Transfer
 retain their original token transport. The server checks the token inside the
 same transaction as the write;
 project row locking serializes acquisition, writes and administrator overrides.
@@ -283,6 +283,12 @@ lease wait for an active session to end, or require an audited Super Admin
 override. The edit lease is separate from business locks, submission states,
 permissions, and optimistic revision checks. Reads, downloads, exports and the
 independent Approvals workflow remain available under their existing permissions.
+On Approvals, the assigned Migration Manager and BPM reviewer share one
+`approvals` session per project. Only the manager can send the final review
+order or request PIDs; either can update PIDs. Choose **Edit** before these
+actions and **Finish editing** to release. Approval decisions, including
+comments, returns, rejections and the separate final review, do not require
+this session. The workflow version check still applies to project-side saves.
 Resources cannot be confirmed or reopened while a Gantt edit session is active,
 because these actions change the availability of the saved cohort plan.
 
@@ -552,9 +558,82 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
 - A nonzero manual adjustment requires a reason and never overwrites the baseline.
   Source, rate and financial histories retain the basis used at each save/refresh/
   submission. Calculation refresh preserves adjustments.
+- **Budget Review** (`/test1`, direct route only; no navigation entry; live data in production)
+  uses `GET /api/approval-cycle/queue/?scope=bpm`. BPM sees assigned products;
+  super admins can inspect all projects without inheriting decision rights.
+  Pipeline includes unfinished projects with intake FTE. Only active BPM steps
+  can be approved. Batch confirmation submits one decision per project and stops
+  at the first failure; earlier approvals remain recorded. Outside Budget requires
+  an attached transfer email (.eml/.msg) or PDF up to 5 MB. No separate FBP or
+  WPM decision is required.
+  Apply migration **0094** before release. BPM, FBP and super admins can download
+  evidence. PID updates use the project Approvals lease; uploading the three-column
+  CSV only fills the form, and Submit is required to save.
 - Complete/submit validates submitted Scope, all locked FTE, financial readiness,
-  business owner, dates and required narrative, then starts the existing approval
-  chain (Area Head, PMO, BPM, conditional FBP, WPM, parallel ELT/GSC Head).
+  business owner, dates and required narrative, then sends the project to BPM
+  Budget Review. Area Head, PMO, FBP and WPM no longer receive new project
+  approval tasks; their existing records are retained. The project Request
+  Details page shows a horizontal MDS approval progress tracker directly below the project
+  header, with links to the BPM workbench and the assigned ELT/GSC Head-1
+  review in the Approvals panel. The read-only Project summary at the bottom of
+  Request Details is collapsed by default and shows submitted Business Case figures,
+  locked headcount, Opportunity Assessment processes and exceptions, and approval history.
+  GSC Site and FPO Catalogue addition
+  requests keep their separate workflows. With an Approvals edit
+  lease the assigned Migration Manager or a Super Admin then selects an approach:
+  GSC Head-1 first, ELT first (both must approve in order), or Manual Email
+  Approval. Submitting an approval file (PDF, MSG, EML, JPG, PNG or DOCX,
+  max 5 MB; migration 0095) replaces both online reviews without recording
+  either signature. Selecting one approach previews the tracker and disables
+  the alternatives. **Change selection** clears the draft before confirmation;
+  the MDS confirmation dialog shows the selected approach before submission.
+  Cancelling that dialog keeps the draft; confirming starts the selected approach
+  and, for online review, puts the request
+  in the first reviewer's Approval Inbox without sending email. Notifications
+  after approval decisions are unchanged. Only the manager and Super Admin can
+  download manual evidence. Before a PID request or external PID update, the
+  Migration Manager or a Super Admin with the Approvals edit lease can cancel a
+  confirmed approach, including one with final decisions or manual evidence.
+  Final decisions are cleared for a new approach; cancelled decisions and
+  evidence remain in the Approvals history. Existing PID drafts remain intact.
+  Cancellation sends no email. PID completion remains mandatory for Secured.
+  At the bottom of the Approvals panel, **PID Creation Requests** shows the
+  selected GSC destination from Migration Intake and positions from locked
+  Scope Statement Final FTE by job level, even before final approval. This request flow supports one
+  destination site; requests are blocked when no site or several are selected.
+  **Request PID Creation** opens Organisation Details, FTE Details and
+  Review & Submit. Its dropdowns use MDS: Standard Customer is a searchable
+  single-select from the reference list, while Nature of Business, Budgeted and
+  Is Confidential are short single-selects without search. Organisation Level
+  Unit 3 can be selected from MDS suggestions or entered manually; changing the
+  customer clears the unit and refreshes the suggestions. The site, Migration
+  Type, FTE count and job levels are read-only. Save Draft is available on all
+  three steps and saves partial entries without a request number or advancing,
+  including before final approval. Next and the step buttons require all
+  Organisation Details fields except Additional Comments before FTE Details,
+  and complete FTE rows with distinct New GSC PIDs before Review & Submit.
+  FTE Details uses a wider, compact table and preloads every locked position;
+  its searchable Country selector uses the Intake country catalogue for the
+  project's areas and preserves existing Intake and draft country values.
+  Add FTE Row is disabled at the approved FTE limit.
+  Submission validates both steps again.
+  Final approval and a current Business Case are required for Submit Request, which generates a
+  WPM Pulse request number such as `REQ_MNL_RU014_190819` (`REQ`, destination
+  GSC site code, two random letters plus three digits, and six random digits).
+  Custom sites without a mapped code use their uppercased site name without
+  spaces or punctuation. The number appears in the site row and opens the
+  submitted details; existing request numbers are unchanged.
+  **Update PID** opens a separate dialog. The manager, a Super Admin or the
+  assigned BPM reviewer can save partial updates or record an external RTM
+  number without a platform request. RTM is required only without a platform
+  request. Super Admins can see both actions at every stage; with locked positions
+  and an active edit session they can draft early, then submit and update after
+  final approval. They cannot
+  approve for others.
+  No external RTM submission is made. Approvals
+  becomes Secured only when every locked final position has a PID. Business
+  Case approval remains independent of PID completion. Apply migration 0093
+  before deploying the updated API.
   It does not create an alternative one-click approval path.
 - Saving a draft persists it without locking or starting approval. Submitting
   automatically locks the page and starts approval. Only the assigned Migration

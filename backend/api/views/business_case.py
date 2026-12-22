@@ -165,6 +165,8 @@ def _reset_workflow(project):
         for key, field in fields.items():
             setattr(workflow, field, None if key == "date" else "")
     workflow.bpm_budget_status = ""
+    history = (workflow.project_approval or {}).get("approachHistory", [])
+    workflow.project_approval = {"approachHistory": history} if history else {}
     workflow.business_case_submitted_date = project.business_case_submission_date
     workflow.area_head_approval_trigger_date = None
     workflow.save()
