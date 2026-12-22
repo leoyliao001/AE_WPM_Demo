@@ -35,6 +35,18 @@
           <span class="card-footer"><span>HR · TAA · GSC Execution</span><span class="card-action">Open TAA <span aria-hidden="true">→</span></span></span>
         </RouterLink>
 
+        <article class="partner-card partner-card--soon" aria-label="Business Performance Management, coming soon">
+          <span class="card-band card-band--bpm" />
+          <span class="card-body">
+            <span class="card-heading">
+              <span class="card-icon card-icon--bpm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4v16h18M6 15l4-4 4 2 6-7M15 6h5v5"/></svg></span>
+              <span><span class="card-kicker">BUSINESS PERFORMANCE MANAGEMENT</span><strong class="card-title">Business Performance Management</strong></span>
+            </span>
+            <span class="card-description">Track migration budgets and monitor business performance.</span>
+          </span>
+          <span class="card-footer"><span>Business Performance Management</span><span class="card-action card-action--disabled">Coming soon</span></span>
+        </article>
+
         <article class="partner-card partner-card--soon" aria-label="Safety &amp; Resilience, coming soon">
           <span class="card-band card-band--bia" />
           <span class="card-body">
@@ -113,7 +125,7 @@ onMounted(loadProjects)
 .msp-hero h1 { font-family: 'Maersk Headline', 'Maersk Text', sans-serif; font-size: 34px; line-height: 1.15; margin: 7px 0 8px; }
 .msp-intro { color: #d6e9f3; font-size: 15px; line-height: 1.5; margin: 0; max-width: 720px; }
 .msp-content { margin: -44px auto 0; max-width: 1320px; padding: 0 24px 40px; position: relative; z-index: 2; }
-.partner-grid { display: grid; gap: 22px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.partner-grid { display: grid; gap: 22px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .partner-card { background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(16,24,40,.07); color: inherit; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-align: left; text-decoration: none; transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease; }
 .partner-grid > .partner-card { min-height: 325px; }
 a.partner-card:hover { border-color: #9fd0e8; box-shadow: 0 12px 28px rgba(16,24,40,.13); transform: translateY(-3px); }
@@ -121,13 +133,15 @@ a.partner-card:focus-visible { outline: 3px solid #42b0d5; outline-offset: 3px; 
 .card-band { flex: 0 0 8px; }
 .card-band--learning { background: linear-gradient(90deg, #7c3aed, #42b0d5); }
 .card-band--taa { background: linear-gradient(90deg, #0073ab, #16a34a); }
+.card-band--bpm { background: linear-gradient(90deg, #0f766e, #22d3ee); }
 .card-band--bia { background: linear-gradient(90deg, #f59e0b, #dc2626); }
 .card-body { display: flex; flex: 1; flex-direction: column; padding: 22px 24px 18px; }
 .card-heading { align-items: center; display: flex; gap: 14px; margin-bottom: 12px; min-height: 52px; }
-.card-icon { align-items: center; border-radius: 12px; display: flex; flex: 0 0 52px; height: 52px; justify-content: center; }
+.card-icon { align-items: center; align-self: flex-start; border-radius: 12px; display: flex; flex: 0 0 52px; height: 52px; justify-content: center; }
 .card-icon svg { fill: none; height: 26px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; width: 26px; }
 .card-icon--learning { background: #efe7fd; color: #7c3aed; }
 .card-icon--taa { background: #e3f5ea; color: #167a3e; }
+.card-icon--bpm { background: #ccfbf1; color: #0f766e; }
 .card-icon--bia { background: #fff0cf; color: #9a6200; }
 .card-kicker { color: var(--blue); display: block; font-size: 10px; font-weight: 800; letter-spacing: 1.1px; }
 .card-title { color: #080f18; display: block; font-size: 20px; line-height: 1.2; margin-top: 2px; }
@@ -151,6 +165,7 @@ a.partner-card:hover .card-action { background: var(--blue); }
 .hub-feedback { color: var(--muted); font-size: 12px; margin: 0 auto; max-width: 1320px; padding: 0 24px 18px; }
 .hub-feedback--error { color: #b42318; }
 .hub-feedback button { background: none; border: 0; color: #0073ab; cursor: pointer; font: inherit; font-weight: 700; }
+@media (max-width: 1200px) { .partner-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .partner-grid { gap: 14px; grid-template-columns: 1fr; } .partner-card { min-height: 290px; } .msp-principles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .msp-hero { min-height: 260px; padding: 26px 20px 68px; } .msp-hero h1 { font-size: 28px; } .msp-intro { font-size: 14px; } .msp-content { padding-inline: 16px; } .card-body { padding: 18px 18px 16px; } .card-footer { padding-inline: 14px; } .msp-principles { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { a.partner-card { transition: none; } a.partner-card:hover { transform: none; } }
