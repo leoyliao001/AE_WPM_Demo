@@ -461,12 +461,9 @@ const ARTEFACT_STAGES = [
     icon: 'mi-play-circle',
     color: '#9566ef',
     items: [
-      { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Access and enablement requirements', source: 'access_enablement' },
       { label: 'Knowledge transfer', source: 'knowledge-transfer' },
-      { label: 'Baseline & KPIs', source: 'baseline_kpis' },
-      { label: 'Safety & Resilience', source: 'business_impact_analysis' },
-      { label: 'Gantt', source: 'gantt' }
+      { label: 'Baseline & KPIs', source: 'baseline_kpis' }
     ]
   },
   {
@@ -478,8 +475,7 @@ const ARTEFACT_STAGES = [
     color: '#6dac39',
     items: [
       { label: 'Baseline & KPIs', source: 'baseline_kpis' },
-      { label: 'Safety & Resilience', source: 'business_impact_analysis' },
-      { label: 'Gantt', source: 'gantt' }
+      { label: 'Safety & Resilience', source: 'business_impact_analysis' }
     ]
   },
   {
