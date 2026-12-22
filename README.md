@@ -671,7 +671,10 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   from the API; the guides do not change permissions or project data.
 - Stakeholder Registration is viewable by signed-in users; only saved, assigned
   Migration Managers, WPM Focals and Super Admins can edit it. Existing restricted-role
-  assigner rules still apply. Lock each required role, then manually select
+  assigner rules still apply. Assigned WPM Focals and Super Admins can search
+  the people directory by name or email to assign a Migration Manager, even
+  if the person is not a Migration Team Manager. The assignment applies only
+  to the project. Lock each required role, then manually select
   **Lock Page** to mark the registration Secured in Project Phases and Gantt.
   Optional roles need not be locked, but the page must be unlocked before
   changing them. Unlocking a required role also clears page completion. Existing

@@ -36,7 +36,7 @@
                 <h3>Project Team defaults and manual assignment</h3>
                 <ol>
                   <li>Migration Team Managers and Members are Project Team defaults. Select a Project Team member or search the directory directly in a role; selected directory people are added to the team when saved.</li>
-                  <li><strong>Migration Manager</strong> is initially selected from Migration Team records with Role=Manager. Super Admins can reassign Migration Manager from the full Project Team.</li>
+                  <li><strong>Migration Manager</strong> defaults to Migration Team records with Role=Manager. Assigned WPM Focals and Super Admins can also search the people directory to assign someone to this project.</li>
                   <li><strong>WPM Focals</strong> are initially selected from all Migration Team records with Role=Wpm_Focal.</li>
                   <li>Select <strong>Save draft</strong> to persist changes. Adding people or changing selections locally is not a database save.</li>
                 </ol>
@@ -71,7 +71,6 @@
             <span v-if="error" class="feedback feedback--error" role="alert">{{ error }}</span>
             <span v-if="success" class="feedback feedback--success" role="status">{{ success }}</span>
             <mc-button appearance="neutral" variant="outlined" fit="small" :label="busy === 'export' ? 'Exporting…' : 'Export'" :disabled="Boolean(busy)" @click="exportRegistry" />
-            <mc-button appearance="neutral" variant="outlined" fit="small" :label="`Project Team (${teamMembers.length})`" :disabled="Boolean(busy)" @click="teamPanelOpen = true" />
             <mc-button appearance="primary" fit="small" :label="busy === 'save' ? 'Saving…' : 'Save draft'" :disabled="Boolean(busy) || !canEditPage" @click="saveDraft" />
           </div>
         </header>
@@ -187,13 +186,14 @@
               <span class="assignment-rule-note__label">Assignment rule</span>
               <strong>{{ activeRole.code === 'migration_manager' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.code === 'wpm_focals' ? 'Defaulted from Migration Team (Role=Wpm_Focal)' : activeRole.assignmentRule ? `Assigned by ${activeRole.assignmentRule}` : 'Select from the Project Team or directory' }}</strong>
               <small v-if="activeRole.assignmentRule">The assigning person must already be assigned and locked in the specified role.</small>
-              <small v-else-if="activeRole.code === 'migration_manager'">Choose the Migration Team Managers to use for this project. Super Admins can switch to Project Team candidates; changes here do not modify Migration Team.</small>
+              <small v-else-if="activeRole.code === 'migration_manager'">Search the people directory by name or email, or select a Migration Team Manager. Changes here do not modify Migration Team.</small>
               <small v-else-if="activeRole.code === 'wpm_focals'">Choose from all Migration Team records with Role=Wpm_Focal. Changes here do not modify Migration Team.</small>
               <small v-else>Any authorized project editor can select a Project Team member or search the directory.</small>
             </div>
             <div v-if="!registration.permissions?.edit" class="assignment-readonly-note">Only an assigned Migration Manager or Super Admin can edit this registration.</div>
             <div v-else-if="pageLocked" class="assignment-readonly-note">The page is locked. Unlock the page before editing.</div>
-            <div v-else-if="!canEditActiveRole" class="assignment-readonly-note">You can view this role, but only a locked {{ activeRole.assignmentRule }} can change its assignment.</div>
+            <div v-else-if="activeRole.code === 'migration_manager' && !assignmentPermissions.migration_manager" class="assignment-readonly-note">Only an assigned WPM Focal or Super Admin can change this assignment.</div>
+            <div v-else-if="activeRole.code !== 'migration_manager' && !canEditActiveRole" class="assignment-readonly-note">You can view this role, but only a locked {{ activeRole.assignmentRule }} can change its assignment.</div>
             <div v-if="isLocked(activeRole.code)" class="locked-notice">Locked by {{ activeAssignment.lockedBy }}. Unlock before changing assigned people.</div>
 
             <template v-if="activeRole.code === 'msp_focals'">
@@ -227,8 +227,8 @@
             <template v-else>
               <label v-if="!activeRole.required" class="na-option"><input v-model="activeAssignment.notApplicable" type="checkbox" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /> Not applicable</label>
               <template v-if="!activeAssignment.notApplicable">
-                <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Select one or more Manager records.' : 'Select a Project Team member or search the directory by name or email.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
-                <label class="search-box"><span class="sr-only">Search assignment candidates</span><input v-model="memberQuery" type="search" autocomplete="off" :disabled="!canEditActiveRole" :placeholder="activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team or directory by name or email…'" /></label>
+                <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.code === 'migration_manager' ? 'Select one or more managers or search the people directory.' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Select one or more Manager records.' : 'Select a Project Team member or search the directory by name or email.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
+                <label class="search-box"><span class="sr-only">{{ activeRole.code === 'migration_manager' ? 'Search Migration Managers by name or email' : 'Search assignment candidates' }}</span><input v-model="memberQuery" type="search" autocomplete="off" :disabled="activeRole.code !== 'migration_manager' && !canEditActiveRole" :placeholder="activeRole.code === 'migration_manager' ? 'Search Migration Managers by name or email…' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team or directory by name or email…'" /></label>
                 <div v-if="filteredTeamMembers.length || availableDirectoryPeople.length" class="member-picker">
                   <label v-for="person in filteredTeamMembers" :key="person.id" class="member-option" :class="{ 'member-option--selected': activeAssignment.personIds.includes(person.id) }">
                     <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :checked="activeAssignment.personIds.includes(person.id)" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="togglePerson(person.id, $event.target.checked)" />
@@ -251,7 +251,7 @@
 
             <p v-if="error" class="directory-message directory-message--error" role="alert">{{ error }}</p>
             <label class="field-label notes-field">Notes (optional)<textarea v-model="activeAssignment.notes" rows="3" placeholder="Add a note…" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
-            <div class="drawer-note">{{ activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Migration Manager options come from the Migration Team table. The selected assignment is saved only for this project.' : 'Directory selections are added to the Project Team when saved. Locked stakeholders are used for approvals and notifications.' }}</div>
+            <div class="drawer-note">{{ activeRole.code === 'migration_manager' ? 'The selected Migration Managers are saved only for this project.' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Migration Manager options come from the Migration Team table. The selected assignment is saved only for this project.' : 'Directory selections are added to the Project Team when saved. Locked stakeholders are used for approvals and notifications.' }}</div>
           </div>
           <footer class="drawer-footer">
             <button class="button button--outline" type="button" :disabled="Boolean(busy)" @click="closeRole">Cancel</button>
@@ -369,27 +369,51 @@ const pageLocked = computed(() => Boolean(registration.value?.pageLockedAt))
 const canEditPage = computed(() => leaseCanEdit.value && Boolean(registration.value?.permissions?.edit) && !pageLocked.value)
 const canLockPage = computed(() => requiredCount.value > 0 && lockedRequiredCount.value === requiredCount.value)
 const mspRows = computed(() => registration.value?.assignments?.msp_focals?.mspRows || [])
+const directoryMatchEmails = computed(() => new Set(roleDirectoryResults.value.map((person) =>
+  (person.mail || '').trim().toLowerCase()
+).filter(Boolean)))
+const migrationManagerCandidates = computed(() => {
+  const options = registration.value?.migrationManagerOptions || []
+  const selected = new Set(activeAssignment.value.personIds)
+  const byEmail = new Map(options.map((person) => [person.email.toLowerCase(), person]))
+  for (const person of roleTeamMembers.value) {
+    const email = person.email.toLowerCase()
+    if (selected.has(person.id) || (!byEmail.has(email) && directoryMatchEmails.value.has(email))) {
+      byEmail.set(email, person)
+    }
+  }
+  return [...byEmail.values()]
+})
 const assignmentCandidates = computed(() =>
   activeRole.value?.source === 'migration_team'
     ? activeRole.value.code === 'wpm_focals'
       ? registration.value?.wpmFocalOptions || []
-      : registration.value?.migrationManagerOptions || []
+      : migrationManagerCandidates.value
     : roleTeamMembers.value
 )
 const canSearchRoleDirectory = computed(() => activeRole.value?.source !== 'migration_team'
+  || (activeRole.value?.code === 'migration_manager' && canEditActiveRole.value && !isLocked('migration_manager'))
   || (registration.value?.isSuperAdmin && managerCandidateScope.value === 'project_team'))
 const filteredTeamMembers = computed(() => {
   const query = memberQuery.value.trim().toLowerCase()
   if (!query) return assignmentCandidates.value
-  const directoryEmails = new Set(roleDirectoryResults.value.map((person) => (person.mail || '').trim().toLowerCase()).filter(Boolean))
+  if (activeRole.value?.code === 'migration_manager' && managerCandidateScope.value === 'migration_team') {
+    const terms = query.split(/\s+/)
+    return assignmentCandidates.value.filter((person) => {
+      const nameAndEmail = `${person.fullName} ${person.email}`.toLowerCase()
+      return terms.every((term) => nameAndEmail.includes(term))
+        || directoryMatchEmails.value.has(person.email.toLowerCase())
+    })
+  }
   return assignmentCandidates.value.filter((person) =>
     `${person.fullName} ${person.email} ${person.organization} ${person.location}`.toLowerCase().includes(query)
-    || (canSearchRoleDirectory.value && directoryEmails.has(person.email.trim().toLowerCase()))
+    || (canSearchRoleDirectory.value && directoryMatchEmails.value.has(person.email.trim().toLowerCase()))
   )
 })
 const availableDirectoryPeople = computed(() => {
   if (!canSearchRoleDirectory.value || !roleDirectorySearched.value) return []
-  const emails = new Set(roleTeamMembers.value.map((person) => person.email.trim().toLowerCase()))
+  const candidates = activeRole.value?.code === 'migration_manager' ? migrationManagerCandidates.value : roleTeamMembers.value
+  const emails = new Set(candidates.map((person) => person.email.trim().toLowerCase()))
   return roleDirectoryResults.value.filter((person) => {
     const email = (person.mail || '').trim().toLowerCase()
     if (email && emails.has(email)) return false
@@ -399,7 +423,11 @@ const availableDirectoryPeople = computed(() => {
 })
 const activeAssignment = computed(() => roleDraft.value || { personIds: [], mspRows: [], notes: '', notApplicable: false })
 const assignmentPermissions = computed(() => registration.value?.assignmentPermissions || {})
-const canEditActiveRole = computed(() => canEditPage.value && (!activeRole.value?.assignmentRule || assignmentPermissions.value[activeRole.value.code] === true))
+const canEditActiveRole = computed(() => canEditPage.value && (
+  activeRole.value?.assignmentRule || activeRole.value?.code === 'migration_manager'
+    ? assignmentPermissions.value[activeRole.value.code] === true
+    : true
+))
 const statusKey = computed(() => {
   if (registration.value?.status === 'secured') return 'locked'
   return registration.value?.status === 'in_progress' ? 'progress' : 'not-started'

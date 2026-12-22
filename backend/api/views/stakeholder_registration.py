@@ -593,6 +593,16 @@ def save_stakeholder_registration(request, project_id):
                 manager_ids = {person["id"] for person in managers} | {
                     person["id"] for person in team_members if normalize_email(person.get("email")) in manager_emails
                 }
+                directory_candidates = [person for person in team_members if person["id"] not in manager_ids]
+                if directory_candidates:
+                    directory_query = Q()
+                    for person in directory_candidates:
+                        directory_query |= Q(mail__iexact=person["email"])
+                    directory_emails = {
+                        normalize_email(mail)
+                        for mail in UserNameList.objects.filter(directory_query).values_list("mail", flat=True)
+                    }
+                    manager_ids.update(person["id"] for person in directory_candidates if person["email"] in directory_emails)
                 wpm_focal_ids = {
                     person["id"] for person in _migration_team_people("Wpm_Focal")
                 }

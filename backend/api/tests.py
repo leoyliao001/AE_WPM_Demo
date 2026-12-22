@@ -333,6 +333,7 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 	def test_wpm_focal_can_assign_migration_manager(self):
 		wpm = MigrationTeam.objects.create(role="Wpm_Focal", email="wpm@example.com")
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+		contact = UserNameList.objects.create(display_name="Taylor Chen", mail="taylor.chen@example.com")
 		project = MigrationIntakeSubmission.objects.create(
 			migration_request_id="WPM_PRJ_WPM_ASSIGN",
 			requestor="outside@example.com",
@@ -349,16 +350,22 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 				"migration_manager": {"personIds": []},
 			},
 		)
+		stakeholder_url = f"/api/migration-dashboard/projects/{project.id}/stakeholder-registration/"
+		search = self.client.get(f"{stakeholder_url}people/", {"q": "taylor chen"}, HTTP_X_USER_EMAIL=wpm.email)
+		self.assertEqual(search.status_code, 200)
+		self.assertEqual([row["mail"] for row in search.data["rows"]], [contact.mail])
+		directory_member = {"id": "directory-contact", "fullName": contact.display_name, "email": contact.mail}
 		response = self.edit_post(
-			f"/api/migration-dashboard/projects/{project.id}/stakeholder-registration/save/",
+			f"{stakeholder_url}save/",
 			{
 				"teamMembers": [
 					{"id": f"migration-team-{wpm.id}", "fullName": "WPM", "email": wpm.email},
 					{"id": f"migration-team-{manager.id}", "fullName": "Manager", "email": manager.email},
+					directory_member,
 				],
 				"assignments": {
 					"wpm_focals": {"personIds": [f"migration-team-{wpm.id}"]},
-					"migration_manager": {"personIds": [f"migration-team-{manager.id}"]},
+					"migration_manager": {"personIds": [f"migration-team-{manager.id}", directory_member["id"]]},
 				},
 			},
 			project=project,
@@ -368,8 +375,9 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(
 			response.data["assignments"]["migration_manager"]["personIds"],
-			[f"migration-team-{manager.id}"],
+			[f"migration-team-{manager.id}", directory_member["id"]],
 		)
+		self.assertFalse(MigrationTeam.objects.filter(email=contact.mail).exists())
 
 	def test_catalog_includes_manual_gsc_leaders_and_empty_project_roster(self):
 		response = self.client.get(self.url, **self.headers)
@@ -453,7 +461,7 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 			[f"migration-team-{wpm_one.id}", f"migration-team-{wpm_two.id}"],
 		)
 
-	def test_migration_manager_rejects_ids_outside_manager_directory(self):
+	def test_migration_manager_rejects_people_outside_migration_team_managers_and_people_directory(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
 		MigrationTeam.objects.create(role="Member", email="member@example.com")
 		StakeholderRegistration.objects.create(
