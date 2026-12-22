@@ -431,6 +431,7 @@ const ARTEFACT_STAGES = [
       { label: 'Scope Statement', source: 'scope_statement' },
       { label: 'Business Case', source: 'business_case' },
       { label: 'Project Charter', source: 'project_charter' },
+      { label: 'Approvals', source: 'approvals' },
       { label: 'People Consultation & Compliance', source: 'people_consultation' },
       { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Access & Enablement Requirements', source: 'access_enablement' },
