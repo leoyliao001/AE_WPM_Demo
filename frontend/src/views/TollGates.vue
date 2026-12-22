@@ -435,7 +435,6 @@ const ARTEFACT_STAGES = [
       { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Access & Enablement Requirements', source: 'access_enablement' },
       { label: 'Safety & Resilience', source: 'business_impact_analysis' },
-      { label: 'Approvals', source: 'approvals' },
       { label: 'Gantt', source: 'gantt' }
     ]
   },
