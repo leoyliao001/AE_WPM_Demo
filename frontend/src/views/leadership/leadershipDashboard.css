@@ -62,6 +62,14 @@
 .health-section { padding: 12px; }
 .health-section h3 { margin-bottom: 9px; }
 .health-section h3, .leadership-panel-heading h3 { font-size: 15px; }
+.health-lifecycle-heading { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin-bottom: 9px; }
+.health-lifecycle-heading h3, .health-lifecycle-dialog h3 { margin: 0; }
+.health-lifecycle-help { align-items: center; display: inline-flex; gap: 6px; }
+.leadership-dashboard .health-lifecycle-dialog { max-width: min(680px, 90vw); padding: 8px 14px 16px; }
+.health-lifecycle-dialog::backdrop { background: #03264088; }
+.health-lifecycle-rules { color: var(--muted); font-size: 13px; line-height: 1.55; padding: 0 12px; }
+.health-lifecycle-rules dt { color: var(--ink); font-weight: 700; margin-top: 8px; }
+.health-lifecycle-rules dd { margin: 2px 0 0; }
 .leadership-panel-heading { padding: 10px 12px; }
 .health-table { min-width: 1120px; }
 .timeline-heading { min-width: 324px; }

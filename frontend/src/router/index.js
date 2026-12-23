@@ -218,7 +218,8 @@ const routes = [
     component: ScopeStatementsDatabase
   },
   { path: '/approval-cycle', name: 'ApprovalCycle', component: ApprovalCycle },
-  { path: '/test1', name: 'BudgetReview', component: () => import('../views/BudgetReview.vue') },
+  { path: '/migration-success-partners/business-performance-management', name: 'BudgetReview', component: () => import('../views/BudgetReview.vue') },
+  { path: '/test1', redirect: { name: 'BudgetReview' } },
   {
     path: '/approval-cycle/review/:migrationRequestId/:role',
     name: 'ApprovalFinalReview',

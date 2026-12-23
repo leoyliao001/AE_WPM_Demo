@@ -35,17 +35,18 @@
           <span class="card-footer"><span>HR · TAA · GSC Execution</span><span class="card-action">Open TAA <span aria-hidden="true">→</span></span></span>
         </RouterLink>
 
-        <article class="partner-card partner-card--soon" aria-label="Business Performance Management, coming soon">
+        <RouterLink :to="{ name: 'BudgetReview' }" class="partner-card">
           <span class="card-band card-band--bpm" />
           <span class="card-body">
             <span class="card-heading">
               <span class="card-icon card-icon--bpm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4v16h18M6 15l4-4 4 2 6-7M15 6h5v5"/></svg></span>
-              <span><span class="card-kicker">BUSINESS PERFORMANCE MANAGEMENT</span><strong class="card-title">Business Performance Management</strong></span>
+              <span><span class="card-kicker">BUSINESS PERFORMANCE MANAGEMENT</span><strong class="card-title">BPM</strong></span>
             </span>
-            <span class="card-description">Track migration budgets and monitor business performance.</span>
+            <span class="card-description">Review project budgets, attach transfer evidence and track PID creation for approved migrations.</span>
+            <span class="card-stats"><span><b>{{ activeMigrations }}</b><small>Approved or pipeline</small></span><span><b>{{ pipelineFtes }}</b><small>Pipeline FTEs</small></span><span><b>{{ approvedFtes }}</b><small>Approved FTEs</small></span></span>
           </span>
-          <span class="card-footer"><span>Business Performance Management</span><span class="card-action card-action--disabled">Coming soon</span></span>
-        </article>
+          <span class="card-footer"><span>Budget Review · PID Creation</span><span class="card-action">Open BPM <span aria-hidden="true">→</span></span></span>
+        </RouterLink>
 
         <article class="partner-card partner-card--soon" aria-label="Safety &amp; Resilience, coming soon">
           <span class="card-band card-band--bia" />

@@ -186,7 +186,7 @@
         <ProjectApprovalPanel v-if="detail.projectApproval" ref="projectPanel" :key="detail.id" :row="detail"
           :stage="stageNameFor(detail)" :reload="reloadProjectApproval" @saved="replaceRow">
           <template #review>
-            <router-link v-if="detail.actionable && detail.currentRole === 'bpm'" to="/test1">Open BPM Budget Review</router-link>
+            <router-link v-if="detail.actionable && detail.currentRole === 'bpm'" :to="{ name: 'BudgetReview' }">Open BPM Budget Review</router-link>
             <router-link v-if="detail.actionable && ['elt', 'gsc_head'].includes(detail.currentRole)"
               :to="{ path: `/approval-cycle/review/${detail.id}/${detail.currentRole}`, query: route.query }">
               Review as {{ stageNameFor(detail) }}

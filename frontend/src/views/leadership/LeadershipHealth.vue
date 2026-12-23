@@ -8,7 +8,7 @@
       <mc-select :key="options[key].map(option => option.value).join('|')" :label="label" fit="small" width="full-width"
                  :listsearch="options[key].length > 8" optionsheight="320px" :value.prop="filters[key] || ALL"
                  @optionselected="setFilter(key, $event.detail?.value ?? $event.currentTarget.value)">
-        <mc-option :value="ALL">All</mc-option>
+        <mc-option :value="ALL">{{ key === 'region' ? 'All regions' : key === 'area' ? allAreasLabel : 'All' }}</mc-option>
         <mc-option v-for="option in options[key]" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
       </mc-select>
     </div>
@@ -31,7 +31,14 @@
     </div>
 
     <section class="leadership-panel health-section health-lifecycle" aria-labelledby="health-lifecycle-title">
-      <h3 id="health-lifecycle-title">WPM Lifecycle Phase Distribution</h3>
+      <div class="health-lifecycle-heading">
+        <h3 id="health-lifecycle-title">WPM Lifecycle Phase Distribution</h3>
+        <button type="button" class="leadership-button health-lifecycle-help" aria-haspopup="dialog"
+                @click="openLifecycleHelp">
+          <mc-icon icon="mi-info-circle" size="16" aria-hidden="true" />
+          <span>How phases are calculated</span>
+        </button>
+      </div>
       <div class="health-phases">
         <article v-for="stage in stageDistribution" :key="stage.key" class="health-phase">
           <div class="health-phase__top">
@@ -45,6 +52,22 @@
           </div>
         </article>
       </div>
+      <dialog ref="lifecycleDialog" class="leadership-panel action-dialog health-lifecycle-dialog" aria-labelledby="health-lifecycle-help-title">
+        <div class="leadership-panel-heading">
+          <h3 id="health-lifecycle-help-title">How phases are calculated</h3>
+          <form method="dialog"><button class="leadership-button" autofocus>Close</button></form>
+        </div>
+        <div class="health-lifecycle-rules">
+          <p>Each project counts once. The system checks the stages in order using saved project records and reports the first stage whose requirements are not yet met. Target dates do not advance a project, and the distribution counts projects, not FTE.</p>
+          <dl>
+            <template v-for="stage in lifecycleStages" :key="stage.key">
+              <dt>{{ stage.label }}</dt>
+              <dd>{{ stage.rule }}</dd>
+            </template>
+          </dl>
+          <p><strong>Percentage:</strong> Projects in the phase ÷ all projects matching the current filters × 100, rounded to the nearest whole percent. With no matching projects, every phase shows 0%. Completed projects are still counted in phase 5.</p>
+        </div>
+      </dialog>
     </section>
 
     <section class="leadership-panel health-overview">
@@ -109,7 +132,9 @@ const loading = ref(true)
 const loadError = ref('')
 const retry = ref(0)
 const showAll = ref(false)
+const lifecycleDialog = ref(null)
 const areas = computed(() => filters.region ? getAreasForRegion(filters.region) : allAreas)
+const allAreasLabel = computed(() => filters.region ? `All areas in ${filters.region}` : 'All areas')
 
 function roleOptions(key) {
   const people = new Map(projects.value.flatMap(project => project[key].map(person => [person.email, person.name])))
@@ -140,11 +165,16 @@ const filtered = computed(() => projects.value.filter(project =>
 ))
 const totalFte = computed(() => filtered.value.reduce((sum, project) => sum + project.fte, 0))
 const lifecycleStages = [
-  { key: 'initiate', label: '1. Initiate', icon: 'mi-flag' },
-  { key: 'plan', label: '2. Plan', icon: 'mi-map' },
-  { key: 'execute', label: '3. Execute', icon: 'mi-play-circle' },
-  { key: 'monitor_control', label: '4. Monitor & Control', icon: 'mi-chart-bars-vertical' },
-  { key: 'close_realize_value', label: '5. Close & Realise Value', icon: 'mi-check-circle' },
+  { key: 'initiate', label: '1. Initiate', icon: 'mi-flag',
+    rule: 'Stakeholder Registration, Opportunity Assessment, Scope Statement, Business Case, Project Charter and Approvals must all be secured. A Gantt plan must exist, and Resources must be confirmed against the current Scope version. Safety & Resilience does not block this phase.' },
+  { key: 'plan', label: '2. Plan', icon: 'mi-map',
+    rule: 'Resources must match the locked Scope FTE, and each position requiring recruitment must have a Requisition ID and be marked Onboarded. A Gantt plan must exist. Foundational Training planning, Knowledge Transfer delivery ownership and material readiness must each show 100%, and KPI definitions must be submitted for every Resources cohort.' },
+  { key: 'execute', label: '3. Execute', icon: 'mi-play-circle',
+    rule: 'Access & Enablement must be secured. Training evidence must be uploaded. Every position in each Resources cohort must have a matching training record with a name, APMM ID, valid Knowledge Transfer score and, where required, a valid Foundational Training score.' },
+  { key: 'monitor_control', label: '4. Monitor & Control', icon: 'mi-chart-bars-vertical',
+    rule: 'Safety & Resilience must be fully signed off, and each cohort must have a saved result for every KPI week, including any Hypercare extensions.' },
+  { key: 'close_realize_value', label: '5. Close & Realise Value', icon: 'mi-check-circle',
+    rule: 'After the first four stages are complete, the project enters this phase. Once Lessons Learnt has been submitted and Decisions & Agreements has been confirmed, the project receives a Completed tag and remains in phase 5.' },
 ]
 const stageLabels = Object.fromEntries(lifecycleStages.map(stage => [stage.key, stage.label.replace(/^\d\.\s/, '')]))
 const stageDistribution = computed(() => lifecycleStages.map(stage => {
@@ -152,6 +182,10 @@ const stageDistribution = computed(() => lifecycleStages.map(stage => {
   return { ...stage, count, percent: filtered.value.length ? Math.round(count / filtered.value.length * 100) : 0 }
 }))
 const displayed = computed(() => showAll.value ? filtered.value : filtered.value.slice(0, 5))
+
+function openLifecycleHelp() {
+  lifecycleDialog.value.showModal()
+}
 
 watch([() => props.active, retry], async ([active], _, onCleanup) => {
   if (!active) return

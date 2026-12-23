@@ -5,7 +5,7 @@ from rest_framework.response import Response
 
 from api.models import MigrationIntakeSubmission, ProjectResources
 from api.permissions.attributes_access import get_request_email, normalize_email
-from api.services.project_artefacts import scope_source, visible_resource_projects
+from api.services.project_artefacts import AREA_FIELDS, scope_source, visible_resource_projects
 from api.views.scope_statement import _has_scope_statement_access
 
 
@@ -38,14 +38,23 @@ def _project_report(project, rows, capacity, year):
     for row, tentative, actual in positions:
         cohort = (row.get("cohort") or "").strip() or None
         has_actual = actual is not None and bool((row.get("apmmId") or "").strip())
-        in_year = (tentative and tentative.year == year) or (has_actual and actual.year == year)
+        release = _saved_date(row.get("releaseDate"))
+        has_deletion = release is not None and release.year == year and all(
+            isinstance(row.get(field), str) and row[field].strip() for field in AREA_FIELDS
+        )
+        in_year = (tentative and tentative.year == year) or (has_actual and actual.year == year) or has_deletion
         if not in_year and tentative is not None:
             continue
-        bucket = cohorts.setdefault(cohort, {"cohort": cohort, "planned": [0] * 12 if plan_available else None, "actual": [0] * 12})
+        bucket = cohorts.setdefault(cohort, {
+            "cohort": cohort, "planned": [0] * 12 if plan_available else None,
+            "actual": [0] * 12, "areaPidDeletion": [0] * 12,
+        })
         if plan_available and tentative and tentative.year == year:
             bucket["planned"][tentative.month - 1] += 1
         if has_actual and actual.year == year:
             bucket["actual"][actual.month - 1] += 1
+        if has_deletion:
+            bucket["areaPidDeletion"][release.month - 1] += 1
 
     return {
         "id": project.pk,

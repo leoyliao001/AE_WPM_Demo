@@ -492,6 +492,27 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         previous, = self.client.get(url, {"year": 2025}).data["projects"][0]["cohorts"]
         self.assertEqual((previous["planned"][11], sum(previous["actual"])), (1, 0))
 
+    def test_bowler_counts_only_complete_area_rows_by_release_month_and_year(self):
+        area = {
+            "region": "EUR", "area": "EME", "country": "Egypt",
+            "areaPid": "A401", "areaApmmId": "ABC123",
+        }
+        ProjectResources.objects.create(project=self.project, rows=[
+            {**area, "cohort": "Wave 1", "releaseDate": "2026-01-31", "tentativeDoj": "2025-12-05"},
+            {**area, "cohort": "Wave 1", "releaseDate": "2026-02-01"},
+            {**area, "cohort": "Wave 1", "releaseDate": "2026-02-04", "country": " "},
+            {**area, "cohort": "Wave 1", "releaseDate": "2026-02-30"},
+            {**area, "cohort": "Wave 1", "releaseDate": "2025-12-31"},
+        ])
+        url = "/api/migration-dashboard/bowlers/"
+        response = self.client.get(url, {"year": 2026})
+        cohort, = response.data["projects"][0]["cohorts"]
+        self.assertEqual(cohort["areaPidDeletion"], [1, 1] + [0] * 10)
+        self.assertEqual(sum(cohort["actual"]), 0)
+        self.assertNotContains(response, "ABC123")
+        previous, = self.client.get(url, {"year": 2025}).data["projects"][0]["cohorts"]
+        self.assertEqual(previous["areaPidDeletion"], [0] * 11 + [1])
+
     def test_bowler_excludes_over_capacity_plan_but_keeps_actual(self):
         ProjectResources.objects.create(project=self.project, rows=[
             {"tentativeDoj": "2026-01-05", "actualDoj": "2026-02-10", "apmmId": "ID-1"},

@@ -565,7 +565,7 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
 - A nonzero manual adjustment requires a reason and never overwrites the baseline.
   Source, rate and financial histories retain the basis used at each save/refresh/
   submission. Calculation refresh preserves adjustments.
-- **Budget Review** (`/test1`, direct route only; no navigation entry; live data in production)
+- **Budget Review** (MSP Hub → BPM, `/migration-success-partners/business-performance-management`; `/test1` redirects here)
   uses `GET /api/approval-cycle/queue/?scope=bpm`. BPM sees assigned products;
   super admins can inspect all projects without inheriting decision rights.
   Pipeline includes unfinished projects with intake FTE. Only active BPM steps
@@ -831,7 +831,9 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 
 Migration [0096](./backend/api/migrations/0096_remove_executive_summary_note.py) drops the old Executive Summary notes table and its data when applied. Export any notes that need to be retained before running it on a shared database.
 
-Bowlers reuses the Intake Form's Product and Region/Area options and drills down from Product → Region → Area → Project → Resources Cohort. The read-only `/api/migration-dashboard/bowlers/?year=YYYY` endpoint uses the same visibility as the Resources list, with Planned restricted to projects whose Scope Statement the viewer can access. Each saved Resources position with a Tentative DOJ counts once against locked Scope Final FTE; unmatched FTE stays unscheduled, and over-capacity projects are excluded from Planned. Actual counts saved Resources positions with an Actual DOJ and APMM ID by their Actual DOJ month, regardless of hiring status. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated. The reporting month controls YTD, visible actuals, and RAG. HyperCare Exit and Area PID Deletion are not reported yet.
+Bowlers reuses the Intake Form's Product and Region/Area options and drills down from Product → Region → Area → Project → Resources Cohort. The read-only `/api/migration-dashboard/bowlers/?year=YYYY` endpoint uses the same visibility as the Resources list, with Planned restricted to projects whose Scope Statement the viewer can access. Each saved Resources position with a Tentative DOJ counts once against locked Scope Final FTE; unmatched FTE stays unscheduled, and over-capacity projects are excluded from Planned. Actual counts saved Resources positions with an Actual DOJ and APMM ID by their Actual DOJ month, regardless of hiring status. **Area PID** has one **Deletion** row: each saved Resources Area row with Region, Area, Country, Area PID, Area APMM ID, and a valid Release Date counts once in its Release Date month. Its Full Year total spans all twelve months, while YTD stops at the selected reporting month. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated. The reporting month controls YTD, visible onboarding actuals, and onboarding RAG. HyperCare Exit is not reported yet.
+
+On Project Health Status, open **How phases are calculated** beside **WPM Lifecycle Phase Distribution** to see the five stage requirements and percentage formula. The Area filter follows the selected Region and clears an Area that does not belong to the new Region.
 
 #### Scope Statement workspace
 

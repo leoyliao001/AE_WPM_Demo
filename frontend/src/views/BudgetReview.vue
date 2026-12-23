@@ -2,7 +2,7 @@
   <section class="budget">
     <header>
       <div>
-        <div class="eyebrow">Business Performance Management</div>
+        <div class="eyebrow"><RouterLink to="/migration-success-partners">MSP Hub</RouterLink> › Business Performance Management</div>
         <h1>Budget Review</h1>
       </div>
       <div class="actions">
@@ -16,7 +16,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="card.icon" /></svg>
           {{ card.title }}
         </h2>
-        <button v-for="[label, value, target] in card.metrics" :key="label" @click="tab = target">
+        <button v-for="[label, value, target] in card.metrics" :key="label" @click="showQueue(target)">
           {{ label }}<b>{{ value.toLocaleString('en-US') }}</b>
         </button>
       </section>
@@ -36,7 +36,7 @@
       </button>
     </div>
     </div>
-    <nav aria-label="Budget views">
+    <nav ref="views" aria-label="Budget views">
       <button v-for="(name, key) in tabs" :key="key" :aria-pressed="tab === key" @click="tab = key">
         {{ name }} <small>{{ queues[key].length }}</small>
       </button>
@@ -54,7 +54,7 @@
       <div class="actions">
         <input v-model="search" type="search" placeholder="Search project, ID or PID" aria-label="Search projects">
         <mc-button fit="small" variant="plain" appearance="neutral" label="Clear filters" @click="clearFilters" />
-        <mc-button v-if="tab === 'todo'" fit="small" :label="`Approve selected (${picked.length})`" :disabled="busy || !picked.length" @click="approve(picked)" />
+        <mc-button v-if="tab === 'todo' && eligible.length" fit="small" :label="`Approve selected (${picked.length})`" :disabled="busy || !picked.length" @click="approve(picked)" />
         <mc-button v-if="tab === 'approved'" fit="small" label="Export CSV" :disabled="!visible.length" @click="exportApproved" />
       </div>
     </div>
@@ -71,19 +71,22 @@
         </tr></thead>
         <tbody>
           <tr v-for="r in visible" :key="r.id">
-            <td v-if="tab === 'todo'"><input v-model="selected" type="checkbox" :value="r.id" :aria-label="`Select ${r.id}`" :disabled="!r.reviewer || busy"></td>
+            <td v-if="tab === 'todo'"><input v-model="selected" type="checkbox" :value="r.id" :aria-label="`Select ${r.id}`" :disabled="!canApprove(r) || busy"></td>
             <td><button class="link" @click="open(r, 'project')">{{ r.id }}</button></td>
             <td v-for="(v, i) in base(r)" :key="i">{{ v ?? '—' }}</td>
             <template v-if="tab === 'pid'">
               <td>{{ budget(r) }}</td>
+              <td>{{ r.pid.request ? 'Submitted' : 'External RTM' }}</td>
               <td><button class="link" @click="open(r, 'request')">{{ r.pid.request || r.pid.rtm }}</button></td>
-              <td>{{ r.projectApproval.filled }} / {{ r.projectApproval.count }}</td>
+              <td>{{ r.projectApproval.filled }} / {{ r.projectApproval.count }} recorded
+                <progress v-if="r.projectApproval.count" :value="r.projectApproval.filled" :max="r.projectApproval.count" aria-label="PIDs recorded" />
+              </td>
               <td><mc-button v-if="r.projectApproval.canUpdate" fit="small" label="Update PID" @click="open(r, 'edit')" />
                 <span v-else>Read-only</span></td>
             </template>
             <template v-else-if="tab !== 'pipeline'">
               <td>{{ r.targetStart || '—' }}</td><td>{{ r.targetEnd || '—' }}</td>
-              <template v-if="tab === 'todo' && r.reviewer">
+              <template v-if="tab === 'todo' && canApprove(r)">
                 <td>
                   <select v-model="r.choice" :disabled="busy" aria-label="Budget status" @change="r.file = null">
                     <option value="">Select status</option><option value="within">Within Budget</option>
@@ -106,7 +109,9 @@
           </tr>
         </tbody>
       </table>
-      <p v-if="!visible.length && !busy && !error">No projects match this view. Check the filters or select another tab.</p>
+      <p v-if="!visible.length && !busy && !error" role="status">
+        {{ rows.length ? 'No projects match this view. Check the filters or select another tab.' : 'No BPM projects are available to your account. Only projects within your access are shown.' }}
+      </p>
     </div>
     <template v-if="tab === 'pid'">
       <h2>RTM PID Updates</h2>
@@ -123,7 +128,7 @@
         <mc-button class="close" label="Close" variant="plain" @click="close" />
         <ProjectApprovalPanel v-if="mode === 'edit'" ref="panel" :row="active" :reload="reloadProject" @saved="replace" />
         <template v-else>
-          <h2>{{ mode === 'request' ? 'Submitted PID Request' : active.title }}</h2>
+          <h2>{{ mode === 'request' ? (active.pid.request ? 'Submitted PID Request' : 'External RTM') : active.title }}</h2>
           <p>{{ active.id }} · {{ active.product }} · {{ active.area }}</p>
           <template v-if="mode === 'request'">
             <dl>
@@ -160,7 +165,13 @@ import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { downloadTransfer, exportCsv, submitBudget } from '../utils/budgetReview.js'
 
-useTopbarBackLink('/', 'Back to Home')
+useTopbarBackLink('/migration-success-partners', 'Back to Partners Hub')
+const views = ref()
+async function showQueue(target) {
+  tab.value = target
+  await nextTick()
+  views.value.scrollIntoView({ behavior:'smooth', block:'nearest' })
+}
 const tabs = { pipeline:'Pipeline FTE', todo:'To be Reviewed', done:'Review Completed', approved:'Approved', pid:'PID Creation' }
 const fields = { leaders:'GSC Leader', functions:'Function', products:'Product', regions:'Region', areas:'Area', sites:'GSC Site' }
 const rows = ref([]), tab = ref('todo'), selected = ref([]), search = ref('')
@@ -225,15 +236,16 @@ const visible = computed(() => queues.value[tab.value].filter(r =>
   [r.id,r.title,r.pid.request,r.pid.rtm,...(r.pid.numbers || []),...Object.keys(fields).flatMap(k=>r[k])]
     .join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 const rtm = computed(() => visible.value.filter(r => r.pid.rtm))
-const eligible = computed(() => visible.value.filter(r => r.reviewer && r.actionable))
+const canApprove = r => r.pending && r.reviewer && r.actionable
+const eligible = computed(() => visible.value.filter(canApprove))
 const picked = computed(() => eligible.value.filter(r => selected.value.includes(r.id)))
 watch([search,region,area,tab,filters], () => { selected.value = [] }, {deep:true})
-watch(tab, () => { if (!busy.value) error.value = notice.value = '' })
+watch(tab, () => { if (!busy.value && rows.value.length) error.value = notice.value = '' })
 const headers = computed(() => {
   const common = ['Project ID','Function','Product','Region','Area','GSC Site','Project Name']
   if (tab.value === 'pipeline') return [...common,'Pipeline FTE']
-  if (tab.value === 'pid') return [...common,'FTE','Budget','Request Number','Recorded','Action']
-  return [...common,tab.value === 'todo' ? 'Under review FTE' : 'Approved FTE','Target Start','Target End','Budget Status',
+  if (tab.value === 'pid') return [...common,'FTE','Budget','Status','Request / RTM Number','PID Creation','Update PID Number']
+  return [...common,tab.value === 'todo' ? 'Under review FTE' : tab.value === 'done' ? 'Reviewed FTE' : 'Approved FTE','Target Start','Target End','Budget Status',
     ...(tab.value === 'approved' ? ['GSC Head-1','Approval Date','ELT','ELT Approval Date','Manual Email Approval','Recorded on'] : []),tab.value === 'todo'?'Approve':'Status']
 })
 const base = r => [r.function_name,r.product,r.region,r.area,r.sites.join(', '),r.title,tab.value === 'pipeline'?r.pipeline:r.fte]
@@ -260,7 +272,8 @@ async function approve(items) {
     error.value = `${invalid.id}: select a budget status and attach evidence for Outside Budget (.eml, .msg or PDF up to 5 MB).`
     return
   }
-  if (!window.confirm(`Approve ${items.length} BPM review(s)? ${items.filter(r=>r.choice==='beyond').length} will go to FBP. Others go to WPM.`)) return
+  const outside = items.filter(r => r.choice === 'beyond').length
+  if (!window.confirm(`Confirm BPM review for ${items.length} project(s)?\nWithin Budget: ${items.length - outside}\nOutside Budget: ${outside}`)) return
   busy.value = true
   let completed = 0
   for (const r of items) {
@@ -313,7 +326,10 @@ const requestFields = computed(() => {
 </script>
 
 <style scoped>
-.budget { padding:16px 24px; color:#141414; font:14px/20px 'Maersk Text',Arial,sans-serif; font-variant-numeric:tabular-nums }
+.budget { min-width:0; max-width:100%; box-sizing:border-box; padding:16px 24px; color:#141414; font:14px/20px 'Maersk Text',Arial,sans-serif; font-variant-numeric:tabular-nums }
+.eyebrow a { color:inherit }
+progress { display:block; width:100%; height:8px; accent-color:#0073ab }
+.scroll > p { padding:12px; text-align:center; color:#495967 }
 header,.actions,.tools,nav,.groups,.crumbs { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
 header,.tools { justify-content:space-between }
 header { color:#535b62 }

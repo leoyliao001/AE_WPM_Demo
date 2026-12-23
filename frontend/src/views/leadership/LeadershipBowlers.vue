@@ -31,12 +31,13 @@
       <span class="status-pill bad">Delayed · Actual &lt; Planned</span>
       <small aria-live="polite">Reporting through {{ months[filters.month] }} {{ filters.year }}. Actuals and RAG are shown through the reporting month; full-year plans stay visible.</small>
       <small>Planned uses locked Scope Final FTE and Resources Tentative DOJ. Actual counts Resources positions with Actual DOJ and an APMM ID.</small>
+      <small>Area PID Deletion counts complete Resources Area rows by Release Date. All months are shown; YTD ends at the reporting month. The RAG filter applies to Onboarding.</small>
       <small v-if="visibleNodes.some(node => node.hasMissingPlan)">Planned totals include only projects with an available plan. Expand to Project for details.</small>
     </div>
     <div v-if="loadError" class="leadership-feedback" role="alert">
       {{ loadError }} <button type="button" class="leadership-button" @click="retry++">Retry</button>
     </div>
-    <p v-else-if="loading" class="leadership-feedback" role="status">Loading onboarding data…</p>
+    <p v-else-if="loading" class="leadership-feedback" role="status">Loading Bowler data…</p>
     <div v-else class="leadership-scroll" tabindex="0" role="region" aria-label="Monthly KPI table">
       <table class="leadership-table bowler-table">
         <thead><tr>
@@ -85,7 +86,9 @@ import { months } from '../../data/leadershipDashboardDemo.js'
 const props = defineProps({ active: Boolean })
 const dimensions = ['product', 'region', 'area']
 const bowlerMetrics = [
-  { kpi: 'Onboarding', label: 'Planned' }, { kpi: 'Onboarding', label: 'Actual' }
+  { kpi: 'Onboarding', label: 'Planned' },
+  { kpi: 'Onboarding', label: 'Actual' },
+  { kpi: 'Area PID', label: 'Deletion' }
 ]
 const today = new Date()
 const currentYear = today.getFullYear()
@@ -114,7 +117,7 @@ watch([() => filters.year, () => props.active, retry], async ([year, active], _,
     if (!Array.isArray(data?.projects)) throw new Error('Invalid Bowler response')
     if (!controller.signal.aborted) projects.value = data.projects
   } catch (error) {
-    if (!controller.signal.aborted) loadError.value = error.response?.data?.error || 'Unable to load Bowler onboarding data.'
+    if (!controller.signal.aborted) loadError.value = error.response?.data?.error || 'Unable to load Bowler data.'
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }
@@ -165,7 +168,7 @@ const tree = computed(() => {
           children.set(id, {
             key: JSON.stringify(levels.slice(0, depth + 1).map(([key]) => key)), label, depth,
             project: depth === 3 ? project : null, children: new Map(),
-            hasPlan: false, hasMissingPlan: false, values: [zeros(), zeros()]
+            hasPlan: false, hasMissingPlan: false, values: [zeros(), zeros(), zeros()]
           })
         }
         const node = children.get(id)
@@ -173,6 +176,7 @@ const tree = computed(() => {
         node.hasMissingPlan ||= !hasPlan
         cohort.planned?.forEach((value, month) => { node.values[0][month] += value })
         cohort.actual.forEach((value, month) => { node.values[1][month] += value })
+        cohort.areaPidDeletion?.forEach((value, month) => { node.values[2][month] += value })
         children = node.children
       })
     }
