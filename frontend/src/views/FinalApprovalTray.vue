@@ -93,9 +93,11 @@ import { useRoute } from 'vue-router'
 import axios from 'axios'
 import ProjectApprovalSummary from '../components/ProjectApprovalSummary.vue'
 import { azureAuthState } from '../auth/azureAuth.js'
+import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-notification'
 
+useTopbarBackLink('/', 'Back to Welcome')
 const route = useRoute()
 const labels = { gsc_head: 'GSC Head-1', elt: 'ELT' }
 const role = computed(() => route.params.tray === 'elt' ? 'elt' : 'gsc_head')

@@ -303,7 +303,8 @@ The standalone personal review trays are `/approval-cycle/gsc-head-1` and
 `/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Only the current
 assigned reviewer can act. The next review starts after the first approval.
 Returns require a comment and reopen the previous stage. Manual approvals
-do not enter either tray. These URLs have no menu placement yet.
+do not enter either tray. On Welcome, Leadership Hub links directly to
+Migration Dashboard, ELT Approval and GSC Head-1 Approval as peer destinations.
 
 While online final reviews are pending, the visible Approvals detail page
 checks the selected project every 10 seconds and on return to the tab.
@@ -705,7 +706,10 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   assigner rules and the current user's assignment permissions are displayed
   from the API; the guides do not change permissions or project data.
 - Stakeholder Registration is viewable by signed-in users; only saved, assigned
-  Migration Managers, WPM Focals and Super Admins can edit it. Existing restricted-role
+  Migration Managers, WPM Focals and Super Admins can edit it. A saved Migration
+  Manager assignment can reference the Migration Team directory directly; no
+  duplicate Project Team entry is needed. Directory membership alone does not
+  grant edit access. Existing restricted-role
   assigner rules still apply. Assigned WPM Focals and Super Admins can search
   the people directory by name or email to assign a Migration Manager, even
   if the person is not a Migration Team Manager. The assignment applies only
@@ -848,6 +852,7 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 | Page | URL | Description |
 |------|-----|-------------|
 | **Welcome** | http://localhost:3002/ | Landing page with tool cards and entry to the Project Attributes Database |
+| **User Name List** | http://localhost:3002/user-name-list | Select **Add** beside Search to enter a new name and email without searching first. Select **Save** to persist the record. |
 | **Future Service Model** | http://localhost:3002/future-service-model | Cost, capability, and country-level analytics for GSC transition planning — includes expandable process and country task tables |
 | **Migration Intake** | http://localhost:3002/migration-intake | Submit a new migration request and capture intake details |
 | **Migration Dashboard** | http://localhost:3002/migration-dashboard | Bowlers reports saved onboarding totals. Project Health Status counts each visible project in one phase. Plan requires KPI definitions. Monitor & Control requires saved results for every KPI week (including Hypercare extensions) and full Safety & Resilience sign-off before Close & Realise Value. Safety sign-off does not block Initiate. Once Lessons Learnt is submitted and Decisions & Agreements is confirmed, the project stays in phase 5 with a Completed tag in Current Phase. Health ratings are not yet reported; Executive Overview is coming soon |

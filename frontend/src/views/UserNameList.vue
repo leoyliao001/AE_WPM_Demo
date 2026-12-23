@@ -16,16 +16,17 @@
         <span>Email</span>
         <input v-model="filters.mail" type="search" maxlength="255" autocomplete="off" />
       </label>
-      <mc-button appearance="primary" variant="filled" :disabled="loading" label="Search" type="button" @click="search" />
+      <mc-button appearance="primary" variant="filled" :disabled="busy" label="Search" type="button" @click="search" />
+      <mc-button appearance="neutral" variant="outlined" :disabled="busy" label="Add" type="button" @click="addRow" />
     </form>
 
     <p v-if="error" class="message error" role="alert">{{ error }}</p>
-    <p v-if="!searched" class="message">Enter a name or email, then select Search.</p>
+    <p v-if="!searched && !rows.length" class="message">Search by name or email, or select Add to create a record.</p>
     <template v-else>
       <div class="results-toolbar">
-        <span>{{ resultCount }} result{{ resultCount === 1 ? '' : 's' }}<span v-if="hasMore"> (showing first 500)</span><span v-if="selectedIds.size"> · {{ selectedIds.size }} selected</span></span>
+        <span v-if="searched">{{ resultCount }} result{{ resultCount === 1 ? '' : 's' }}<span v-if="hasMore"> (showing first 500)</span><span v-if="selectedIds.size"> · {{ selectedIds.size }} selected</span></span>
+        <span v-else role="status">{{ persistedIds.length }} saved · {{ rows.length - persistedIds.length }} new</span>
         <div class="actions">
-          <mc-button appearance="neutral" variant="outlined" label="Add row" :disabled="saving || deleting" @click="addRow" />
           <mc-button appearance="primary" variant="filled" :label="saving ? 'Saving…' : `Save (${changedRows.length})`" :disabled="saving || deleting || !changedRows.length" @click="save" />
           <mc-button appearance="neutral" variant="outlined" icon="mi-trash" :label="deleting ? 'Deleting…' : 'Delete selected'" :disabled="saving || deleting || !selectedIds.size || changedRows.length" @click="deleteSelected" />
         </div>
@@ -38,11 +39,11 @@
               <th>Display name</th><th>Email</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody ref="tableBody">
             <tr v-for="(row, index) in rows" :key="row.id ?? row._key">
               <td class="select-column"><input type="checkbox" :aria-label="`Select row ${index + 1} for deletion`" :checked="row.id ? selectedIds.has(row.id) : false" :disabled="!row.id || deleting" @change="toggleSelection(row.id, $event.target.checked)" /></td>
-              <td><input v-model="row.display_name" :aria-label="`Display name row ${index + 1}`" maxlength="255" /></td>
-              <td><input v-model="row.mail" :aria-label="`Email row ${index + 1}`" maxlength="255" /></td>
+              <td><input v-model="row.display_name" :disabled="busy" :aria-label="`Display name row ${index + 1}`" maxlength="255" /></td>
+              <td><input v-model="row.mail" :disabled="busy" :aria-label="`Email row ${index + 1}`" maxlength="255" /></td>
             </tr>
             <tr v-if="!rows.length"><td colspan="3" class="empty">No matching records.</td></tr>
           </tbody>
@@ -54,7 +55,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
 import '@maersk-global/mds-components-core/mc-button'
@@ -69,6 +70,8 @@ const searched = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
+const busy = computed(() => loading.value || saving.value || deleting.value)
+const tableBody = ref(null)
 const error = ref('')
 
 const persistedIds = computed(() => rows.value.filter((row) => row.id).map((row) => row.id))
@@ -82,10 +85,11 @@ const changedRows = computed(() => rows.value.filter((row) => {
   return original && (row.display_name !== original.display_name || row.mail !== original.mail)
 }))
 
+const hasFilters = computed(() => !!(filters.value.display_name.trim() || filters.value.mail.trim()))
+
 async function search() {
-  if (!filters.value.display_name.trim() && !filters.value.mail.trim()) {
+  if (!hasFilters.value) {
     error.value = 'Enter a display name or email to search.'
-    searched.value = false
     return
   }
   loading.value = true
@@ -105,8 +109,11 @@ async function search() {
   }
 }
 
-function addRow() {
+async function addRow() {
+  error.value = ''
   rows.value.unshift({ id: null, _key: crypto.randomUUID(), display_name: '', mail: '' })
+  await nextTick()
+  tableBody.value?.querySelector('tr:first-child td:nth-child(2) input')?.focus()
 }
 
 async function save() {
@@ -120,14 +127,14 @@ async function save() {
   error.value = ''
   try {
     const { data } = await axios.post('/api/user-name-list/data/', { uniqueData: changes })
+    for (const saved of data.saved_records) {
+      const row = changes[saved.index]
+      row.id = saved.id
+      originalRows.value.set(saved.id, { id: saved.id, display_name: row.display_name, mail: row.mail })
+    }
     if (data.error_count) {
-      for (const saved of data.saved_records) {
-        const row = changes[saved.index]
-        row.id = saved.id
-        originalRows.value.set(saved.id, { id: saved.id, display_name: row.display_name, mail: row.mail })
-      }
       error.value = data.errors.map((item) => item.error).join(' ')
-    } else {
+    } else if (searched.value && hasFilters.value) {
       await search()
     }
   } catch (requestError) {
@@ -160,7 +167,13 @@ async function deleteSelected() {
       data: { removedIds: ids }
     })
     selectedIds.value = new Set()
-    await search()
+    if (searched.value && hasFilters.value) {
+      await search()
+    } else {
+      const deleted = new Set(data.deleted_ids)
+      rows.value = rows.value.filter(row => !deleted.has(row.id))
+      if (searched.value) resultCount.value -= deleted.size
+    }
     if (data.error_count) {
       error.value = data.errors.map((item) => item.error).join(' ')
     }

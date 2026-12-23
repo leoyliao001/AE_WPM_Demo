@@ -590,6 +590,30 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		registration.save()
 		self.assertEqual(self.client.post(self.save_url, {"action": "save"}, format="json", HTTP_X_USER_EMAIL=manager["email"]).status_code, 403)
 
+	def test_assigned_manager_can_edit_without_project_team_entry(self):
+		manager = MigrationTeam.objects.create(role="Manager", email="assigned@example.com")
+		other = MigrationTeam.objects.create(role="Manager", email="other@example.com")
+		registration = StakeholderRegistration.objects.create(
+			project=self.project, team_members=[], migration_team_defaults_applied=True,
+			assignments={"migration_manager": {"personIds": [f"migration-team-{manager.pk}"]}},
+		)
+		headers = {"HTTP_X_USER_EMAIL": manager.email}
+		lease_url = f"/api/migration-dashboard/projects/{self.project.pk}/edit-lease/stakeholder-registration/"
+		self.assertFalse(self.client.get(lease_url, HTTP_X_USER_EMAIL=other.email).data["canEdit"])
+		self.assertTrue(self.client.get(lease_url, **headers).data["canEdit"])
+		data = self.client.get(self.url, **headers).data
+		self.assertTrue(data["permissions"]["edit"])
+		data["assignments"]["area_poc"]["notes"] = "Confirm ownership"
+		payload = {"action": "save", "teamMembers": data["teamMembers"], "assignments": data["assignments"]}
+		response = self.edit_post(self.save_url, payload, **headers)
+		self.assertEqual(response.status_code, 200, response.data)
+		registration.refresh_from_db()
+		self.assertEqual(registration.assignments["area_poc"]["notes"], "Confirm ownership")
+		self.assertNotIn(manager.email, [person["email"] for person in registration.team_members])
+		registration.assignments = {}
+		registration.save()
+		self.assertFalse(self.client.get(lease_url, **headers).data["canEdit"])
+
 	def test_unstarted_ignores_saved_empty_registration_and_counts_optional_roles(self):
 		registration = StakeholderRegistration.objects.create(project=self.project, assignments={})
 		def statuses():

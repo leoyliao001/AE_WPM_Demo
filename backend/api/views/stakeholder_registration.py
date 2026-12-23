@@ -261,15 +261,21 @@ def _serialize(project, registration, email):
 def _assigned_role_emails(registration, role_code):
     if registration is None:
         return []
+    assignment = (registration.assignments or {}).get(role_code, {})
+    person_ids = assignment.get("personIds", []) if isinstance(assignment, dict) else []
+    if not isinstance(person_ids, list) or not person_ids:
+        return []
+    if role_code == "migration_manager":
+        # Only resolve saved IDs; directory defaults are not project assignments.
+        return [
+            person["email"]
+            for person in serialize_assigned_managers(registration, _migration_team_people("Manager"))
+        ]
     members_by_id = {
         str(person.get("id") or ""): normalize_email(person.get("email"))
         for person in (registration.team_members or [])
         if isinstance(person, dict)
     }
-    assignment = (registration.assignments or {}).get(role_code, {})
-    person_ids = assignment.get("personIds", []) if isinstance(assignment, dict) else []
-    if not isinstance(person_ids, list):
-        return []
     emails = []
     for person_id in person_ids:
         email = members_by_id.get(str(person_id), "")
