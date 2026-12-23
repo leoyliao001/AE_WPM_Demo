@@ -218,6 +218,11 @@ const routes = [
     component: ScopeStatementsDatabase
   },
   { path: '/approval-cycle', name: 'ApprovalCycle', component: ApprovalCycle },
+  {
+    path: '/approval-cycle/:tray(gsc-head-1|elt)',
+    name: 'FinalApprovalTray',
+    component: () => import('../views/FinalApprovalTray.vue')
+  },
   { path: '/migration-success-partners/business-performance-management', name: 'BudgetReview', component: () => import('../views/BudgetReview.vue') },
   { path: '/test1', redirect: { name: 'BudgetReview' } },
   {

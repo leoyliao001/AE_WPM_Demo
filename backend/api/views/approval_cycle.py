@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import logging
 import threading
+from copy import copy
+from decimal import Decimal
 from random import choices, randrange
 from string import ascii_uppercase
 from io import BytesIO
@@ -35,7 +37,7 @@ from api.services.approval_summary import process_summary
 from api.services.business_case import build_business_case, case_status, scope_ready, source_data
 from api.services.project_artefacts import date_value, migration_manager_emails, resource_sites, text
 from api.services.project_page_edit_lease import require_write
-from api.services.migration_dashboard import serialize_intake_attachments
+from api.services.migration_dashboard import serialize_assigned_wpm_focals, serialize_intake_attachments
 from api.permissions.approval_access import (
     get_request_email,
     load_approval_input_rows,
@@ -169,20 +171,51 @@ def _join_list(values) -> list:
     return [str(v).strip() for v in values if str(v or "").strip()] if isinstance(values, list) else []
 
 
-def _is_manager(project, email):
-    registration = StakeholderRegistration.objects.filter(project=project).first()
+def _assigned_managers(project):
+    registration = getattr(project, "stakeholder_registration", None)
     assignment = (registration.assignments or {}).get("migration_manager") if registration else None
-    return bool(isinstance(assignment, dict) and assignment.get("personIds")
-                and not assignment.get("notApplicable")
-                and normalize_email(email) in migration_manager_emails(project, registration))
+    if not isinstance(assignment, dict) or not assignment.get("personIds") or assignment.get("notApplicable"):
+        return []
+    return migration_manager_emails(project, registration)
+
+
+def _is_manager(project, email):
+    return normalize_email(email) in _assigned_managers(project)
+
+
+def _is_wpm_focal(project, email, options=None):
+    from api.views.stakeholder_registration import _migration_team_people
+
+    registration = getattr(project, "stakeholder_registration", None)
+    assignment = (registration.assignments or {}).get("wpm_focals") if registration else None
+    # Suggested team defaults are not a project assignment for approval routing.
+    if not isinstance(assignment, dict) or not assignment.get("personIds"):
+        return False
+    if options is None:
+        options = _migration_team_people("Wpm_Focal")
+    return any(person["email"] == normalize_email(email)
+               for person in serialize_assigned_wpm_focals(registration, options))
+
+
+def _project_rows(project, workflow, rows):
+    """Keep the server-provisioned test reviewer local to this workflow."""
+    state = getattr(workflow, "project_approval", None) or {}
+    reviewer = state.get("testFinalReviewer")
+    if not reviewer or not project.project_name.startswith("[TEST] "):
+        return rows
+    scoped = [copy(row) for row in rows]
+    for row in scoped:
+        row.elt = row.gsc_head = reviewer
+    return scoped
 
 
 def approval_lease_permissions(project, email):
-    roles = roles_for(email, project.function_name, project.products)
-    editor = _is_manager(project, email) or "bpm" in roles or is_super_admin(email)
+    workflow = ApprovalWorkflow.objects.filter(migration_request_id=project.migration_request_id).first()
+    rows = _project_rows(project, workflow, load_approval_input_rows())
+    roles = roles_for(email, project.function_name, project.products, rows)
+    editor = _is_manager(project, email) or "bpm" in roles or is_super_admin(email) or _is_wpm_focal(project, email)
     if editor or roles or normalize_email(project.requestor) == email:
         return True, editor
-    workflow = ApprovalWorkflow.objects.filter(migration_request_id=project.migration_request_id).first()
     return bool(workflow and any(
         normalize_email(getattr(workflow, fields["approver"])) == email
         for fields in ROLE_FIELD_MAP.values()
@@ -244,10 +277,7 @@ def project_approval_summary(request, project_id):
         intake = snapshot.get("intake") or intake
         scope = snapshot.get("scope") or scope
         financials = snapshot.get("financials") or financials
-    registration = getattr(project, "stakeholder_registration", None)
-    assignment = (registration.assignments or {}).get("migration_manager") if registration else None
-    managers = (migration_manager_emails(project, registration)
-                if isinstance(assignment, dict) and assignment.get("personIds") and not assignment.get("notApplicable") else [])
+    managers = _assigned_managers(project)
     locked_scope = scope_ready(scope)
     from api.views.scope_statement import _opportunity_assessment_exception_summary
 
@@ -288,7 +318,8 @@ def pid_complete(project, workflow):
 
 
 def _serialize_row(
-    submission: MigrationIntakeSubmission, workflow, progress: dict, my_roles: set, approval_rows, email: str
+    submission: MigrationIntakeSubmission, workflow, progress: dict, my_roles: set, approval_rows, email: str,
+    *, focal_options=None
 ) -> dict:
     record = BusinessCase.objects.filter(project=submission).first()
     case_data = build_business_case(submission, record) if record else None
@@ -312,7 +343,7 @@ def _serialize_row(
         "caseRationale": record.details.get("rationale", "") if record and not blocked else "",
         "finalOrder": progress["finalOrder"],
         "projectApproval": {
-            "canRoute": manager or admin,
+            "canRoute": manager or admin or _is_wpm_focal(submission, email, focal_options),
             "canCancelApproach": bool((manager or admin) and (progress["finalOrder"] or progress["manual"])
                                       and not (pid.get("request") or pid.get("rtm") or pid.get("numbers"))),
             "approachHistory": state.get("approachHistory", []) if manager or admin else [],
@@ -382,6 +413,39 @@ def _serialize_row(
     }
 
 
+def _tray_status(role, email, progress, my_roles, decisions):
+    if role not in progress["finalOrder"]:
+        return None
+    if role == _current_role(progress) and _is_actionable(progress, my_roles):
+        return "pending"
+    decision = decisions[role]
+    if (decision["status"] in {"approved", "returned"}
+            and normalize_email(decision["approvedBy"]) == normalize_email(email)):
+        return decision["status"]
+    return None
+
+
+def _tray_fields(project, row, role, tray_status):
+    from api.views.scope_statement import _opportunity_assessment_exception_summary
+
+    order = row["finalOrder"]
+    start = row["projectApproval"]["sentAt"] or row["decisions"]["bpm"]["date"]
+    if role == order[1]:
+        start = row["decisions"][order[0]]["date"] or start
+    elif row["decisions"][order[1]]["status"] == "returned":
+        start = row["decisions"][order[1]]["date"]
+    try:
+        groups = _opportunity_assessment_exception_summary(project)["byException"]
+        exceptions = sum(Decimal(group["fteCalculation"]) for group in groups)
+    except ValueError:
+        logger.warning("Invalid exception FTE for project %s", project.pk)
+        exceptions = None
+    return {
+        "trayStatus": tray_status, "waitingSince": start,
+        "exceptionFte": exceptions, "migrationManagers": _assigned_managers(project),
+    }
+
+
 @api_view(["GET"])
 def list_approval_queue(request):
     """Return the signed-in user's requests, or all history for Super Admins."""
@@ -392,18 +456,28 @@ def list_approval_queue(request):
         )
 
     scope = str(request.query_params.get("scope") or "mine").strip().lower()
-    if scope not in {"mine", "all", "bpm"}:
+    if scope not in {"mine", "all", "bpm", *FINAL_ROLES}:
         return Response({"error": "Invalid approval scope."}, status=status.HTTP_400_BAD_REQUEST)
     admin = is_super_admin(email)
     if scope == "all" and not is_super_admin(email):
         return Response({"error": "Super Admin access is required to view all approval history."}, status=status.HTTP_403_FORBIDDEN)
 
-    approval_rows = load_approval_input_rows()
-    workflows = {w.migration_request_id: w for w in ApprovalWorkflow.objects.all()}
+    from api.views.stakeholder_registration import _migration_team_people
+
+    focal_options = _migration_team_people("Wpm_Focal")
+    shared_rows = load_approval_input_rows()
+    request_id = str(request.query_params.get("migration_request_id") or "").strip()
+    workflow_query = ApprovalWorkflow.objects.all()
+    submissions = MigrationIntakeSubmission.objects.select_related("stakeholder_registration")
+    if request_id:
+        workflow_query = workflow_query.filter(migration_request_id=request_id)
+        submissions = submissions.filter(migration_request_id=request_id)
+    workflows = {w.migration_request_id: w for w in workflow_query}
 
     rows = []
-    for submission in MigrationIntakeSubmission.objects.select_related("stakeholder_registration").order_by("-created_at", "id"):
+    for submission in submissions.order_by("-created_at", "id"):
         workflow = workflows.get(submission.migration_request_id) or _EmptyWorkflow()
+        approval_rows = _project_rows(submission, workflow, shared_rows)
         progress = _progress(workflow)
         my_roles = roles_for(email, submission.function_name, submission.products, approval_rows)
         if scope == "bpm" and not (admin or "bpm" in my_roles):
@@ -426,10 +500,20 @@ def list_approval_queue(request):
             for decision in decisions.values()
         )
         if scope == "mine" and not (submitted_by_me or set(my_roles).intersection(ACTIVE_ROLES)
-                                    or acted_by_me or _is_manager(submission, email)):
+                                    or acted_by_me or _is_manager(submission, email)
+                                    or _is_wpm_focal(submission, email, focal_options)):
             continue
 
-        row = _serialize_row(submission, workflow, progress, my_roles, approval_rows, email)
+        if scope in FINAL_ROLES:
+            tray_status = _tray_status(scope, email, progress, my_roles, decisions)
+            if not tray_status:
+                continue
+        row = _serialize_row(submission, workflow, progress, my_roles, approval_rows, email,
+                             focal_options=focal_options)
+        if scope in FINAL_ROLES:
+            if row["businessCaseBlocked"]:
+                continue
+            row.update(_tray_fields(submission, row, scope, tray_status))
         if scope == "bpm":
             from api.views.baseline_kpis import _assigned_people
             row["leaders"] = _assigned_people(getattr(submission, "stakeholder_registration", None), "gsc_leaders")
@@ -438,7 +522,7 @@ def list_approval_queue(request):
             row["targetEnd"] = submission.target_end_date
             row["reviewFte"] = len(_levels(submission)) or None
         rows.append(row)
-    if scope != "bpm":
+    if not request_id and scope in {"mine", "all"}:
         rows.extend(list_fpo_catalogue_requests(email, scope))
         rows.extend(list_gsc_site_requests(email, scope))
 
@@ -593,7 +677,8 @@ def project_approval(request, project_id):
     rows = load_approval_input_rows()
     roles = roles_for(email, project.function_name, project.products, rows)
     action = data["action"]
-    if not (_is_manager(project, email) or is_super_admin(email) or (action == "update" and "bpm" in roles)):
+    if not (_is_manager(project, email) or is_super_admin(email) or (action == "update" and "bpm" in roles)
+            or (action == "send" and _is_wpm_focal(project, email))):
         return Response({"error": "You cannot perform this action for this project."}, status=403)
     lease_error = require_write(request, project, "approvals", email)
     if lease_error is not None:
@@ -676,6 +761,8 @@ def project_approval(request, project_id):
         workflow.save(update_fields=fields)
     else:
         workflow.save()
+    rows = _project_rows(project, workflow, rows)
+    roles = roles_for(email, project.function_name, project.products, rows)
     return Response({"row": _serialize_row(project, workflow, progress, roles, rows, email)})
 
 
@@ -717,8 +804,10 @@ def submit_approval_decision(request):
         if case_status(record, fingerprint, None) != "submitted":
             return Response({"error": "The online Business Case must be current and submitted before approval. Unlock, review and resubmit changed sources."}, status=409)
     workflow, _created = ApprovalWorkflow.objects.get_or_create(migration_request_id=migration_request_id)
+    if role in FINAL_ROLES and "version" in request.data and request.data["version"] != workflow.updated_at.isoformat():
+        return Response({"error": "Approval changed. Refresh before reviewing."}, status=409)
 
-    approval_rows = load_approval_input_rows()
+    approval_rows = _project_rows(submission, workflow, load_approval_input_rows())
     my_roles = roles_for(email, submission.function_name, submission.products, approval_rows)
     progress = _progress(workflow)
     current_role = _current_role(progress)

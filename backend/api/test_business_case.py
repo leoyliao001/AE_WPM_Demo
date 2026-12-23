@@ -784,6 +784,93 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertFalse(charter["sources"]["completeness"][1]["complete"])
 
     @patch("api.views.approval_cycle._notify_next_approvers")
+    def test_test_reviewer_is_scoped_and_sequential(self, notify):
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        regular = ApprovalInput.objects.create(activity_function="Ocean", product="Documentation",
+                                               elt="regular@example.com", gsc_head="regular@example.com")
+        reviewer = "tester@example.com"
+        ApprovalWorkflow.objects.create(
+            migration_request_id=self.project.migration_request_id, bpm_status="approved",
+            project_approval={"first": "elt", "testFinalReviewer": reviewer},
+        )
+        self.client.credentials(HTTP_X_USER_EMAIL=reviewer)
+
+        def tray(role):
+            return self.client.get(f"/api/approval-cycle/queue/?scope={role}").data["rows"]
+
+        self.assertEqual(tray("elt"), [])
+        self.project.project_name = "[TEST] Sequential"
+        self.project.save()
+        first = tray("elt")[0]
+        for role in ("elt", "gsc_head"):
+            self.assertEqual(first["responsibleApprovers"][role], [reviewer])
+        self.assertEqual(tray("gsc_head"), [])
+        response = self.client.post("/api/approval-cycle/decision/", {
+            "migration_request_id": self.project.migration_request_id, "role": "elt",
+            "action": "approved", "version": first["projectApproval"]["version"],
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(tray("gsc_head")[0]["trayStatus"], "pending")
+        url = "/api/approval-cycle/queue/?scope=mine&migration_request_id="
+        self.assertEqual(self.client.get(url + "different-request").data["rows"], [])
+        detail = self.client.get(url + self.project.migration_request_id).data["rows"][0]
+        self.assertEqual(detail["decisions"]["elt"]["status"], "approved")
+        self.assertEqual(detail["currentRole"], "gsc_head")
+        self.assertNotEqual(detail["projectApproval"]["version"], first["projectApproval"]["version"])
+        regular.refresh_from_db()
+        self.assertEqual(regular.elt, "regular@example.com")
+        self.assertEqual(regular.gsc_head, "regular@example.com")
+
+    @patch("api.views.approval_cycle._notify_return_owner")
+    def test_focal_routes_sequential_trays_without_pid_access(self, notify):
+        focal = MigrationTeam.objects.create(role="Wpm_Focal", email="focal@example.com")
+        MigrationTeam.objects.create(role="Wpm_Focal", email="other@example.com")
+        self.client.credentials(HTTP_X_USER_EMAIL="focal@example.com")
+        self.assertEqual(self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"], [])
+        registration = StakeholderRegistration.objects.get(project=self.project)
+        registration.assignments["wpm_focals"] = {"personIds": [f"migration-team-{focal.pk}"]}
+        registration.save()
+        self.project.business_case_submission_date = timezone.now()
+        self.project.save()
+        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation",
+                                     elt="elt@example.com", gsc_head="head@example.com")
+        ApprovalWorkflow.objects.create(migration_request_id=self.project.migration_request_id,
+                                        bpm_status="approved", bpm_budget_status="within")
+
+        def tray(user, role):
+            self.client.credentials(HTTP_X_USER_EMAIL=f"{user}@example.com")
+            return self.client.get(f"/api/approval-cycle/queue/?scope={role}").data["rows"]
+
+        def decide(role, action, version):
+            return self.client.post("/api/approval-cycle/decision/", {
+                "migration_request_id": self.project.migration_request_id, "role": role,
+                "action": action, "comment": "Review scope", "version": version,
+            }, format="json")
+
+        self.assertEqual(tray("other", "mine"), [])
+        self.assertEqual(self.approval_action("send", first="gsc_head").status_code, 403)
+        state = tray("focal", "mine")[0]["projectApproval"]
+        self.assertTrue(state["canRoute"])
+        self.assertFalse(state["canRequest"])
+        self.assertFalse(state["canUpdate"])
+        self.assertEqual(self.approval_action("request_draft").status_code, 403)
+        self.assertEqual(self.approval_action("send", first="gsc_head").status_code, 200)
+        self.assertEqual(tray("elt", "elt"), [])
+        self.assertEqual(tray("elt", "gsc_head"), [])
+        first = tray("head", "gsc_head")[0]
+        self.assertEqual(first["trayStatus"], "pending")
+        self.assertEqual(first["waitingSince"], first["projectApproval"]["sentAt"])
+        self.assertEqual(decide("gsc_head", "approved", "obsolete").status_code, 409)
+        self.assertEqual(decide("gsc_head", "approved", first["projectApproval"]["version"]).status_code, 200)
+        self.assertEqual(tray("head", "gsc_head")[0]["trayStatus"], "approved")
+        second = tray("elt", "elt")[0]
+        self.assertEqual(second["waitingSince"], second["decisions"]["gsc_head"]["date"])
+        self.assertEqual(decide("elt", "returned", second["projectApproval"]["version"]).status_code, 200)
+        self.assertEqual(tray("elt", "elt")[0]["trayStatus"], "returned")
+        self.assertEqual(tray("head", "gsc_head")[0]["trayStatus"], "pending")
+
+    @patch("api.views.approval_cycle._notify_next_approvers")
     def test_manual_approval_requires_evidence_and_locks_route(self, notify):
         self.assign_approval_manager()
         self.project.business_case_submission_date = timezone.now()

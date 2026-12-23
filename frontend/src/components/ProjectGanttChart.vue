@@ -435,7 +435,6 @@ const COHORT_TASK_IDS_BY_STAGE = {
   plan: [
     'phase-resources',
     'phase-knowledge-transfer',
-    'phase-gantt',
     'phase-baseline-kpis'
   ],
   execute: [
@@ -443,13 +442,11 @@ const COHORT_TASK_IDS_BY_STAGE = {
     'phase-access-enablement',
     'phase-knowledge-transfer',
     'phase-baseline-kpis',
-    'phase-safety-resilience',
-    'phase-gantt'
+    'phase-safety-resilience'
   ],
   monitor_control: [
     'phase-baseline-kpis',
-    'phase-safety-resilience',
-    'phase-gantt'
+    'phase-safety-resilience'
   ],
   close_realize_value: [
     'phase-lessons-learnt',

@@ -123,6 +123,18 @@
       </table>
       <p v-if="!rtm.length">No RTM updates in this view.</p>
     </template>
+    <mc-dialog :open="!!confirmation" heading="Confirm BPM review" dimension="small"
+      showclosebutton hasfooterslot @closing="confirmation = null">
+      <template v-if="confirmation">
+        <p>Approve the budget review for {{ confirmation.items.length }} {{ confirmation.items.length === 1 ? 'project' : 'projects' }}?</p>
+        <div class="review-summary">
+          <span>Within Budget</span><strong>{{ confirmation.items.length - confirmation.outside }}</strong>
+          <span>Outside Budget</span><strong>{{ confirmation.outside }}</strong>
+        </div>
+      </template>
+      <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" @click="confirmation = null" />
+      <mc-button slot="primaryAction" appearance="primary" label="Confirm approval" :disabled="busy || !confirmation" @click="confirmApproval" />
+    </mc-dialog>
     <dialog ref="dialog" @cancel.prevent="close">
       <template v-if="active">
         <mc-button class="close" label="Close" variant="plain" @click="close" />
@@ -140,7 +152,7 @@
           </template>
           <template v-else>
             <p>{{ active.caseRationale || active.proposed_scope }}</p>
-            <p>Budget: {{ budget(active) }} · {{ active.businessCaseBlocked ? 'Business Case required' : active.completed ? 'Approved' : 'In progress' }}</p>
+            <p>Budget: {{ budget(active) }} · {{ active.businessCaseBlocked ? active.businessCaseStatus === 'needs_review' ? 'Business Case needs review' : 'Business Case required' : active.completed ? 'Approved' : 'In progress' }}</p>
             <router-link :to="{path:'/approval-cycle',query:{request:active.id,scope:active.reviewer?'mine':'all'}}">View approval details</router-link>
             <button v-if="active.transferEvidence" class="link" @click="download">Download {{ active.transferEvidence.filename }}</button>
             <p v-if="downloadError" role="alert">{{ downloadError }}</p>
@@ -163,7 +175,7 @@ import axios from 'axios'
 import ProjectApprovalPanel from '../components/ProjectApprovalPanel.vue'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
-import { downloadTransfer, exportCsv, submitBudget } from '../utils/budgetReview.js'
+import { downloadTransfer, exportCsv, isPendingBudgetReview, submitBudget } from '../utils/budgetReview.js'
 
 useTopbarBackLink('/migration-success-partners', 'Back to Partners Hub')
 const views = ref()
@@ -192,7 +204,7 @@ function normalize(r) {
     reviewer:r.myRoles.includes('bpm'), choice:'', file:null,
     pipeline:Number(r.fte_number) || 0, fte:r.reviewFte ?? (Number(r.fte_number) || 0),
     reviewed:!r.businessCaseBlocked && r.decisions.bpm.status === 'approved',
-    pending:!r.businessCaseBlocked && r.currentRole === 'bpm'
+    pending:isPendingBudgetReview(r)
   }
 }
 const fetchRows = async () => (await axios.get('/api/approval-cycle/queue/?scope=bpm')).data.rows.map(normalize)
@@ -236,7 +248,7 @@ const visible = computed(() => queues.value[tab.value].filter(r =>
   [r.id,r.title,r.pid.request,r.pid.rtm,...(r.pid.numbers || []),...Object.keys(fields).flatMap(k=>r[k])]
     .join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 const rtm = computed(() => visible.value.filter(r => r.pid.rtm))
-const canApprove = r => r.pending && r.reviewer && r.actionable
+const canApprove = r => r.pending && !r.businessCaseBlocked && r.reviewer && r.actionable
 const eligible = computed(() => visible.value.filter(canApprove))
 const picked = computed(() => eligible.value.filter(r => selected.value.includes(r.id)))
 watch([search,region,area,tab,filters], () => { selected.value = [] }, {deep:true})
@@ -250,7 +262,8 @@ const headers = computed(() => {
 })
 const base = r => [r.function_name,r.product,r.region,r.area,r.sites.join(', '),r.title,tab.value === 'pipeline'?r.pipeline:r.fte]
 const date = value => value ? new Date(value).toLocaleDateString('en-GB') : '—'
-const budget = r => !r.reviewed ? 'Not reviewed' : r.beyondBudget ? 'Outside Budget' : 'Within Budget'
+const budget = r => r.pending && r.businessCaseBlocked ? 'Business Case needs review'
+  : !r.reviewed ? 'Not reviewed' : r.beyondBudget ? 'Outside Budget' : 'Within Budget'
 const signatures = r => tab.value === 'approved' ? [r.decisions.gsc_head.approvedBy,date(r.decisions.gsc_head.date),r.decisions.elt.approvedBy,date(r.decisions.elt.date),r.projectApproval.manualApproval?.by,date(r.projectApproval.manualApproval?.at)] : []
 const reviewHistory = computed(() => {
   const r = active.value
@@ -263,8 +276,9 @@ function exportApproved() {
   exportCsv('WPM_Pulse_Approved_Projects.csv', [headers.value, ...visible.value.map(r =>
     [r.id,...base(r),r.targetStart,r.targetEnd,budget(r),...signatures(r),'Approved'])])
 }
-async function approve(items) {
-  if (busy.value || !items.length) return
+const confirmation = ref(null)
+function approve(items) {
+  if (busy.value || confirmation.value || !items.length) return
   error.value = notice.value = ''
   const invalid = items.find(r => !r.choice || (r.choice === 'beyond' &&
     (!r.file?.size || r.file.size > 5 * 1024 * 1024 || !/\.(eml|msg|pdf)$/i.test(r.file.name))))
@@ -273,7 +287,12 @@ async function approve(items) {
     return
   }
   const outside = items.filter(r => r.choice === 'beyond').length
-  if (!window.confirm(`Confirm BPM review for ${items.length} project(s)?\nWithin Budget: ${items.length - outside}\nOutside Budget: ${outside}`)) return
+  confirmation.value = { items, outside }
+}
+async function confirmApproval() {
+  if (busy.value || !confirmation.value) return
+  const { items } = confirmation.value
+  confirmation.value = null
   busy.value = true
   let completed = 0
   for (const r of items) {
@@ -326,6 +345,7 @@ const requestFields = computed(() => {
 </script>
 
 <style scoped>
+.review-summary { display:grid; grid-template-columns:1fr auto; gap:8px 24px; margin-top:16px }
 .budget { min-width:0; max-width:100%; box-sizing:border-box; padding:16px 24px; color:#141414; font:14px/20px 'Maersk Text',Arial,sans-serif; font-variant-numeric:tabular-nums }
 .eyebrow a { color:inherit }
 progress { display:block; width:100%; height:8px; accent-color:#0073ab }

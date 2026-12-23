@@ -4,6 +4,13 @@ A full-stack Migration Portal demo with a separated frontend and backend: Vue 3 
 
 ---
 
+## Browser testing
+
+Reuse the existing browser tab for the target environment, even if it is not
+active. Navigate or refresh in that tab when safe to do so. Do not open a
+duplicate tab or window for testing or post-deployment verification. If the
+tab is not shared, ask the user to share it.
+
 ## Updating the Dev Record
 
 Use the **Dev Record** worksheet in
@@ -283,14 +290,35 @@ lease wait for an active session to end, or require an audited Super Admin
 override. The edit lease is separate from business locks, submission states,
 permissions, and optimistic revision checks. Reads, downloads, exports and the
 independent Approvals workflow remain available under their existing permissions.
-On Approvals, the assigned Migration Manager and BPM reviewer share one
-`approvals` session per project. Only the manager can send the final review
-order or request PIDs; either can update PIDs. Choose **Edit** before these
+On Approvals, project editors share one `approvals` session per project.
+After BPM approves, the Migration Manager, project WPM Focal or Super Admin
+can choose either final review order or upload manual email approval.
+Only the manager or Super Admin can cancel an approach or request PIDs;
+BPM reviewers can also update PIDs. Choose **Edit** before these
 actions and **Finish editing** to release. Approval decisions, including
 comments, returns, rejections and the separate final review, do not require
 this session. The workflow version check still applies to project-side saves.
+
+The standalone personal review trays are `/approval-cycle/gsc-head-1` and
+`/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Only the current
+assigned reviewer can act. The next review starts after the first approval.
+Returns require a comment and reopen the previous stage. Manual approvals
+do not enter either tray. These URLs have no menu placement yet.
+
+While online final reviews are pending, the visible Approvals detail page
+checks the selected project every 10 seconds and on return to the tab.
+It refreshes the tracker and history on a workflow version change, pausing
+while forms are open, changes are unsaved or a write is in progress.
+
+For a `[TEST] ` project only, an operator can provision `testFinalReviewer`
+in that workflow's `project_approval` JSON to assign both online reviews
+to one tester. This is not an API input. Remove the key after testing to
+restore shared Approval Input routing. The normal review order still applies.
+
 Resources cannot be confirmed or reopened while a Gantt edit session is active,
 because these actions change the availability of the saved cohort plan.
+The Gantt grid and its step counts exclude the plan's own `phase-gantt`
+marker, which remains available for lifecycle tracking and Project Charter.
 
 Deploy frontend and backend together and apply migration
 `0088_projectpageeditleaseaudit_projectpageeditlease` before enabling the
@@ -1033,7 +1061,7 @@ The API is split by **frontend feature area**. Each page has a matching pair of 
 | Welcome | `/` | — | — | (no API yet) |
 | Future Service Model | `/future-service-model` | `views/future_service_model.py` | `routes/future_service_model.py` | `/api/future-service-model/` |
 | Migration Intake | `/migration-intake` | `views/migration_intake.py` | `routes/migration_intake.py` | `/api/migration-intake/` |
-| Migration project and Bowler APIs | Used by project workspaces and the Bowlers tab | `views/migration_dashboard.py`, `views/leadership_bowlers.py`, and project-specific views | `routes/migration_dashboard.py` | `/api/migration-dashboard/` |
+| Migration project and Bowler APIs | Used by project workspaces and the Bowlers report | `views/migration_dashboard.py`, `views/leadership_bowlers.py`, and project-specific views | `routes/migration_dashboard.py` | `/api/migration-dashboard/` |
 | L&D Dashboard | `/ld-dashboard` | `views/ld_dashboard.py` | `routes/ld_dashboard.py` | `/api/ld-dashboard/` |
 | Project Dashboard | `/project-dashboard` | `views/project_dashboard.py` | `routes/project_dashboard.py` | `/api/project-dashboard/` |
 | Migration Chatbot | `/migration-chatbot` | `views/migration_chatbot.py` | `routes/migration_chatbot.py` | `/api/migration-chatbot/` |

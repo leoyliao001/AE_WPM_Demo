@@ -735,11 +735,15 @@ function showInbox() {
   if (!projectPanel.value || projectPanel.value.canLeave()) view.value = 'inbox'
 }
 
-async function reloadProjectApproval(id) {
+async function reloadProjectApproval(id, stillCurrent) {
   const scope = isAdminHistory.value ? 'all' : 'mine'
-  const { data } = await axios.get(`/api/approval-cycle/queue/?scope=${scope}`)
+  const { data } = await axios.get('/api/approval-cycle/queue/', {
+    params: { scope, migration_request_id: id }, timeout: 10000
+  })
+  if (stillCurrent && (!stillCurrent() || detail.value?.id !== id || loading.value)) return
   const row = data.rows.find(item => item.projectApproval && item.migration_request_id === id)
   if (!row) throw new Error('This project is no longer available in your approval queue.')
+  if (stillCurrent && row.projectApproval.version === detail.value.projectApproval.version) return
   replaceRow(row)
 }
 useTopbarNotice(computed(() => {

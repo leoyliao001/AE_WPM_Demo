@@ -1,55 +1,64 @@
 <template>
-  <PageShell title="Migration Dashboard" :show-header="false" back-link-to-topbar full-width>
+  <PageShell title="Migration Dashboard" :show-header="false" back-link-to-topbar full-width
+    :back-to="report ? '/migration-dashboard' : '/'" :back-label="report ? 'Back to Dashboard' : 'Back to Welcome'">
     <div class="leadership-dashboard">
       <header class="leadership-hero">
-        <p>WPM PULSE / LEADERSHIP HUB</p>
-        <h1>Migration Dashboard</h1>
-        <div>Portfolio delivery, project health and executive reporting in one place.</div>
+        <router-link v-if="report" class="dashboard-return" aria-current-value="false" to="/migration-dashboard">&larr; Migration Dashboard</router-link>
+        <p v-else>WPM PULSE / LEADERSHIP HUB</p>
+        <h1>{{ report?.label || 'Migration Dashboard' }}</h1>
+        <div v-if="!report">Portfolio delivery, project health and executive reporting in one place.</div>
       </header>
 
       <div class="leadership-content">
-        <div class="leadership-tabs" role="tablist" aria-label="Migration Dashboard">
-          <button v-for="(tab, index) in tabs" :id="`leadership-tab-${tab.id}`" :key="tab.id" type="button" role="tab"
-            :aria-selected="activeTab === tab.id" :aria-controls="`leadership-panel-${tab.id}`"
-            :tabindex="activeTab === tab.id ? 0 : -1" @click="activeTab = tab.id" @keydown="onTabKey($event, index)">
-            {{ tab.label }}
-          </button>
+        <nav v-if="!report" class="report-cards" aria-label="Dashboard reports">
+          <router-link v-for="item in reports" :key="item.id" class="leadership-panel report-card" aria-current-value="false"
+            :to="{ name: 'MigrationDashboard', query: { report: item.id } }">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor"
+              stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path :d="item.icon" />
+            </svg>
+            <h2>{{ item.label }}</h2>
+            <p>{{ item.description }}</p>
+            <span class="report-action">
+              <span v-if="item.id === 'executive'" class="status-pill">Coming soon</span>
+              <span v-else>Open report</span>
+              <span aria-hidden="true">&rarr;</span>
+            </span>
+          </router-link>
+        </nav>
+        <LeadershipBowlers v-else-if="report.id === 'bowler'" active />
+        <LeadershipHealth v-else-if="report.id === 'health'" active />
+        <div v-else class="leadership-panel executive-placeholder">
+          <span class="status-pill">Coming soon</span>
+          <p>{{ report.description }}</p>
         </div>
-        <section v-for="tab in tabs" v-show="activeTab === tab.id" :id="`leadership-panel-${tab.id}`" :key="tab.id"
-          role="tabpanel" :aria-labelledby="`leadership-tab-${tab.id}`" tabindex="0">
-          <LeadershipBowlers v-if="tab.id === 'bowler'" :active="activeTab === 'bowler'" />
-          <LeadershipHealth v-else-if="tab.id === 'health'" :active="activeTab === 'health'" />
-          <div v-else class="leadership-panel executive-placeholder">
-            <span class="status-pill">Coming soon</span>
-            <h2>Executive Overview</h2>
-            <p>Consolidated portfolio reporting for leadership decisions.</p>
-          </div>
-        </section>
       </div>
     </div>
   </PageShell>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import PageShell from '../components/PageShell.vue'
 import LeadershipBowlers from './leadership/LeadershipBowlers.vue'
 import LeadershipHealth from './leadership/LeadershipHealth.vue'
 import './leadership/leadershipDashboard.css'
 
-const tabs = [
-  { id: 'bowler', label: 'Bowlers' },
-  { id: 'health', label: 'Project Health Status' },
-  { id: 'executive', label: 'Executive Overview' }
+const route = useRoute()
+const reports = [
+  {
+    id: 'bowler', label: 'Bowlers', icon: 'M3 3v18h18M7 17v-5m6 5V5m6 12V9',
+    description: 'Compare planned and actual onboarding by month, product, region and project.'
+  },
+  {
+    id: 'health', label: 'Project Health Status', icon: 'M2 12h5l3-8 4 16 3-8h5',
+    description: 'See where each migration stands and filter projects by delivery phase.'
+  },
+  {
+    id: 'executive', label: 'Executive Overview', icon: 'M3 4h18v16H3zM3 10h18M11 10v10',
+    description: 'Consolidated portfolio reporting for leadership decisions.'
+  }
 ]
-const activeTab = ref(tabs[0].id)
-
-function onTabKey(event, index) {
-  const destinations = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }
-  if (!Object.hasOwn(destinations, event.key)) return
-  event.preventDefault()
-  const next = tabs[(destinations[event.key] + tabs.length) % tabs.length].id
-  activeTab.value = next
-  event.currentTarget.parentElement.querySelector(`#leadership-tab-${next}`).focus()
-}
+const report = computed(() => reports.find(item => item.id === route.query.report))
 </script>

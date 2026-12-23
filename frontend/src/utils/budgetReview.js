@@ -1,5 +1,10 @@
 import axios from 'axios'
 
+export function isPendingBudgetReview(row) {
+  const submittedForRecheck = row.businessCaseStatus === 'needs_review' && Boolean(row.businessCaseSubmittedAt)
+  return row.currentRole === 'bpm' && (!row.businessCaseBlocked || submittedForRecheck)
+}
+
 export function submitBudget(row, choice, evidence, comment = '') {
   const data = new FormData()
   data.set('migration_request_id', row.id)

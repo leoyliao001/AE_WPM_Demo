@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Approvals – WPM Pulse</title>
+<style>
+/* Maersk palette: Maersk Blue #42B0D5, Dark Blue #00243D, Mid Blue #0073AB */
+:root{--mb:#42b0d5;--b:#0073ab;--bd:#00243d;--ink:#00243d;--mut:#5b6b7a;--l:#d9e1e8;--bg:#f7f9fb;--ok:#167a3e;--okbg:#e6f4ec;--warn:#9a6200;--warnbg:#fff4e0;--red:#b42318;--redbg:#fdecea}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:13px "Maersk Text","Segoe UI",Arial,sans-serif}
+button,select,textarea,input{font:inherit;color:inherit}
+/* header – same as WPM Pulse */
+.top{display:flex;align-items:center;gap:20px;height:56px;padding:0 28px;background:#fff;border-bottom:1px solid var(--l)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.6px;font-size:15px}
+.star{width:28px;height:28px;border-radius:4px;background:var(--mb);display:grid;place-items:center}
+.sep{width:1px;height:24px;background:var(--l)}
+.app b{display:block;font-size:14px}.app small{color:var(--mut);font-size:11px}
+.role{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut)}
+.seg{display:flex;border:1px solid var(--l);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:#fff;padding:6px 12px;cursor:pointer;font-weight:600;color:var(--mut)}.seg button.on{background:var(--bd);color:#fff}
+.user{display:flex;align-items:center;gap:8px;font-weight:600}.av{width:30px;height:30px;border-radius:50%;background:var(--bd);color:#fff;display:grid;place-items:center;font-size:11px}
+main{padding:20px 28px 30px;max-width:1500px;margin:0 auto}
+.crumb{font-size:12px;color:var(--mut);margin-bottom:4px}.crumb b{color:var(--ink)}
+.head{display:flex;align-items:flex-end;gap:16px;margin-bottom:16px}
+h1{margin:0;font-size:22px;font-weight:600}.head p{margin:3px 0 0;color:var(--mut)}
+.head .date{margin-left:auto;text-align:right;font-size:12px;color:var(--mut)}.head .date b{display:block;color:var(--ink);font-size:13px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.tile{background:#fff;border:1px solid var(--l);border-left:4px solid var(--tc,var(--b));border-radius:8px;padding:14px 16px}
+.tile .lbl{font-size:12px;font-weight:600;color:var(--mut)}.tile .v{font-size:26px;font-weight:700;line-height:1.2;margin:2px 0}.tile .c{font-size:11.5px;color:var(--mut)}
+.layout{display:grid;grid-template-columns:1fr 300px;gap:16px;align-items:start}
+.bar{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.tab{border:1px solid var(--l);background:#fff;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600;color:var(--mut)}
+.tab.on{background:var(--bd);border-color:var(--bd);color:#fff}.tab .n{margin-left:6px;font-size:11px;padding:0 6px;border-radius:8px;background:#eef2f6;color:var(--ink)}.tab.on .n{background:#ffffff30;color:#fff}
+.spacer{flex:1}.sort{border:1px solid var(--l);border-radius:6px;padding:6px 10px;background:#fff}
+.list{display:flex;flex-direction:column;gap:8px}
+.card{display:grid;grid-template-columns:2.4fr .8fr 1.6fr 1.5fr auto;gap:16px;align-items:center;background:#fff;border:1px solid var(--l);border-left:4px solid var(--acc,var(--b));border-radius:8px;padding:12px 16px;cursor:pointer}
+.card:hover{border-color:#9fcbe0;border-left-color:var(--acc,var(--b));background:#fbfdfe}
+.pn{font-size:14.5px;font-weight:700}.pm{font-size:12px;color:var(--mut);margin-top:2px}
+.chipr{display:flex;gap:6px;margin-top:5px;flex-wrap:wrap}
+.chp{font-size:11px;font-weight:600;padding:1px 8px;border-radius:4px;background:#eef3f7;color:#344a5c}.chp.exc{background:var(--redbg);color:var(--red)}
+.k small{display:block;font-size:11px;color:var(--mut)}.k b{font-size:17px}
+.loc small{display:block;font-size:11px;color:var(--mut)}.loc b{font-size:13px}
+.stp{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600}
+.dot{width:18px;height:18px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:700;background:#eef2f6;color:#8a99a8}
+.dot.done{background:var(--ok);color:#fff}.dot.now{background:#e8a33d;color:#fff}.dot.ret{background:var(--red);color:#fff}
+.ln{width:22px;height:2px;background:var(--l)}.ln.done{background:var(--ok)}
+.age{font-size:11.5px;color:var(--mut);margin-top:5px}.age.late{color:var(--red);font-weight:600}
+.btn{border:1px solid #b9c6d1;background:#fff;border-radius:6px;padding:7px 14px;cursor:pointer;font-weight:600}
+.btn:hover{background:#f2f6f9}.btn.pri{background:var(--b);border-color:var(--b);color:#fff}.btn.pri:hover{background:#00629a}
+.btn.ok{background:var(--ok);border-color:var(--ok);color:#fff}.btn.red{color:var(--red);border-color:#efb6b0}
+.empty{background:#fff;border:1px dashed var(--l);border-radius:8px;padding:36px;text-align:center;color:var(--mut)}
+.side{display:flex;flex-direction:column;gap:12px}
+.panel{background:#fff;border:1px solid var(--l);border-radius:8px;padding:12px 14px}
+.panel h3{margin:0 0 10px;font-size:13px;font-weight:600}
+.dn{display:flex;align-items:center;gap:14px}
+.ring{width:96px;height:96px;border-radius:50%;display:grid;place-items:center;flex:none}
+.ring span{width:70px;height:70px;border-radius:50%;background:#fff;display:grid;place-items:center;text-align:center;font-size:10px;color:var(--mut);line-height:1.2}.ring b{display:block;font-size:18px;color:var(--ink)}
+.lg div{display:flex;align-items:center;gap:7px;font-size:12px;margin-bottom:6px}.lg i{width:10px;height:10px;border-radius:2px}.lg b{margin-left:auto;padding-left:10px}
+.sla{display:flex;gap:8px}.sla div{flex:1;border-radius:6px;padding:8px;text-align:center}.sla b{display:block;font-size:19px}.sla small{font-size:10.5px;font-weight:600}
+.rb{display:grid;grid-template-columns:1fr auto;gap:3px 8px;font-size:12px;margin-bottom:8px}.rb b{text-align:right}
+.rb .tr{grid-column:1/-1;height:6px;background:#eef3f7;border-radius:3px;overflow:hidden}.rb .tr i{display:block;height:100%;background:var(--mb)}
+/* review pop-up (finance lives here only) */
+.ov{position:fixed;inset:0;background:rgba(0,36,61,.5);display:none;place-items:center;z-index:50;padding:10px}.ov.show{display:grid}
+.pop{background:#fff;border-radius:10px;width:min(1180px,100%);max-height:calc(100vh - 20px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.3)}
+.ph{display:flex;align-items:flex-start;gap:14px;padding:12px 20px;background:var(--bd);color:#fff}
+.ph .pnm{font-size:12px;color:#9fc6dd;font-weight:600}.ph .who{font-size:12px;color:#cfe3ef;margin-left:12px}
+.ask{margin-top:4px;font-size:16px;line-height:1.4}.ask b.g{color:#9be3b5}.exn{color:#ffc9c3;font-size:14px}
+.x{margin-left:auto;border:0;background:#ffffff22;color:#fff;width:30px;height:30px;border-radius:50%;cursor:pointer;flex:none}
+.pb{padding:10px 20px;overflow:auto}
+.kp{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin-bottom:10px}
+.kp div{border:1px solid var(--l);border-top:3px solid var(--b);border-radius:6px;padding:5px 10px;min-width:0}
+.kp div.lc{border-top-color:var(--bd);background:#f7f9fb}.kp div.gn{border-top-color:var(--ok)}
+.kp small{display:block;font-size:9.5px;font-weight:700;color:var(--mut);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kp b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.kp b.g{color:var(--ok)}
+.g3{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px}
+.box{border:1px solid var(--l);border-radius:6px;padding:8px 11px}
+.box h4{margin:0 0 5px;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--mut)}
+.box p,.box ul{margin:0;line-height:1.35;font-size:12px}.box ul{padding-left:17px}
+.jl{display:grid;grid-template-columns:34px 1fr 64px;gap:8px;align-items:center;margin-bottom:4px;font-size:12px}
+.jl .t{height:7px;background:#eef3f7;border-radius:3px;overflow:hidden}.jl .t i{display:block;height:100%;background:var(--b)}
+.wave{display:flex;justify-content:space-between;background:#f3f7fa;border-radius:4px;padding:4px 9px;margin-top:4px;font-size:12px}
+.rk{display:inline-block;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:4px;margin-left:4px}
+.rk.H{background:var(--redbg);color:var(--red)}.rk.M{background:var(--warnbg);color:var(--warn)}.rk.L{background:#eef2f6;color:var(--mut)}
+.rec{background:#eaf5fa;border-color:#b9dcec;margin-top:7px}.rec p{font-weight:600}
+.g2{display:grid;grid-template-columns:2.15fr 1fr;gap:10px;margin-top:10px}
+.l3t{width:100%;border-collapse:collapse;font-size:12px}
+.l3t th{text-align:left;font-size:10px;text-transform:uppercase;color:var(--mut);padding:3px 8px;border-bottom:1px solid var(--l);background:#f7f9fb}
+.l3t td{padding:3px 8px;border-bottom:1px solid #eef1f4;white-space:nowrap}.l3t td.n{text-align:right;font-weight:600}
+.l3t tfoot td{font-weight:700;background:#f7f9fb;border-bottom:0}
+.bp{display:inline-block;padding:0 7px;border-radius:4px;font-size:10.5px;font-weight:700}
+.bp.GSC{background:#e3f1f8;color:var(--b)}.bp.Area{background:var(--warnbg);color:var(--warn)}.bp.Both{background:#eef2f6;color:#344a5c}
+.ex{display:inline-block;padding:0 7px;border-radius:4px;font-size:10.5px;font-weight:700;background:var(--redbg);color:var(--red)}
+.exs .big{display:flex;gap:8px;margin-bottom:8px}.exs .big div{flex:1;background:#f7f9fb;border-radius:4px;padding:5px 9px}
+.exs .big small{display:block;font-size:10px;font-weight:700;color:var(--mut);text-transform:uppercase}.exs .big b{font-size:17px}
+.exr{display:grid;grid-template-columns:1fr 70px 30px;gap:8px;align-items:center;font-size:12px;margin-bottom:5px}
+.exr .t{height:6px;background:#eef3f7;border-radius:3px;overflow:hidden}.exr .t i{display:block;height:100%;background:#d9534f}.exr b{text-align:right}
+.hist{font-size:11.5px;color:var(--mut);margin-top:6px}
+.pf{display:flex;align-items:center;gap:10px;padding:9px 20px;border-top:1px solid var(--l);background:#f7f9fb}
+.pf textarea{flex:1;height:36px;resize:none;border:1px solid #b9c6d1;border-radius:6px;padding:7px 10px}
+.pf .lnk{color:var(--b);font-weight:600;text-decoration:none;white-space:nowrap}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--bd);color:#fff;padding:10px 18px;border-radius:6px;opacity:0;pointer-events:none;transition:.2s;z-index:60}.toast.show{opacity:1}
+</style></head><body>
+<header class="top">
+  <div class="brand"><span class="star"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M12 2l2.2 7.2L22 12l-7.8 2.8L12 22l-2.2-7.2L2 12l7.8-2.8z"/></svg></span>MAERSK</div>
+  <span class="sep"></span><div class="app"><b>WPM Pulse</b><small>Approvals</small></div>
+  <div class="role"><span>Viewing as</span><div class="seg" id="roleSeg"><button data-r="head" class="on">GSC Head-1</button><button data-r="elt">ELT</button></div></div>
+  <div class="user"><span class="av" id="av"></span><span id="uname"></span></div>
+</header>
+<main>
+  <div class="crumb">WPM Pulse › <b>Approvals</b></div>
+  <div class="head"><div><h1 id="hi"></h1><p id="sub"></p></div><div class="date"><b id="today"></b>Decisions under GAM 2.0</div></div>
+  <section class="tiles">
+    <div class="tile" style="--tc:#e8a33d"><div class="lbl">Awaiting your approval</div><div class="v" id="t1">0</div><div class="c" id="t1c"></div></div>
+    <div class="tile" style="--tc:#0073ab"><div class="lbl">FTEs awaiting decision</div><div class="v" id="t2">0</div><div class="c">Across pending projects</div></div>
+    <div class="tile" style="--tc:#b42318"><div class="lbl">Exception FTE in pending cases</div><div class="v" id="t3">0</div><div class="c">Staying out of GSC</div></div>
+    <div class="tile" style="--tc:#167a3e"><div class="lbl">Approved by you</div><div class="v" id="t4">0</div><div class="c" id="t4c"></div></div>
+  </section>
+  <div class="layout"><div>
+    <div class="bar">
+      <button class="tab on" data-t="pending">Pending<span class="n" id="n1">0</span></button><button class="tab" data-t="approved">Approved<span class="n" id="n2">0</span></button><button class="tab" data-t="returned">Returned<span class="n" id="n3">0</span></button>
+      <span class="spacer"></span><select class="sort" id="sort"><option value="age">Oldest first</option><option value="fte">Most FTEs</option></select>
+    </div>
+    <section class="list" id="list"></section>
+  </div>
+  <aside class="side">
+    <div class="panel"><h3>FTE by Region · pending</h3><div id="sr"></div></div>
+    <div class="panel"><h3>Scoped FTE in pending cases</h3><div class="dn"><div class="ring" id="ring"><span><b id="ringN">0</b>scoped FTE</span></div><div class="lg" id="lg" style="flex:1"></div></div></div>
+    <div class="panel"><h3>Decision time</h3><div class="sla" id="ss"></div></div>
+  </aside></div>
+</main>
+<div class="ov" id="ov"><div class="pop" role="dialog" aria-modal="true">
+  <div class="ph"><div style="flex:1;min-width:0"><span class="pnm" id="pTitle"></span><span class="who" id="pWho"></span><div class="ask" id="pAsk"></div></div><button class="x" id="close" title="Close">✕</button></div>
+  <div class="pb">
+    <div class="kp" id="pKpi"></div>
+    <div class="g3">
+      <div class="box"><h4>Why this migration</h4><p id="pWhy"></p><h4 style="margin-top:8px">Scope</h4><ul id="pScope"></ul></div>
+      <div class="box"><h4>Headcount <span id="pFte" style="color:var(--ink)"></span></h4><div id="pJl"></div><div id="pWaves"></div></div>
+      <div class="box"><h4>Key risks</h4><ul id="pRisk"></ul><div class="box rec"><h4>Recommendation</h4><p id="pRec"></p></div></div>
+    </div>
+    <div class="g2">
+      <div class="box"><h4>L3 processes in scope <span id="pL3n" style="color:var(--ink)"></span></h4><table class="l3t"><thead><tr><th>L2</th><th>L3 process</th><th style="text-align:right">Tasks</th><th>Blueprint</th><th style="text-align:right">Migratable FTE</th><th>Exception</th><th style="text-align:right">Exception FTE</th></tr></thead><tbody id="pL3"></tbody><tfoot id="pL3f"></tfoot></table></div>
+      <div class="box exs"><h4>Exceptions</h4><div class="big"><div><small>Migratable FTE</small><b id="pMig" style="color:var(--ok)"></b></div><div><small>Exception FTE</small><b id="pExc" style="color:var(--red)"></b></div></div><div id="pExr"></div><p id="pExN" style="font-size:11.5px;color:var(--mut);margin-top:4px"></p></div>
+    </div>
+    <div class="hist" id="pHist"></div>
+  </div>
+  <div class="pf"><a class="lnk" href="#" id="full">Open full business case ↗</a><textarea id="cmt" placeholder="Comment (required to return for revision)"></textarea><button class="btn red" id="ret">Return for revision</button><button class="btn ok" id="apr">Approve</button></div>
+</div></div>
+<div class="toast" id="toast"></div>
+<script>
+/* Sample data – in Pulse this comes from each project's Business Case */
+const SEED=[
+ {id:"PRJ-2026-014",name:"Ocean EU Hub Migration",from:"Copenhagen, Denmark",to:"GSC Mumbai",region:"EUR",area:"North Europe",product:"Ocean",mm:"H. Jacome",owner:"M. Hansen, Head of Ocean Ops EUR",timeline:"Feb 2027 – Jun 2027",
+  fte:98,jl:{JL2:58,JL3:30,JL4:10},waves:[["Wave 1 · Feb 2027",50,"JL2, JL3"],["Wave 2 · Apr 2027",48,"JL2, JL3, JL4"]],
+  cur:9.38,fut:2.60,once:2.00,why:"Consolidates EU hub transactional work into one GSC team; standard process across EUR trades.",
+  scope:["In: booking amendments, documentation validation, invoicing support (EUR trades)","Out: customer escalations, local customs filing"],
+  risks:[["KT capacity in Copenhagen during peak","M"],["Mumbai hiring for JL4 roles","H"],["Depends on documentation system access","M"]],
+  rec:"Proceed with 2-wave migration.",submitted:"2026-10-14",head:null,elt:null},
+ {id:"PRJ-2026-021",name:"Intermodal USA",from:"Charlotte, USA",to:"GSC Pune",region:"NAM",area:"North America",product:"Landside",mm:"K. Shroff",owner:"J. Miller, Head of Landside NAM",timeline:"Jan 2027 – Mar 2027",
+  fte:28,jl:{JL2:18,JL3:8,JL4:2},waves:[["Wave 1 · Jan 2027",28,"JL2, JL3, JL4"]],
+  cur:3.10,fut:0.92,once:0.55,why:"Moves rail and truck order handling to GSC to free US planners for customer work.",
+  scope:["In: order entry, rail booking, invoice checks","Out: carrier negotiation, claims"],
+  risks:[["US-hours shift coverage from Pune","H"],["TMS licences for 28 users","M"]],
+  rec:"Proceed; confirm night-shift allowance before hiring.",submitted:"2026-10-02",head:null,elt:null},
+ {id:"PRJ-2026-027",name:"Customs Transformation EUR",from:"Rotterdam, Netherlands",to:"GSC Chengdu",region:"EUR",area:"West Europe",product:"Customs",mm:"R. Dhuri",owner:"S. de Vries, Head of Customs EUR",timeline:"Mar 2027 – Jul 2027",
+  fte:36,jl:{JL2:20,JL3:12,JL4:4},waves:[["Wave 1 · Mar 2027",20,"JL2, JL3"],["Wave 2 · May 2027",16,"JL3, JL4"]],
+  cur:4.20,fut:1.15,once:0.90,why:"Centralises EU customs declarations preparation; filing stays local.",
+  scope:["In: declaration data prep, document checks","Out: customs filing, broker liaison"],
+  risks:[["Language skills (Dutch, German)","H"],["Regulatory sign-off per country","M"]],
+  rec:"Proceed subject to legal sign-off for NL and DE.",submitted:"2026-10-20",head:"2026-10-24",elt:null},
+ {id:"PRJ-2026-031",name:"Air Export Operations APA",from:"Singapore",to:"GSC Manila",region:"APA",area:"South East Asia",product:"Air",mm:"S. Figueroa",owner:"L. Tan, Head of Air APA",timeline:"Apr 2027 – May 2027",
+  fte:14,jl:{JL2:10,JL3:4,JL4:0},waves:[["Wave 1 · Apr 2027",14,"JL2, JL3"]],
+  cur:1.40,fut:0.42,once:0.20,why:"Moves air export booking and MAWB creation to Manila alongside the existing Air team.",
+  scope:["In: booking, MAWB creation, pre-alerts","Out: airline allocation, sales"],
+  risks:[["Peak-season cut-over","L"]],
+  rec:"Proceed.",submitted:"2026-09-18",head:"2026-09-22",elt:"2026-09-30"},
+ {id:"PRJ-2026-035",name:"Ocean Booking Support",from:"Hamburg, Germany",to:"GSC Ho Chi Minh City",region:"EUR",area:"Central Europe",product:"Ocean",mm:"S. Jichkar",owner:"T. Weber, Head of Ocean CEU",timeline:"Jun 2027 – Aug 2027",
+  fte:22,jl:{JL2:15,JL3:7,JL4:0},waves:[["Wave 1 · Jun 2027",22,"JL2, JL3"]],
+  cur:2.25,fut:0.70,once:0.65,why:"Booking support for German trades; aligns with Ocean EU Hub process.",
+  scope:["In: booking support, amendments","Out: customer calls"],
+  risks:[["German-language hiring in HCMC","H"],["Overlaps Ocean EU Hub Wave 2","M"]],
+  rec:"Return – align timing with Ocean EU Hub.",submitted:"2026-10-25",head:null,elt:null}];
+const L3DATA={"PRJ-2026-014":[["Order Management","Amend Order",9,"GSC",30,"",0],["Order Management","Cancel Order",6,"GSC",14,"",0],["Documentation","Issue Transport Document",11,"GSC",28,"Language Barrier",4],["Billing & Invoicing","Create Invoice",7,"Both",14,"Legal Issues",2],["Customer Service","Handle Escalation",3,"Area",0,"Already in GSC",6]],"PRJ-2026-021":[["Order Management","Create Order",8,"GSC",12,"",0],["Order Management","Rail Booking",5,"GSC",8,"",0],["Billing & Invoicing","Invoice Check",4,"GSC",5,"Legal Issues",1],["Claims","Claims Intake",2,"Area",0,"Already in GSC",2]],"PRJ-2026-027":[["Customs Declarations","Prepare Declaration Data",10,"GSC",18,"Language Barrier",4],["Customs Declarations","Document Check",6,"GSC",9,"",0],["Customs Filing","Submit Declaration",3,"Area",0,"Legal Issues",5]],"PRJ-2026-031":[["Order Management","Create Booking",6,"GSC",8,"",0],["Documentation","Create MAWB",4,"GSC",4,"",0],["Documentation","Send Pre-alert",2,"GSC",2,"",0]],"PRJ-2026-035":[["Order Management","Booking Support",8,"GSC",11,"Language Barrier",5],["Order Management","Amend Order",5,"GSC",6,"",0]]};
+const TODAY=new Date("2026-11-06"),KEY="wpm_approvals_v1";
+const USERS={head:{name:"Prerna Narayan",av:"PN",title:"GSC Head-1"},elt:{name:"Mohammed Mahuvawala",av:"MM",title:"ELT"}};
+let P=JSON.parse(localStorage.getItem(KEY)||"null")||SEED.map(x=>({...x,log:x.head?[{who:"GSC Head-1",what:"Approved",on:x.head}].concat(x.elt?[{who:"ELT",what:"Approved",on:x.elt}]:[]):[]}));
+let role="head",tab="pending",cur=null;
+const $=id=>document.getElementById(id);
+const M=v=>"$"+v.toFixed(2)+"M";
+const fin=p=>{const g=p.cur-p.fut;return{g,pct:g/p.cur*100,net:g-p.once,pay:p.once/(g/12)}};
+const exc=p=>(L3DATA[p.id]||[]).reduce((s,r)=>s+r[6],0);
+const days=d=>Math.round((TODAY-new Date(d))/864e5);
+const fmt=d=>new Date(d).toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"});
+function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove("show"),2600)}
+function save(){localStorage.setItem(KEY,JSON.stringify(P))}
+/* GSC Head-1 approves first, then ELT */
+function stateFor(p,r){if(p.returned)return"returned";if(r==="head")return p.head?"approved":"pending";return p.elt?"approved":(p.head?"pending":"hidden")}
+function waitingSince(p){return role==="elt"&&p.head?p.head:p.submitted}
+function render(){
+ const u=USERS[role];$("uname").textContent=u.name;$("av").textContent=u.av;
+ const mine=P.filter(p=>stateFor(p,role)!=="hidden"),pend=mine.filter(p=>stateFor(p,role)==="pending"),appr=mine.filter(p=>stateFor(p,role)==="approved"),ret=mine.filter(p=>stateFor(p,role)==="returned");
+ $("hi").textContent=`Good morning, ${u.name.split(" ")[0]}`;
+ $("sub").textContent=pend.length?`${pend.length} business case${pend.length>1?"s":""} need your decision as ${u.title}.`:`Nothing waiting for you as ${u.title}.`;
+ $("today").textContent=TODAY.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+ $("t1").textContent=pend.length;{const l=pend.filter(p=>days(waitingSince(p))>7).length;$("t1c").textContent=l?`${l} waiting more than 7 days`:"All within 7 days"}
+ $("t2").textContent=pend.reduce((s,p)=>s+p.fte,0);$("t3").textContent=pend.reduce((s,p)=>s+exc(p),0);
+ $("t4").textContent=appr.length;$("t4c").textContent=`${appr.reduce((s,p)=>s+p.fte,0)} FTEs`;
+ $("n1").textContent=pend.length;$("n2").textContent=appr.length;$("n3").textContent=ret.length;
+ let list={pending:pend,approved:appr,returned:ret}[tab].slice();
+ list.sort((a,b)=>$("sort").value==="fte"?b.fte-a.fte:new Date(waitingSince(a))-new Date(waitingSince(b)));
+ $("list").innerHTML=list.length?list.map(p=>{const d=days(waitingSince(p)),e=exc(p),
+  acc=tab==="returned"?"#b42318":tab==="approved"?"#167a3e":d>14?"#b42318":d>7?"#e8a33d":"#0073ab",
+  hS=p.returned&&!p.head?"ret":p.head?"done":"now",eS=p.returned&&p.head?"ret":p.elt?"done":p.head?"now":"";
+  return `<div class="card" data-id="${p.id}" style="--acc:${acc}">
+  <div><div class="pn">${p.name}</div><div class="pm">${p.product} · ${p.from} → ${p.to}</div><div class="chipr"><span class="chp">${p.id}</span>${e?`<span class="chp exc">${e} exception FTE</span>`:""}</div></div>
+  <div class="k"><small>FTEs</small><b>${p.fte}</b></div>
+  <div class="loc"><small>Region · Area</small><b>${p.region} · ${p.area}</b></div>
+  <div><div class="stp"><span class="dot ${hS}">${hS==="done"?"✓":hS==="ret"?"↩":"1"}</span>GSC Head-1<span class="ln ${p.head?"done":""}"></span><span class="dot ${eS}">${eS==="done"?"✓":eS==="ret"?"↩":"2"}</span>ELT</div>
+   <div class="age ${tab==="pending"&&d>7?"late":""}">${tab==="pending"?`Waiting ${d} day${d===1?"":"s"}`:tab==="returned"?"Returned for revision":"Approved"} · MM ${p.mm}</div></div>
+  <button class="btn ${tab==="pending"?"pri":""}">${tab==="pending"?"Review":"View"}</button></div>`}).join("")
+  :`<div class="empty">${tab==="pending"?"You're all caught up – no business cases waiting.":"Nothing here yet."}</div>`;
+ document.querySelectorAll(".card").forEach(c=>c.onclick=()=>open(c.dataset.id));
+ // side panels (no finance)
+ const regs=[...new Set(pend.map(p=>p.region))],mx=Math.max(1,...regs.map(r=>pend.filter(p=>p.region===r).reduce((s,p)=>s+p.fte,0)));
+ $("sr").innerHTML=regs.length?regs.map(r=>{const n=pend.filter(p=>p.region===r).reduce((s,p)=>s+p.fte,0);return `<div class="rb"><span>${r}</span><b>${n} FTE</b><div class="tr"><i style="width:${n/mx*100}%"></i></div></div>`}).join(""):'<p style="color:var(--mut);margin:0">Nothing pending.</p>';
+ let mig=0,ex={};pend.forEach(p=>(L3DATA[p.id]||[]).forEach(r=>{mig+=r[4];if(r[5])ex[r[5]]=(ex[r[5]]||0)+r[6]}));
+ const parts=[["Migratable",mig,"#167a3e"],["Already in GSC",ex["Already in GSC"]||0,"#9aa8b5"],["Language Barrier",ex["Language Barrier"]||0,"#e8a33d"],["Legal Issues",ex["Legal Issues"]||0,"#b42318"]],tot=parts.reduce((s,x)=>s+x[1],0);let a=0;
+ $("ring").style.background=tot?"conic-gradient("+parts.map(([,v,c])=>{const s=a;a+=v/tot*100;return `${c} ${s}% ${a}%`}).join(",")+")":"#eef3f7";$("ringN").textContent=tot;
+ $("lg").innerHTML=parts.map(([k,v,c])=>`<div><i style="background:${c}"></i>${k}<b>${v}</b></div>`).join("");
+ const w=pend.map(p=>days(waitingSince(p)));
+ $("ss").innerHTML=`<div style="background:#e6f4ec;color:#167a3e"><b>${w.filter(x=>x<=7).length}</b><small>≤ 7 days</small></div><div style="background:#fff4e0;color:#9a6200"><b>${w.filter(x=>x>7&&x<=14).length}</b><small>8–14 days</small></div><div style="background:#fdecea;color:#b42318"><b>${w.filter(x=>x>14).length}</b><small>&gt; 14 days</small></div>`;
+}
+function open(id){const p=P.find(x=>x.id===id),f=fin(p),st=stateFor(p,role),e=exc(p);cur=p;
+ $("pTitle").textContent=p.name;
+ $("pWho").innerHTML=role==="elt"&&p.head?`✓ GSC Head-1 approved ${fmt(p.head).slice(0,6)}`:(role==="head"?"Your approval goes to ELT next":"");
+ $("pAsk").innerHTML=`Move <b>${p.fte} FTE</b> of ${p.product} work from <b>${p.from.split(",")[0]}</b> to <b>${p.to}</b> (${p.timeline}) – saving <b class="g">${M(f.g)} a year</b>, paid back in <b>${f.pay.toFixed(1)} months</b>.${e?` <span class="exn">${e} FTE stay out due to exceptions.</span>`:""}`;
+ $("pKpi").innerHTML=[["Region",p.region,"lc"],["Area",p.area,"lc"],["GSC Site",p.to.replace(/^GSC /,""),"lc"],["FTEs",p.fte,"lc"],["Payback",f.pay.toFixed(1)+" mo",""],
+  ["Current annual cost",M(p.cur),""],["Future annual cost",M(p.fut),""],["Annual gross benefit",M(f.g),"gn"],["Benefit %",f.pct.toFixed(1)+"%","gn"],["Net first-year benefit",M(f.net),"gn"]]
+  .map(([l,v,c])=>`<div class="${c}"><small>${l}</small><b class="${c==="gn"?"g":""}">${v}</b></div>`).join("");
+ $("pWhy").textContent=p.why;$("pScope").innerHTML=p.scope.map(s=>`<li>${s}</li>`).join("");
+ $("pFte").textContent=`· ${p.fte} FTE`;
+ $("pJl").innerHTML=Object.entries(p.jl).filter(([,n])=>n).map(([k,n])=>`<div class="jl"><b>${k}</b><div class="t"><i style="width:${n/p.fte*100}%"></i></div><span>${n} (${Math.round(n/p.fte*100)}%)</span></div>`).join("");
+ $("pWaves").innerHTML=p.waves.map(([w,n,j])=>`<div class="wave"><b>${w}</b><span>${n} FTE · ${j}</span></div>`).join("");
+ $("pRisk").innerHTML=p.risks.map(([r,l])=>`<li>${r}<span class="rk ${l}">${{H:"High",M:"Medium",L:"Low"}[l]}</span></li>`).join("");
+ $("pRec").textContent=p.rec;
+ {const L=L3DATA[p.id]||[],mig=L.reduce((s,r)=>s+r[4],0),ex=L.reduce((s,r)=>s+r[6],0),tasks=L.reduce((s,r)=>s+r[2],0);
+  $("pL3n").textContent=`· ${L.length} L3 · ${tasks} tasks`;
+  $("pL3").innerHTML=L.map(r=>`<tr><td>${r[0]}</td><td><b>${r[1]}</b></td><td class="n">${r[2]}</td><td><span class="bp ${r[3]}">${r[3]==="Both"?"GSC / Area":r[3]}</span></td><td class="n">${r[4]||"–"}</td><td>${r[5]?`<span class="ex">${r[5]}</span>`:'<span style="color:#9aa8b5">–</span>'}</td><td class="n" style="color:${r[6]?"var(--red)":"#9aa8b5"}">${r[6]||"–"}</td></tr>`).join("");
+  $("pL3f").innerHTML=`<tr><td colspan="2">Total</td><td class="n">${tasks}</td><td></td><td class="n" style="color:var(--ok)">${mig}</td><td></td><td class="n" style="color:var(--red)">${ex}</td></tr>`;
+  $("pMig").textContent=mig;$("pExc").textContent=ex;
+  const by={};L.forEach(r=>{if(r[5])by[r[5]]=(by[r[5]]||0)+r[6]});const m2=Math.max(1,...Object.values(by));
+  $("pExr").innerHTML=Object.keys(by).length?Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="exr"><span>${k}</span><div class="t"><i style="width:${v/m2*100}%"></i></div><b>${v}</b></div>`).join(""):'<p style="color:var(--ok);font-weight:600">No exceptions – all L3 processes migratable.</p>';
+  $("pExN").textContent=ex?`${Math.round(ex/(mig+ex)*100)}% of scoped FTE (${mig+ex}) stays out of GSC due to exceptions.`:""}
+ $("pHist").innerHTML=`${p.id} · Business owner: ${p.owner} · Migration Manager: ${p.mm}<br>`+(p.log.length?"History: "+p.log.map(x=>`${x.who} ${x.what.toLowerCase()} ${fmt(x.on)}${x.c?` – “${x.c}”`:""}`).join(" · "):`Submitted ${fmt(p.submitted)} by ${p.mm}`);
+ const act=st==="pending";["cmt","apr","ret"].forEach(i=>$(i).style.display=act?"":"none");$("cmt").value="";
+ $("ov").classList.add("show");document.body.style.overflow="hidden"}
+function close(){$("ov").classList.remove("show");document.body.style.overflow="";cur=null}
+$("close").onclick=close;$("ov").onclick=e=>{if(e.target.id==="ov")close()};addEventListener("keydown",e=>{if(e.key==="Escape")close()});
+$("apr").onclick=()=>{const p=cur,d=TODAY.toISOString().slice(0,10),c=$("cmt").value.trim();if(role==="head")p.head=d;else p.elt=d;p.log.push({who:USERS[role].title,what:"Approved",on:d,c});save();close();render();toast(`${p.name} approved${role==="head"?" – sent to ELT":" – fully approved"}`)};
+$("ret").onclick=()=>{const c=$("cmt").value.trim();if(!c){$("cmt").focus();$("cmt").style.borderColor="#b42318";return toast("Add a comment to return for revision")}const p=cur;p.returned=true;p.log.push({who:USERS[role].title,what:"Returned",on:TODAY.toISOString().slice(0,10),c});save();close();render();toast(`${p.name} returned to ${p.mm}`)};
+$("cmt").oninput=()=>$("cmt").style.borderColor="";
+$("full").onclick=e=>{e.preventDefault();toast("Opens the full Business Case page in Pulse")};
+document.querySelectorAll(".bar .tab").forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll(".bar .tab").forEach(x=>x.classList.toggle("on",x===b));render()});
+document.querySelectorAll("#roleSeg button").forEach(b=>b.onclick=()=>{role=b.dataset.r;document.querySelectorAll("#roleSeg button").forEach(x=>x.classList.toggle("on",x===b));render()});
+$("sort").onchange=render;
+render();
+(function(){const W=1420;function fit(){document.documentElement.style.zoom=Math.min(1,innerWidth/W)}addEventListener("resize",fit);fit()})();
+</script></body></html>

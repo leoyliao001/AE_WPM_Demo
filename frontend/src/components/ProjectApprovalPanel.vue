@@ -25,6 +25,7 @@
     </div>
   </header>
 
+  <p v-if="syncError" role="alert">{{ syncError }}</p>
   <ProjectEditSessionBar :session="session" />
   <section class="work" aria-labelledby="next-action">
     <div class="toolbar">
@@ -61,7 +62,7 @@
       <div v-if="manual">
         <strong>Manual Email Approval</strong>
         <p>{{ manual.by }} · {{ new Date(manual.at).toLocaleString('en-GB') }}</p>
-        <mc-button v-if="state.canRoute" variant="outlined" :label="`Download ${manual.filename}`" @click="downloadEvidence(manual)" />
+        <mc-button v-if="state.canRequest" variant="outlined" :label="`Download ${manual.filename}`" @click="downloadEvidence(manual)" />
       </div>
       <div v-if="isSuperAdmin || (pidReady && state.canUpdate)">
         <mc-button :disabled="!canUpdate" :appearance="existing ? 'primary' : 'neutral'" :variant="existing ? 'filled' : 'outlined'"
@@ -181,7 +182,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { fetchMyAttributesAccess } from '../utils/attributesAccess.js'
 import { downloadApprovalEvidence, exportCsv } from '../utils/budgetReview.js'
 import { read, utils } from 'xlsx'
@@ -245,7 +246,7 @@ const heading = computed(() => {
 const message = computed(() => {
   const row = props.row
   if (row.businessCaseBlocked) return 'Review and submit the current Business Case before continuing.'
-  if (choose.value) return 'The Migration Manager or a Super Admin can choose two sequential reviews or submit manual email approval. Confirmation does not send email; the approach can be cancelled before a PID request or update.'
+  if (choose.value) return 'The Migration Manager, WPM Focal or Super Admin can choose the review order or submit manual email approval. Confirmation does not send email. A Migration Manager or Super Admin can cancel the approach before a PID request or update.'
   if (!row.completed) return `Responsible: ${row.responsibleApprovers[row.currentRole]?.join(', ') || 'Not assigned'}`
   if (!state.value.count) return 'Confirm the final FTE and lock the job levels in Scope Statement.'
   if (secured.value) return 'The approval chain and PID updates are complete.'
@@ -305,6 +306,40 @@ const readOnly = computed(() => !session.canEdit.value || session.busy.value)
 const canChangeApproach = computed(() => choose.value && state.value.canRoute && !lockedApproach.value && !readOnly.value)
 const canConfirmApproach = computed(() => canChangeApproach.value && !!first.value && (first.value !== 'manual' || !!file.value))
 const confirmingCancellation = ref(false)
+const syncError = ref('')
+const canSync = computed(() => props.row.finalOrder.length > 0 && !props.row.completed &&
+  !props.row.businessCaseBlocked && !dirty.value && !session.busy.value &&
+  !mode.value && !updateOpen.value && !confirmingCancellation.value)
+
+watch(canSync, (enabled, _, onCleanup) => {
+  syncError.value = ''
+  if (!enabled) return
+  let active = true
+  let syncing = false
+  async function sync() {
+    if (document.hidden || syncing || !canSync.value) return
+    const original = props.row
+    const stillCurrent = () => active && canSync.value && props.row === original
+    syncing = true
+    try {
+      await props.reload(original.id, stillCurrent)
+      if (active) syncError.value = ''
+    } catch (e) {
+      if (stillCurrent()) syncError.value = e.response?.data?.error || 'Approval progress may be outdated. Reload latest to retry.'
+    } finally {
+      syncing = false
+    }
+  }
+  const timer = window.setInterval(sync, 10000)
+  document.addEventListener('visibilitychange', sync)
+  window.addEventListener('focus', sync)
+  onCleanup(() => {
+    active = false
+    window.clearInterval(timer)
+    document.removeEventListener('visibilitychange', sync)
+    window.removeEventListener('focus', sync)
+  })
+}, { immediate: true })
 const canCancelApproach = computed(() => state.value.canCancelApproach && !readOnly.value && confirmingCancellation.value)
 const isSuperAdmin = ref(false)
 onMounted(async () => {

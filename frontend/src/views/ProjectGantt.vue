@@ -498,11 +498,13 @@ const updateCohortOptions = (values) => {
     : previousSelection.filter((name) => nextNames.includes(name))
 }
 const displayedTasks = computed(() => {
-  if (selectedCohorts.value === null) return tasks.value
-  const selected = new Set(selectedCohorts.value)
+  const selected = selectedCohorts.value === null ? null : new Set(selectedCohorts.value)
+  // Keep the plan's own lifecycle marker in saved data, not in its task grid.
   return tasks.value.filter((task) =>
-    !task.cohortTracked || task.lifecycleStage === 'initiate' ||
-    selected.has(task.cohortName)
+    task.id !== 'phase-gantt' && (
+      !selected || !task.cohortTracked || task.lifecycleStage === 'initiate' ||
+      selected.has(task.cohortName)
+    )
   )
 })
 
