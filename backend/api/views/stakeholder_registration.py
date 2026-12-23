@@ -170,12 +170,18 @@ def _authorize(request, project):
     return email, None
 
 
+def _registration_permissions(registration, email):
+    admin = is_super_admin(email)
+    all_roles = admin or email in _assigned_role_emails(registration, "migration_manager")
+    return {
+        "edit": all_roles or email in _assigned_role_emails(registration, "wpm_focals"),
+        "assignAllRoles": all_roles,
+        "isSuperAdmin": admin,
+    }
+
+
 def _can_edit_registration(registration, email):
-    return (
-        is_super_admin(email)
-        or email in _assigned_role_emails(registration, "migration_manager")
-        or email in _assigned_role_emails(registration, "wpm_focals")
-    )
+    return _registration_permissions(registration, email)["edit"]
 
 def _can_assign_role(registration, email, role_code):
     if role_code == "migration_manager":
@@ -204,8 +210,7 @@ def _can_assign_role(registration, email, role_code):
 
 
 def _serialize(project, registration, email):
-    super_admin = is_super_admin(email)
-    can_edit = _can_edit_registration(registration, email)
+    permissions = _registration_permissions(registration, email)
     assignments = copy.deepcopy(registration.assignments or {}) if registration else {}
     manager_options = _migration_team_people("Manager")
     wpm_focal_options = _migration_team_people("Wpm_Focal")
@@ -239,12 +244,12 @@ def _serialize(project, registration, email):
         "pageLockedAt": registration.page_locked_at.isoformat() if registration and registration.page_locked_at else "",
         "pageLockedBy": registration.page_locked_by if registration else "",
         "status": stakeholder_status(registration),
-        "permissions": {"edit": can_edit},
+        "permissions": {"edit": permissions["edit"], "assignAllRoles": permissions["assignAllRoles"]},
         "updatedAt": registration.updated_at.isoformat() if registration else "",
         "updatedBy": registration.updated_by if registration else "",
         "groups": STAKEHOLDER_GROUPS,
         "assignmentPermissions": {
-            role_code: can_edit and (super_admin or _can_assign_role(registration, email, role_code))
+            role_code: permissions["assignAllRoles"] or (permissions["edit"] and _can_assign_role(registration, email, role_code))
             for role_code in ROLE_DEFINITIONS
         },
         "teamMembers": team_members,
@@ -252,7 +257,7 @@ def _serialize(project, registration, email):
         "wpmFocalOptions": wpm_focal_options,
         "migrationTeamMemberCount": len(member_defaults),
         "migrationTeamDefaultsPending": not registration or not registration.migration_team_defaults_applied,
-        "isSuperAdmin": super_admin,
+        "isSuperAdmin": permissions["isSuperAdmin"],
         "assignments": assignments,
         "auditLog": registration.audit_log if registration else [],
     }
@@ -556,12 +561,12 @@ def save_stakeholder_registration(request, project_id):
     if action not in {"save", "lock", "unlock", "lock_page", "unlock_page"}:
         return Response({"error": "Unsupported action."}, status=status.HTTP_400_BAD_REQUEST)
 
-    super_admin = is_super_admin(email)
     with transaction.atomic():
         MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
         registration = StakeholderRegistration.objects.select_for_update().filter(project=project).first()
-        if not _can_edit_registration(registration, email):
-            return Response({"error": "Only an assigned Migration Manager or Super Admin can edit this registration."}, status=status.HTTP_403_FORBIDDEN)
+        permissions = _registration_permissions(registration, email)
+        if not permissions["edit"]:
+            return Response({"error": "Only an assigned Migration Manager, WPM Focal or Super Admin can edit this registration."}, status=status.HTTP_403_FORBIDDEN)
         if blocked := require_write(request, project, "stakeholder-registration", email):
             return blocked
         if "revision" in payload and (type(payload["revision"]) is not int or payload["revision"] != (registration.revision if registration else 0)):
@@ -617,7 +622,7 @@ def save_stakeholder_registration(request, project_id):
                     team_members,
                     manager_ids,
                     wpm_focal_ids,
-                    super_admin,
+                    permissions["isSuperAdmin"],
                     email,
                     (registration.assignments or {}).get("migration_manager", {}).get("personIds", []) if registration else [],
                     (registration.assignments or {}).get("wpm_focals", {}).get("personIds", []) if registration else [],
@@ -630,12 +635,12 @@ def save_stakeholder_registration(request, project_id):
                 previous = previous_assignments.get(role_code, _empty_assignment(role_code))
                 if (
                     _assignment_content(previous) != _assignment_content(next_assignment)
-                    and not super_admin
+                    and not permissions["assignAllRoles"]
                     and not _can_assign_role(registration, email, role_code)
                 ):
                     assigners = ROLE_DEFINITIONS[role_code].get("assignmentRule", "the designated role owner")
                     return Response(
-                        {"error": f"Only a locked {assigners} can assign {ROLE_DEFINITIONS[role_code]['label']}."},
+                        {"error": f"Assigning {ROLE_DEFINITIONS[role_code]['label']} requires a Migration Manager, Super Admin or locked {assigners}."},
                         status=status.HTTP_403_FORBIDDEN,
                     )
                 if previous.get("lockedAt") and _assignment_content(previous) != _assignment_content(next_assignment):

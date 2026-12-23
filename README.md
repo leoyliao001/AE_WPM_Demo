@@ -709,8 +709,11 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   Migration Managers, WPM Focals and Super Admins can edit it. A saved Migration
   Manager assignment can reference the Migration Team directory directly; no
   duplicate Project Team entry is needed. Directory membership alone does not
-  grant edit access. Existing restricted-role
-  assigner rules still apply. Assigned WPM Focals and Super Admins can search
+  grant edit access. In Stakeholder Registration, saved project Migration
+  Managers and Super Admins may edit all roles, including Migration Manager,
+  without holding a designated assigner role. Page and role locks and candidate
+  eligibility still apply. Other editors retain the designated-assigner rules.
+  Editors can search
   the people directory by name or email to assign a Migration Manager, even
   if the person is not a Migration Team Manager. The assignment applies only
   to the project. Lock each required role, then manually select

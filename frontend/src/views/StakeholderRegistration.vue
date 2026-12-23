@@ -28,15 +28,15 @@
                 <h3>Who can view and edit?</h3>
                 <ul>
                   <li>Signed-in users can view the registration.</li>
-                  <li>Only the project's saved, assigned <strong>Migration Managers</strong> and <strong>Super Admins</strong> can edit or change locks. The Migration Manager assignment need not be locked.</li>
-                  <li><strong>Super Admins</strong> may assign all stakeholder roles. Other editors must also satisfy the restricted assignment rules below.</li>
+                  <li>Assigned Migration Managers, assigned WPM Focals and Super Admins can edit this registration.</li>
+                  <li><strong>Migration Managers</strong> and <strong>Super Admins</strong> may assign all stakeholder roles. The manager assignment must be saved but need not be locked.</li>
                 </ul>
               </section>
               <section>
                 <h3>Project Team defaults and manual assignment</h3>
                 <ol>
                   <li>Migration Team Managers and Members are Project Team defaults. Select a Project Team member or search the directory directly in a role; selected directory people are added to the team when saved.</li>
-                  <li><strong>Migration Manager</strong> defaults to Migration Team records with Role=Manager. Assigned WPM Focals and Super Admins can also search the people directory to assign someone to this project.</li>
+                  <li><strong>Migration Manager</strong> defaults to Migration Team records with Role=Manager. Editors can also search the people directory to assign someone to this project.</li>
                   <li><strong>WPM Focals</strong> are initially selected from all Migration Team records with Role=Wpm_Focal.</li>
                   <li>Select <strong>Save draft</strong> to persist changes. Adding people or changing selections locally is not a database save.</li>
                 </ol>
@@ -44,21 +44,21 @@
               </section>
               <section>
                 <h3>Who may change restricted assignments?</h3>
-                <p>For editors who are not Super Admins, these additional rules apply to assigned people, notes and applicability:</p>
+                <p>For editors who are neither assigned Migration Managers nor Super Admins, these additional rules apply to assigned people, notes and applicability:</p>
                 <ul>
                   <li v-for="role in allRoles.filter((item) => item.assignmentRule)" :key="role.code">
                     <strong>{{ role.label }}</strong>: assigned by <strong>{{ role.assignmentRule }}</strong>.
                     Your current permission: <strong>{{ registration.assignmentPermissions?.[role.code] ? 'Allowed' : 'Not allowed' }}</strong>.
                   </li>
                   <li>The assigning person's signed-in email must match a Project Team member already assigned and <strong>locked</strong> in the designated assigner role. Save and lock that role first.</li>
-                  <li>Other roles can be assigned by an authorised editor. The original Requestor is not exempt unless they are also a Super Admin or an assigned Migration Manager meeting the designated-assigner rule.</li>
+                  <li>Being the original Requestor alone does not grant edit access.</li>
                 </ul>
               </section>
               <section>
                 <h3>Lock, unlock and complete</h3>
                 <ul>
                   <li>Use <strong>Save and lock</strong> to save a role and confirm it. Once locked, its people, notes and applicability cannot change until <strong>Unlock</strong> is selected.</li>
-                  <li>Only an assigned Migration Manager or Super Admin can lock or unlock a role. Unlocking does not grant permission to change a restricted assignment.</li>
+                  <li>Unlocking a role does not grant permission to change a restricted assignment.</li>
                   <li>All required roles must contain at least one person; required roles cannot be marked <strong>Not applicable</strong>. Optional roles may be marked Not applicable.</li>
                   <li>At least one MSP is required. Enter a unique MSP name and select exactly one Project Team focal for each MSP.</li>
                   <li>After every required role is filled and individually locked, select <strong>Lock Page</strong>. Optional roles need not be locked.</li>
@@ -112,7 +112,7 @@
             <section v-for="group in registration.groups" :key="group.id" class="role-group">
               <header class="role-group__header"><h3>{{ group.label }}</h3><span>{{ group.roles.length }}</span></header>
               <div class="role-stack">
-                <button v-for="role in group.roles" :key="role.code" type="button" class="role-card" :class="roleCardClass(role)" :title="role.assignmentRule ? `Assignment rule: ${role.assignmentRule}` : role.description" @click="openRole(role)">
+                <button v-for="role in group.roles" :key="role.code" type="button" class="role-card" :class="roleCardClass(role)" :title="role.assignmentRule && !registration.permissions?.assignAllRoles ? `Assignment rule: ${role.assignmentRule}` : role.description" @click="openRole(role)">
                   <span class="role-accent" />
                   <span class="role-card__body">
                     <span class="role-card__top"><strong>{{ role.label }}</strong>
@@ -132,7 +132,7 @@
                     <span v-else-if="role.code === 'migration_manager'" class="role-person-empty">No Migration Manager selected</span>
                     <span v-else-if="role.code === 'wpm_focals'" class="role-person-empty">No WPM Focal selected</span>
                     <span v-else class="role-person-empty">+ Assign Project Team person</span>
-                    <span v-if="role.assignmentRule" class="nomination-hint">Assigned by {{ role.assignmentRule }}</span>
+                    <span v-if="role.assignmentRule && !registration.permissions?.assignAllRoles" class="nomination-hint">Assigned by {{ role.assignmentRule }}</span>
                     <span class="role-card__foot"><span>{{ role.code === 'migration_manager' ? 'Migration Team · Manager' : role.code === 'wpm_focals' ? 'Migration Team · Wpm_Focal' : role.multiple ? 'Multiple people' : 'One focal' }}</span><span>{{ role.required ? 'Required' : 'If applicable' }}</span></span>
                   </span>
                   <span class="role-chevron" aria-hidden="true">›</span>
@@ -184,15 +184,15 @@
             <p class="role-description">{{ activeRole.description }}</p>
             <div class="assignment-rule-note">
               <span class="assignment-rule-note__label">Assignment rule</span>
-              <strong>{{ activeRole.code === 'migration_manager' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.code === 'wpm_focals' ? 'Defaulted from Migration Team (Role=Wpm_Focal)' : activeRole.assignmentRule ? `Assigned by ${activeRole.assignmentRule}` : 'Select from the Project Team or directory' }}</strong>
-              <small v-if="activeRole.assignmentRule">The assigning person must already be assigned and locked in the specified role.</small>
+              <strong>{{ activeRole.code === 'migration_manager' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.code === 'wpm_focals' ? 'Defaulted from Migration Team (Role=Wpm_Focal)' : activeRole.assignmentRule && !registration.permissions?.assignAllRoles ? `Assigned by ${activeRole.assignmentRule}` : 'Select from the Project Team or directory' }}</strong>
+              <small v-if="activeRole.assignmentRule && !registration.permissions?.assignAllRoles">The assigning person must already be assigned and locked in the specified role.</small>
               <small v-else-if="activeRole.code === 'migration_manager'">Search the people directory by name or email, or select a Migration Team Manager. Changes here do not modify Migration Team.</small>
               <small v-else-if="activeRole.code === 'wpm_focals'">Choose from all Migration Team records with Role=Wpm_Focal. Changes here do not modify Migration Team.</small>
               <small v-else>Any authorized project editor can select a Project Team member or search the directory.</small>
             </div>
-            <div v-if="!registration.permissions?.edit" class="assignment-readonly-note">Only an assigned Migration Manager or Super Admin can edit this registration.</div>
+            <div v-if="!registration.permissions?.edit" class="assignment-readonly-note">Only an assigned Migration Manager, WPM Focal or Super Admin can edit this registration.</div>
             <div v-else-if="pageLocked" class="assignment-readonly-note">The page is locked. Unlock the page before editing.</div>
-            <div v-else-if="activeRole.code === 'migration_manager' && !assignmentPermissions.migration_manager" class="assignment-readonly-note">Only an assigned WPM Focal or Super Admin can change this assignment.</div>
+            <div v-else-if="activeRole.code === 'migration_manager' && !assignmentPermissions.migration_manager" class="assignment-readonly-note">You do not have permission to change this assignment.</div>
             <div v-else-if="activeRole.code !== 'migration_manager' && !canEditActiveRole" class="assignment-readonly-note">You can view this role, but only a locked {{ activeRole.assignmentRule }} can change its assignment.</div>
             <div v-if="isLocked(activeRole.code)" class="locked-notice">Locked by {{ activeAssignment.lockedBy }}. Unlock before changing assigned people.</div>
 

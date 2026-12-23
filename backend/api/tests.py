@@ -626,7 +626,7 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		registration.save()
 		self.assertEqual(statuses(), ("in_progress", "in_progress"))
 
-	def test_manager_still_needs_designated_assigner_role(self):
+	def test_saved_manager_can_edit_all_roles_without_designated_assigner_roles(self):
 		manager = {"id": "manager", "fullName": "Manager", "email": "manager@example.com"}
 		registration = StakeholderRegistration.objects.create(
 			project=self.project, team_members=[manager],
@@ -634,17 +634,22 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		)
 		headers = {"HTTP_X_USER_EMAIL": manager["email"]}
 		data = self.client.get(self.url, **headers).data
-		self.assertFalse(data["assignmentPermissions"]["project_sponsor"])
-		data["assignments"]["project_sponsor"]["personIds"] = ["manager"]
+		self.assertFalse(data["isSuperAdmin"])
+		self.assertTrue(all(data["assignmentPermissions"].values()))
+		for role in ("project_sponsor", "area_sme", "gsc_sme"):
+			data["assignments"][role]["personIds"] = ["manager"]
+		data["assignments"]["migration_manager"]["notes"] = "Confirmed"
 		payload = {"action": "save", "teamMembers": data["teamMembers"], "assignments": data["assignments"]}
-		self.assertEqual(self.edit_post(self.save_url, payload, **headers).status_code, 403)
-		registration.assignments["area_poc"] = {"personIds": ["manager"], "lockedAt": timezone.now().isoformat()}
+		response = self.edit_post(self.save_url, payload, **headers)
+		self.assertEqual(response.status_code, 200, response.data)
+		registration.refresh_from_db()
+		for role in ("project_sponsor", "area_sme", "gsc_sme"):
+			self.assertEqual(registration.assignments[role]["personIds"], ["manager"])
+		self.assertEqual(registration.assignments["migration_manager"]["notes"], "Confirmed")
+		registration.assignments["project_sponsor"]["lockedAt"] = timezone.now().isoformat()
 		registration.save()
-		data = self.client.get(self.url, **headers).data
-		self.assertTrue(data["assignmentPermissions"]["project_sponsor"])
-		data["assignments"]["project_sponsor"]["personIds"] = ["manager"]
-		payload.update(teamMembers=data["teamMembers"], assignments=data["assignments"])
-		self.assertEqual(self.edit_post(self.save_url, payload, **headers).status_code, 200)
+		payload["assignments"]["project_sponsor"]["notes"] = "Locked change"
+		self.assertEqual(self.edit_post(self.save_url, payload, **headers).status_code, 409)
 
 	def test_pending_defaults_exclude_other_roles_and_preserve_existing_members(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
