@@ -7,6 +7,7 @@ from api.models import ProjectAttributesAccess
 
 from api.models import (
     MigrationIntakeSubmission,
+    MigrationTeam,
     OpportunityAssessment,
     OpportunityAssessmentScope,
     StakeholderRegistration,
@@ -113,11 +114,22 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["fpo_approver_email"], "area-fpo@example.com")
 
+    def test_scope_owner_tracks_saved_directory_manager_without_team_membership(self):
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        registration = StakeholderRegistration.objects.create(project=self.project, assignments={})
+        self.assertEqual(self.client.get(self.url).data["intake"]["owner"], "")
+        registration.assignments = {"migration_manager": {"personIds": [f"migration-team-{manager.pk}"]}}
+        registration.save()
+        self.assertEqual(self.client.get(self.url).data["intake"]["owner"], manager.email)
+        response = self.save({"cat": [], "task": [self.row()], "seq": 2, "mode": "task"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(OpportunityAssessment.objects.get().owner, manager.email)
+
     def test_scope_returns_saved_assigned_migration_manager_emails(self):
         registration = StakeholderRegistration.objects.create(
             project=self.project,
             team_members=[
-                {"id": "manager-1", "email": "Manager1@Example.com"},
+                {"id": "manager-1", "email": "Manager1@Example.com", "fullName": "First Manager"},
                 {"id": "manager-2", "email": "manager2@example.com"},
                 {"id": "other", "email": "other@example.com"},
             ],
@@ -128,6 +140,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["migrationManagerEmails"], ["manager1@example.com", "manager2@example.com"])
+        self.assertEqual(response.data["intake"]["owner"], "First Manager, manager2@example.com")
         self.client.credentials(HTTP_X_USER_EMAIL="manager1@example.com")
         self.assertEqual(self.client.get(self.url).data["migrationManagerEmails"], response.data["migrationManagerEmails"])
 

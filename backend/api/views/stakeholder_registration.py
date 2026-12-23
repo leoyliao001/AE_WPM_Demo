@@ -263,6 +263,13 @@ def _serialize(project, registration, email):
     }
 
 
+def _saved_migration_managers(registration):
+    # Missing assignments otherwise resolve to the entire manager directory.
+    if not registration or "migration_manager" not in (registration.assignments or {}):
+        return []
+    return serialize_assigned_managers(registration, _migration_team_people("Manager"))
+
+
 def _assigned_role_emails(registration, role_code):
     if registration is None:
         return []
@@ -271,11 +278,7 @@ def _assigned_role_emails(registration, role_code):
     if not isinstance(person_ids, list) or not person_ids:
         return []
     if role_code == "migration_manager":
-        # Only resolve saved IDs; directory defaults are not project assignments.
-        return [
-            person["email"]
-            for person in serialize_assigned_managers(registration, _migration_team_people("Manager"))
-        ]
+        return [person["email"] for person in _saved_migration_managers(registration)]
     members_by_id = {
         str(person.get("id") or ""): normalize_email(person.get("email"))
         for person in (registration.team_members or [])

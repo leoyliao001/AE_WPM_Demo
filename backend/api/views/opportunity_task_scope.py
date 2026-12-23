@@ -16,7 +16,7 @@ from api.services.intake_options import INTAKE_OPTIONS
 from api.services.project_page_edit_lease import require_write
 from api.views.opportunity_assessment import _build_setup_context, _deny_unless_requestor, _get_project, _parse_number
 from api.views.fpo_catalogue_requests import catalogue_request_reminders
-from api.views.stakeholder_registration import _assigned_role_emails
+from api.views.stakeholder_registration import _assigned_role_emails, _saved_migration_managers
 
 
 FIELD_MAP = {
@@ -266,7 +266,7 @@ def opportunity_status(scope, has_legacy_rows=False, default_location="Manila"):
     return "not_started"
 
 
-def _sync_rows(project, state, setup):
+def _sync_rows(project, state, setup, owner):
     existing = list(OpportunityAssessment.objects.filter(migration_request_id=project.migration_request_id))
     by_key = {(item.scope_details.get("method"), item.scope_details.get("row_id")): item for item in existing if item.scope_details}
     by_id = {item.pk: item for item in existing}
@@ -287,7 +287,7 @@ def _sync_rows(project, state, setup):
         for field in LEGACY_FIELDS:
             if field in row.get("legacy_fields", {}):
                 setattr(item, field, row["legacy_fields"][field])
-        item.owner = setup["owner_default"]
+        item.owner = owner[:OpportunityAssessment._meta.get_field("owner").max_length]
         item.area = setup["default_area"]
         item.gsc_site = row.get("loc", "")
         item.fte_calculation = row.get("fte", "")
@@ -346,7 +346,8 @@ def opportunity_task_scope(request, project_id):
                 return Response({"error": "This assessment was changed by another user. Reload before saving."}, status=409)
             registration = StakeholderRegistration.objects.filter(project=project).first()
             super_admin = is_super_admin(email)
-            migration_managers = set(_migration_manager_emails(project, registration))
+            managers = _saved_migration_managers(registration)
+            migration_managers = {person["email"] for person in managers}
             can_unlock = super_admin or email in migration_managers
             if action == "unlock":
                 if not can_unlock:
@@ -374,7 +375,7 @@ def opportunity_task_scope(request, project_id):
             else:
                 if scope.locked_at:
                     return Response({"error": "Opportunity Assessment is locked. Unlock it before editing."}, status=409)
-                _sync_rows(project, state, setup)
+                _sync_rows(project, state, setup, ", ".join(person["name"] for person in managers))
                 scope.state = state
                 scope.revision += 1
                 scope.updated_by = email
@@ -390,7 +391,8 @@ def opportunity_task_scope(request, project_id):
     ).first()
     fpo_approvers = _assigned_role_emails(registration, "fpo")
     super_admin = is_super_admin(email)
-    migration_managers = _migration_manager_emails(project, registration)
+    managers = _saved_migration_managers(registration)
+    migration_managers = [person["email"] for person in managers]
     can_edit_and_lock = normalize_email(project.requestor) == email or super_admin
     locked = bool(scope and scope.locked_at)
     permissions = {
@@ -415,7 +417,7 @@ def opportunity_task_scope(request, project_id):
         "intake": {"region": project.region, "area": ", ".join(project.areas or []),
                    "product": ", ".join(project.products or []), "products": project.products or [],
                    "catalogue_products": [re.sub(r"^General\s+", "", product, flags=re.IGNORECASE).strip() for product in (project.products or [])],
-                   "owner": setup["owner_default"], "countries": project.countries or [],
+                   "owner": ", ".join(person["name"] for person in managers), "countries": project.countries or [],
                    "catalogue_countries": _catalogue_countries(project)},
         "locations": list(dict.fromkeys([*setup["location_options"], "Manila", "Pune", "Mumbai", "Chengdu", "Ho Chi Minh City"])),
         "default_location": setup["location_options"][0] if setup["location_options"] else "Manila",

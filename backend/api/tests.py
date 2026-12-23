@@ -347,6 +347,22 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		self.save_url = f"{self.url}save/"
 		self.headers = {"HTTP_X_USER_EMAIL": "local.dev@localhost"}
 
+	def test_intake_locks_only_populated_default_wpm_focals(self):
+		focal = MigrationTeam.objects.create(role="Wpm_Focal", email="focal@example.com")
+		project = create_submission_from_payload({
+			"migrationRequestId": "WPM_PRJ_AUTO_FOCAL",
+			"requestor": "owner@example.com",
+			"projectName": "Default focal",
+		})
+		registration = StakeholderRegistration.objects.get(project=project)
+		assignment = registration.assignments["wpm_focals"]
+		self.assertEqual(assignment["personIds"], [f"migration-team-{focal.pk}"])
+		self.assertTrue(assignment["lockedAt"])
+		self.assertEqual(assignment["lockedBy"], "System")
+		self.assertEqual(registration.audit_log[-1]["roleCode"], "wpm_focals")
+		self.assertFalse(registration.assignments["area_poc"]["lockedAt"])
+		self.assertIsNone(registration.page_locked_at)
+
 	def test_new_intake_requestor_manager_becomes_migration_manager(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="requestor.manager@example.com")
 		submission = create_submission_from_payload({
@@ -361,6 +377,7 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 			[f"migration-team-{manager.id}"],
 		)
 		self.assertEqual(registration.assignments["area_poc"]["personIds"], [])
+		self.assertFalse(registration.assignments["wpm_focals"]["lockedAt"])
 
 	def test_new_intake_non_manager_requestor_becomes_area_poc(self):
 		MigrationTeam.objects.create(role="Member", email="other.member@example.com")

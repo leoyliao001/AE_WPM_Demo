@@ -232,6 +232,8 @@ function buildDocument(data) {
     .replace(/const MIGRATION_ID=.*?;/, 'const MIGRATION_ID=window.OA_CONFIG.migration_request_id;')
     .replace(/const CAT=([^\r\n]*);/, (_match, catalogue) => `const CAT=${catalogue}.concat(${catalogueAdditions});`)
     .replace(/const INTAKE=.*?;\r?\n/, 'const INTAKE=window.OA_CONFIG.intake;\n')
+    .replace('From project intake', 'Owner from Stakeholder Registration')
+    .replace('textContent=INTAKE.owner;', 'textContent=INTAKE.owner || "Unassigned";')
     .replace(/const LOCATIONS=.*?;[^\r\n]*/, 'const LOCATIONS=window.OA_CONFIG.locations,DEFAULT_LOC=window.OA_CONFIG.default_location;')
     .replace('<input type="file" id="file" accept=".csv" hidden>', '<div id="csvFeedback" class="csv-feedback" role="alert" hidden><button type="button" id="csvFeedbackClose" aria-label="Dismiss upload errors">×</button><strong>Upload failed. No changes were applied.</strong><pre id="csvFeedbackDetails"></pre></div><input type="file" id="file" accept=".csv" hidden>')
     .replace(/function load\(\)\{[^\r\n]*/, 'function load(){S=JSON.parse(JSON.stringify(window.OA_CONFIG.state));S.task=S.task||[]}')

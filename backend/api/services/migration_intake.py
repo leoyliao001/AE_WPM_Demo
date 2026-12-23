@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils import timezone
 
 from api.models import (
     MigrationIntakeAttachment,
@@ -123,8 +124,13 @@ def create_submission_from_payload(payload: dict, files=None) -> MigrationIntake
         (row for row in migration_team_rows if row.role == "Manager" and normalize_email(row.email) == requestor_email),
         None,
     )
-    wpm_rows = [row for row in migration_team_rows if row.role == "Wpm_Focal"]
-    wpm_ids = [f"migration-team-{row.id}" for row in wpm_rows]
+    wpm_by_email = {}
+    for row in migration_team_rows:
+        email = normalize_email(row.email)
+        if row.role == "Wpm_Focal" and email:
+            wpm_by_email.setdefault(email, f"migration-team-{row.id}")
+    wpm_ids = list(wpm_by_email.values())
+    locked_at = timezone.now().isoformat() if wpm_ids else ""
 
     requestor_id = (
         f"migration-team-{manager_row.id}"
@@ -150,8 +156,8 @@ def create_submission_from_payload(payload: dict, files=None) -> MigrationIntake
             "personIds": [requestor_id] if not manager_row and requestor_id else [],
         },
         "wpm_focals": {
-            "lockedAt": "",
-            "lockedBy": "",
+            "lockedAt": locked_at,
+            "lockedBy": "System" if wpm_ids else "",
             "notes": "",
             "notApplicable": False,
             "personIds": wpm_ids,
@@ -162,6 +168,13 @@ def create_submission_from_payload(payload: dict, files=None) -> MigrationIntake
         team_members=team_members,
         migration_team_defaults_applied=True,
         assignments=assignments,
+        audit_log=[{
+            "action": "lock",
+            "roleCode": "wpm_focals",
+            "details": "Automatically locked WPM Focals from Migration Team at intake.",
+            "by": "System",
+            "at": locked_at,
+        }] if wpm_ids else [],
     )
 
     for uploaded_file in (files or []):

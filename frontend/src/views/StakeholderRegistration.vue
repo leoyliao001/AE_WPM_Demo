@@ -37,7 +37,7 @@
                 <ol>
                   <li>Migration Team Managers and Members are Project Team defaults. Select a Project Team member or search the directory directly in a role; selected directory people are added to the team when saved.</li>
                   <li><strong>Migration Manager</strong> defaults to Migration Team records with Role=Manager. Editors can also search the people directory to assign someone to this project.</li>
-                  <li><strong>WPM Focals</strong> are initially selected from all Migration Team records with Role=Wpm_Focal.</li>
+                  <li><strong>WPM Focals</strong> are automatically locked at project creation when Migration Team supplies a default focal. Unlock the role before changing the selection.</li>
                   <li>Select <strong>Save draft</strong> to persist changes. Adding people or changing selections locally is not a database save.</li>
                 </ol>
                 <p>A project supports up to 100 Project Team members. Unlock a person's assigned roles before removing them from the roster.</p>
@@ -83,9 +83,9 @@
               <span class="manual-badge">MIXED SOURCES</span>
             </div>
             <div class="registry-actions">
-              <strong>{{ filledCount }} of {{ requiredCount }} roles filled</strong>
-              <span v-if="unassignedCount" class="summary-badge summary-badge--red">{{ unassignedCount }} to assign</span>
-              <span v-if="unlockedCount" class="summary-badge summary-badge--amber">{{ unlockedCount }} to lock</span>
+              <strong>{{ assignedRoleCount }} of {{ allRoles.length }} roles filled</strong>
+              <span v-if="unassignedCount" class="summary-badge summary-badge--red">{{ unassignedCount }} required to assign</span>
+              <span v-if="unlockedCount" class="summary-badge summary-badge--amber">{{ unlockedCount }} required to lock</span>
               <mc-button appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock Page' : 'Lock Page'" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (!pageLocked && !canLockPage)" @click="togglePageLock" />
               <mc-button appearance="primary" fit="small" label="+ Add person" :disabled="Boolean(busy) || !canEditPage" @click="teamPanelOpen = true" />
             </div>
@@ -116,10 +116,9 @@
                   <span class="role-accent" />
                   <span class="role-card__body">
                     <span class="role-card__top"><strong>{{ role.label }}</strong>
-                      <span v-if="role.source === 'migration_team'" class="role-state role-state--source">MIGRATION TEAM</span>
+                      <span v-if="isNotApplicable(role.code)" class="role-state role-state--na">N/A</span>
                       <span v-else-if="isLocked(role.code)" class="role-state role-state--locked">LOCKED</span>
-                      <span v-else-if="isNotApplicable(role.code)" class="role-state role-state--na">N/A</span>
-                      <span v-else-if="assignedCount(role)" class="role-state role-state--draft">DRAFT</span>
+                      <span v-else-if="isRoleFilled(role)" class="role-state role-state--draft">DRAFT</span>
                       <span v-else class="role-state role-state--empty">{{ role.required ? 'TO ASSIGN' : 'OPTIONAL' }}</span>
                     </span>
                     <span v-if="isNotApplicable(role.code)" class="role-person-empty">Not applicable</span>
@@ -359,12 +358,13 @@ const roleTeamMembers = computed(() => [...teamMembers.value, ...pendingRoleMemb
 const allRoles = computed(() => (registration.value?.groups || []).flatMap((group) => group.roles || []))
 const roleByCode = computed(() => Object.fromEntries(allRoles.value.map((role) => [role.code, role])))
 const requiredRoles = computed(() => allRoles.value.filter((role) => role.required))
+const assignedRoleCount = computed(() => allRoles.value.filter(role => !isNotApplicable(role.code) && isRoleFilled(role)).length)
 const requiredCount = computed(() => requiredRoles.value.length)
 const filledCount = computed(() => requiredRoles.value.filter((role) => isRoleFilled(role)).length)
 const lockedRequiredCount = computed(() => requiredRoles.value.filter((role) => isRoleFilled(role) && isLocked(role.code)).length)
 const progressPercent = computed(() => requiredCount.value ? Math.round((filledCount.value / requiredCount.value) * 100) : 0)
 const unassignedCount = computed(() => requiredCount.value - filledCount.value)
-const unlockedCount = computed(() => allRoles.value.filter((role) => isRoleFilled(role) && !isLocked(role.code)).length)
+const unlockedCount = computed(() => filledCount.value - lockedRequiredCount.value)
 const pageLocked = computed(() => Boolean(registration.value?.pageLockedAt))
 const canEditPage = computed(() => leaseCanEdit.value && Boolean(registration.value?.permissions?.edit) && !pageLocked.value)
 const canLockPage = computed(() => requiredCount.value > 0 && lockedRequiredCount.value === requiredCount.value)

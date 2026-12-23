@@ -49,6 +49,8 @@ The workbook is shared; use the existing shared browser tab when available.
 
 ## Opportunity Assessment task scoping
 
+Owner comes from the project's saved Stakeholder Registration Migration Managers, not regional Product Ownership. Reloading reflects reassignment; no assignment displays `Unassigned`. Saving synchronizes the owner on active task rows.
+
 The assessment page reuses `refer doc/WPM_Pulse_OA_Task_Scoping.html`, including its complete 1,670-task catalogue and both scoping methods. Keep that file in the deployed repository: Vite bundles the UI, and the backend reads its catalogue to validate immutable task taxonomy. Restart the backend and rebuild the frontend together when changing the template.
 
 Save persists drafts and synchronizes the active task rows for downstream pages.
@@ -718,8 +720,13 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   if the person is not a Migration Team Manager. The assignment applies only
   to the project. Lock each required role, then manually select
   **Lock Page** to mark the registration Secured in Project Phases and Gantt.
+  At intake, non-empty WPM Focals defaults are automatically locked and
+  logged by System. Empty defaults remain unlocked. Explicit unlocks are
+  respected; subsequent changes use Save and lock. Lock Page remains manual.
   Optional roles need not be locked, but the page must be unlocked before
-  changing them. Unlocking a required role also clears page completion. Existing
+  changing them. The header counts filled roles across all cards (N/A is
+  not filled). Progress and outstanding actions count required roles only.
+  Unlocking a required role also clears page completion. Existing
   registrations require a manual Lock Page after deploying migration 0089.
 - Portfolio Overview shows the effective Migration Manager assignment from
   Stakeholder Registration, including Migration Team defaults before the
