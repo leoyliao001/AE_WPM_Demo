@@ -46,6 +46,23 @@
           <article><span>Cohorts planned</span><b>{{ cohorts.length }}</b><small>{{ allocatedFtes }} of {{ approvedFtes }} FTE in cohorts</small></article>
         </section>
 
+        <section class="kt-attachments" aria-label="Knowledge Transfer attachments">
+          <div class="attachment-row">
+            <strong>Attachments ({{ learningRecord.attachments?.length || 0 }})</strong>
+            <span>Shared across all tabs · 5 MB per file</span>
+            <button v-if="learningAccess.edit" type="button" class="kt-button" :disabled="!canEdit || saving" @click="attachmentInput.click()">+ Add files</button>
+            <input ref="attachmentInput" type="file" multiple hidden :accept="attachmentTypes" @change="addAttachments" />
+          </div>
+          <div v-for="file in learningRecord.attachments" :key="file.id" class="attachment-row">
+            <span>{{ file.name }} · {{ Math.ceil(file.size / 1024) }} KB</span>
+            <button type="button" class="inline-action" @click="downloadFile(file)">Download</button>
+          </div>
+          <div v-for="(file, index) in pendingAttachments" :key="index" class="attachment-row">
+            <span>{{ file.name }} · Pending upload — click Save below</span>
+            <button type="button" class="inline-action" :disabled="saving || !canEdit" @click="pendingAttachments.splice(index, 1)">Remove</button>
+          </div>
+          <p v-if="attachmentError" role="alert" class="feedback--error">{{ attachmentError }}</p>
+        </section>
         <nav class="kt-tabs" aria-label="Knowledge transfer sections">
           <button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: activeTab === tab.id }" @click="activeTab = tab.id">
             {{ tab.label }}<small>{{ tab.caption }}</small>
@@ -151,7 +168,7 @@
             <div class="toolbar score-toolbar">
               <label>Result<select v-model="scoreFilter"><option value="">All</option><option>Pass</option><option>Fail</option><option>Pending</option></select></label>
               <span class="toolbar-spacer" />
-              <button v-if="evidence?.url && !pendingEvidenceFile" type="button" class="evidence-link" @click="downloadEvidence">{{ evidence.name }}</button>
+              <button v-if="evidence?.url && !pendingEvidenceFile" type="button" class="evidence-link" @click="downloadFile(evidence)">{{ evidence.name }}</button>
               <span v-else-if="evidence" class="evidence-link">{{ evidence.name }} · pending upload</span>
               <button type="button" class="kt-button" :disabled="!canEdit" @click="evidenceInput?.click()">{{ evidence ? 'Replace evidence' : 'Attach evidence' }}</button>
               <button v-if="evidence" type="button" class="kt-button kt-button--danger" :disabled="!canEdit" @click="removeEvidence">Remove</button>
@@ -236,6 +253,29 @@ const legacyDraft = ref(null)
 const legacyDraftAvailable = ref(false)
 const legacyDraftHandled = ref(true)
 const evidenceInput = ref(null)
+const attachmentInput = ref(null)
+const pendingAttachments = ref([])
+const attachmentError = ref('')
+const attachmentTypes = '.xlsx,.xls,.csv,.pdf,.msg,.eml,.docx,.doc,.ppt,.pptx,.png,.jpg,.jpeg'
+
+function addAttachments(event) {
+  const files = Array.from(event.target.files)
+  event.target.value = ''
+  if (!canEdit.value || saving.value || !files.length) return
+  attachmentError.value = ''
+  for (const file of files) {
+    if (!attachmentTypes.split(',').some(ext => file.name.toLowerCase().endsWith(ext))) {
+      attachmentError.value = `Unsupported file: ${file.name}. Choose ${attachmentTypes}.`
+      return
+    }
+    if (!file.size || file.size > 5 * 1024 * 1024) {
+      attachmentError.value = `${file.name} must be non-empty and no larger than 5 MB.`
+      return
+    }
+  }
+  pendingAttachments.value.push(...files)
+  markDirty()
+}
 const scoreImportInput = ref(null)
 const filters = reactive({ l2: '', deliveredBy: '', material: '' })
 const appliedFilters = reactive({ l2: '', deliveredBy: '', material: '' })
@@ -537,6 +577,8 @@ async function loadProject() {
     project.value = data
     record.value = data
     learningRecord.value = learningData
+    pendingAttachments.value = []
+    attachmentError.value = ''
     learningAccess.value = learningData.permissions || { edit: false }
     hydrating = true
     training.value = parseSavedState(learningData.state)
@@ -606,9 +648,12 @@ async function saveProject() {
     payload.append('revision', String(learningRecord.value.revision || 0))
     payload.append('editToken', leaseToken.value)
     if (pendingEvidenceFile.value) payload.append('evidence', pendingEvidenceFile.value)
+    for (const file of pendingAttachments.value) payload.append('attachments', file)
     if (removeEvidencePending.value) payload.append('removeEvidence', 'true')
     const { data } = await axios.put(learningCapabilityUrl.value, payload)
     learningRecord.value = data
+    pendingAttachments.value = []
+    attachmentError.value = ''
     learningAccess.value = data.permissions || learningAccess.value
     evidence.value = data.evidence || null
     pendingEvidenceFile.value = null
@@ -724,18 +769,18 @@ function removeEvidence() {
   evidence.value = null
   markDirty()
 }
-async function downloadEvidence() {
-  if (!evidence.value?.url) return
+async function downloadFile(file) {
+  if (!file?.url) return
   try {
-    const { data } = await axios.get(evidence.value.url, { responseType: 'blob' })
+    const { data } = await axios.get(file.url, { responseType: 'blob' })
     const url = URL.createObjectURL(data)
     const link = document.createElement('a')
     link.href = url
-    link.download = evidence.value.name
+    link.download = file.name
     link.click()
     URL.revokeObjectURL(url)
   } catch (caught) {
-    error.value = caught.response?.data?.error || 'Unable to download the evidence file.'
+    error.value = caught.response?.data?.error || `Unable to download ${file.name}.`
   }
 }
 function beforeUnload(event) {
@@ -769,6 +814,10 @@ onBeforeUnmount(() => {
 .kt-heading { align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
 .kt-heading__details { min-width: 0; }
 .kt-session { align-items: center; background: #f7fafc; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 16px 24px; justify-content: space-between; margin-bottom: 20px; padding: 16px 18px; }
+.kt-attachments { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; padding: 6px 14px; font-size: 12px; }
+.attachment-row { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
+.attachment-row + .attachment-row { border-top: 1px solid var(--line); }
+.attachment-row span { flex: 1; overflow-wrap: anywhere; color: var(--muted); }
 .kt-session__status { flex: 1 1 320px; min-width: 0; }
 .kt-session__status strong { color: #17324d; font-size: 14px; overflow-wrap: anywhere; }
 .kt-session__message { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 4px 0 0; }

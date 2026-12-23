@@ -80,6 +80,7 @@ urlpatterns = [
     path("projects/<int:project_id>/baseline-kpis/", baseline_kpis, name="baseline-kpis"),
     path("projects/<int:project_id>/edit-lease/<str:page>/", project_page_edit_lease, name="project-page-edit-lease"),
     path("projects/<int:project_id>/learning-capability/evidence/", download_learning_evidence, name="learning-capability-evidence"),
+    path("projects/<int:project_id>/learning-capability/attachments/<uuid:attachment_id>/", download_learning_evidence, name="learning-capability-attachment"),
     path("projects/<int:project_id>/lessons-learnt/", lessons_learnt, name="lessons-learnt"),
     path("projects/<int:project_id>/opportunity-assessment/catalogue-requests/", submit_fpo_catalogue_request, name="fpo-catalogue-request-submit"),
     path("projects/<int:project_id>/opportunity-assessment/catalogue-requests/<int:request_id>/acknowledge/", acknowledge_fpo_catalogue_request, name="fpo-catalogue-request-acknowledge"),

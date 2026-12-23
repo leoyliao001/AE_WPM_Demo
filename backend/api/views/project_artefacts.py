@@ -143,6 +143,14 @@ def _serialize(project, record, kind, email):
 
 RESOURCE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z][0-9]+$")
 APMM_ID_PATTERN = re.compile(r"^[A-Za-z]{3}[0-9]{3}$")
+GSC_PID_PATTERN = re.compile(r"^[A-Za-z][0-9]{8}$")
+
+
+def _validate_gsc_pid(value):
+    if not value:
+        raise ValueError("GSC PID is required.")
+    if not GSC_PID_PATTERN.fullmatch(value):
+        raise ValueError("GSC PID must be one alphabet followed by exactly 8 numbers (for example P60068789).")
 
 
 def _validate_resource_identifier(field, value, required=False):
@@ -177,7 +185,7 @@ def _resource_rows(payload, record, permissions, action, email, source):
         for field in EXECUTION_FIELDS + AREA_FIELDS + HR_FIELDS:
             value = row.get(field, "")
             normalized[field] = date_value(value, field) if field.endswith("Date") or field.endswith("Doj") else text(value, field)
-        _validate_resource_identifier("GSC PID", normalized["gscPid"], required=True)
+        _validate_gsc_pid(normalized["gscPid"])
         _validate_resource_identifier("Deleted PID for Efficiency", normalized["deletedPid"])
         _validate_resource_identifier("Requisition ID", normalized["requisitionId"])
         _validate_resource_identifier("Area PID", normalized["areaPid"])

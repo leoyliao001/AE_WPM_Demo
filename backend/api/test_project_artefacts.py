@@ -68,7 +68,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
     def resource(self, efficiency=False):
         return {
             "id": "position-1", "cohort": "", "site": "Pune", "hiringType": "Efficiency" if efficiency else "External",
-            "language": "English", "pidCreationDate": "2026-01-01", "gscPid": "G101",
+            "language": "English", "pidCreationDate": "2026-01-01", "gscPid": "P60068789",
             "deletedPid": "D201" if efficiency else "", "jobLevel": "", "region": "EUR", "area": "EME", "country": "Egypt",
             "areaPid": "A401", "areaApmmId": "ABC123", "releaseDate": "2027-01-01",
             "requisitionId": "R301", "hiringStatus": "Onboarded", "remarks": "Ready",
@@ -193,7 +193,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         unlock_event = next(event for event in reversed(response.data["auditLog"]) if event["action"] == "reopen")
         self.assertEqual(unlock_event["reason"], "Change plan")
         self.assertEqual(unlock_event["unlockChanges"][-1]["changes"], [{
-            "type": "field_updated", "positionId": "position-1", "position": "G101",
+            "type": "field_updated", "positionId": "position-1", "position": "P60068789",
             "field": "Remarks", "from": "Ready", "to": "Updated after unlock",
         }])
         record = ProjectResources.objects.get(project=self.project)
@@ -232,7 +232,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         row = response.data["rows"][0]
         self.assertEqual(self.post("resources", rows=[{**row, "areaPid": "A999"}]).status_code, 400)
-        self.assertEqual(self.post("resources", rows=[{**row, "gscPid": "G999"}]).status_code, 403)
+        self.assertEqual(self.post("resources", rows=[{**row, "gscPid": "P60068799"}]).status_code, 403)
         self.assertEqual(self.post("resources", rows=[]).status_code, 403)
         response = self.post("resources", "reopen_area", reason="Correct area")
         self.assertEqual(response.status_code, 200)
@@ -312,9 +312,12 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
     def test_resource_identifier_format_validation(self):
         valid = self.resource()
         self.assertEqual(self.post("resources", rows=[valid]).status_code, 200)
+        self.assertEqual(self.post("resources", rows=[{**valid, "gscPid": "g12345678"}]).status_code, 200)
+        for value in ("GSC-001", "12G", "G101", "P6006878", "P600687890", "PP0068789"):
+            response = self.post("resources", rows=[{**valid, "gscPid": value}])
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("exactly 8 numbers", response.data["error"])
         for field, value in (
-            ("gscPid", "GSC-001"),
-            ("gscPid", "12G"),
             ("deletedPid", "DEMO"),
             ("requisitionId", "R-301"),
         ):

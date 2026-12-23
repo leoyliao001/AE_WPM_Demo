@@ -219,6 +219,9 @@ configured Django media storage; their project association and metadata are
 stored in SQL Server. Only the Migration Manager assigned in Stakeholder
 Registration or a Platform Super Admin can save L&D records. TAA Resources
 continues to use the existing project `ProjectResources` database record.
+The Knowledge Transfer Attachments panel is shared across all tabs for a project.
+Choose Edit → Add files → Save to append multiple files (5 MB each). Project
+viewers can download each file. These attachments do not count as score evidence.
 
 Baseline & KPIs is stored per project in SQL Server (`baseline_kpi_record`).
 Migration `0081_baselinekpirecord` creates its persistence table. KPI setup is
@@ -998,6 +1001,11 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   DOJ and APMM ID in the same record. Efficiency has no requisition or tentative
   DOJ; Actual DOJ means onboarding onto the project, and the deleted PID is
   required before final confirmation.
+- Area groups the same FTE rows by their Execution cohorts, with unassigned
+  positions still visible. Switching views does not copy or reset Area details.
+- Every saved Resources row needs a GSC PID of one letter plus exactly 8 digits
+  (for example `P60068789`). Creating a cohort saves the whole table, so the
+  cohort builder lists any blockers (name, selection, invalid GSC PIDs) first.
 - Area PIDs can be submitted separately and are then immutable until reopened
   with a reason. Final Resources confirmation requires a row count matching Scope
   and complete Area / onboarding details. Confirmation freezes all views;

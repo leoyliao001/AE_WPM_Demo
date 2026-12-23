@@ -124,6 +124,36 @@ class LearningCapabilityTests(TestCase):
                 self.assertEqual(download.status_code, 200)
                 self.assertEqual(b"".join(download.streaming_content), b"evidence bytes")
 
+    def test_shared_attachments_survive_plan_saves_and_download_independently(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            payload = {"state": json.dumps(self.state()), "revision": 0, "editToken": token}
+            payload["attachments"] = [SimpleUploadedFile("plan.pdf", body) for body in (b"one", b"two")]
+            saved = self.client.put(self.url, payload, format="multipart")
+            self.assertEqual(saved.status_code, 200, saved.data)
+            self.assertIsNone(saved.data["evidence"])
+            self.assertEqual(len(saved.data["attachments"]), 2)
+            updated = self.client.put(self.url, {"state": self.state(), "revision": 1, "editToken": token}, format="json")
+            self.assertEqual(updated.status_code, 200)
+            self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+            files = self.client.get(self.url).data["attachments"]
+            self.assertEqual(files, saved.data["attachments"])
+            for file, body in zip(files, (b"one", b"two")):
+                response = self.client.get(file["url"])
+                self.assertEqual(b"".join(response.streaming_content), body)
+            self.client.credentials(HTTP_X_USER_EMAIL="unassigned@example.com")
+            self.assertEqual(self.client.get(files[0]["url"]).status_code, 403)
+
+    def test_invalid_attachment_rejects_entire_batch(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        result = self.client.put(self.url, {
+            "state": json.dumps(self.state()), "revision": 0, "editToken": self.acquire(),
+            "attachments": [SimpleUploadedFile("a.pdf", b"a"), SimpleUploadedFile("b.exe", b"b")],
+        }, format="multipart")
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(LearningCapabilityRecord.objects.exists())
+
     def test_invalid_learning_state_is_rejected(self):
         self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
         response = self.client.put(
