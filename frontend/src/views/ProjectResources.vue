@@ -127,6 +127,17 @@
                     <strong v-else class="pa-cohort-tag" :style="{ '--cohort-accent': cohortColor(group.index) }">{{ group.name }}</strong>
                     <b>{{ group.rows.length }} position{{ group.rows.length === 1 ? '' : 's' }}</b>
                     <span v-if="!group.unassigned" class="pa-cohort-group__summary">{{ cohortSummary(group.rows) }}</span>
+                    <span v-if="!group.unassigned && ['execution', 'hr'].includes(tab)" class="pa-cohort-complete" @click.stop>
+                      <template v-if="cohortCompletion(tab, group.name)">
+                        <span class="pa-status pa-status--confirmed" :title="`Completed by ${cohortCompletion(tab, group.name).by || '—'}`">{{ tab === 'execution' ? 'Execution' : 'HR / TAA' }} complete · {{ dateTime(cohortCompletion(tab, group.name).at) }}</span>
+                        <mc-button v-if="record.permissions.reopen" appearance="neutral" variant="outlined" fit="small" label="Reopen" :disabled="!leaseCanEdit || !!busy || dirty" @click="reopenCohort(group.name)" />
+                      </template>
+                      <mc-button v-else-if="record.permissions.edit" appearance="primary" fit="small" :label="`Complete ${tab === 'execution' ? 'Execution' : 'HR / TAA'}`" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save draft before completing this cohort' : ''" @click="completeCohort(group.name)" />
+                    </span>
+                    <span v-else-if="!group.unassigned && tab === 'area'" class="pa-cohort-complete" @click.stop>
+                      <span v-if="group.rows.length && group.rows.every(row => row.areaLockedAt)" class="pa-status pa-status--confirmed">Area submitted</span>
+                      <mc-button v-else-if="canEditArea" appearance="primary" fit="small" label="Submit Area" :disabled="!!busy || dirty" :title="dirty ? 'Save draft before submitting this cohort' : ''" @click="save('submit_area', { cohort: group.name })" />
+                    </span>
                     <span class="pa-cohort-group__toggle">{{ group.collapsed ? 'Expand' : 'Collapse' }}</span>
                   </td>
                 </tr>
@@ -144,7 +155,7 @@
                     'pa-status--in_progress': row.hiringStatus === 'In Progress',
                     'pa-status--pending': row.hiringStatus === 'Pending',
                     'pa-status--not_applicable': row.hiringStatus === 'Not Applicable',
-                  }" :disabled="!canEdit || !requiresRecruitment(row.hiringType)" @click="editHiringStatus(row)">{{ row.hiringStatus }}</button>
+                  }" :disabled="!canEdit || !requiresRecruitment(row.hiringType) || cohortFieldLocked(row, 'hiringStatus')" @click="editHiringStatus(row)">{{ row.hiringStatus }}</button>
                 </template>
                 <mc-select v-else-if="column.options && cellEditable(row, column.key)" :key="column.key === 'hiringType' ? `hiring-type-${row.id}-${row.hiringType}-${hiringTypeSelectRevision}` : `${column.key}-${row.id}`" :class="{ 'pa-compact-select': ['site', 'hiringType', 'language'].includes(column.key), 'pa-job-level-select': column.key === 'jobLevel', 'pa-status-select': column.key === 'hiringStatus' }" :label="column.label" hiddenlabel fit="small" width="full-width" :listsearch="column.key !== 'hiringType'" optionsheight="260px" :value.prop="row[column.key]" :aria-label="column.label" @optionselected="selectCellOption(row, column.key, $event)">
                   <mc-option :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" value="">Select</mc-option><mc-option v-for="option in (column.key === 'hiringType' ? hiringTypeOptionsForRow(row) : column.options)" :key="option" :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" :value="option" :disabled="column.key === 'jobLevel' && option === 'JL4' && !jl4Available">{{ option }}</mc-option><mc-option v-if="column.key === 'site'" class="gsc-apply-option" :value="GSC_SITE_REQUEST_OPTION" divider>Apply new</mc-option>
@@ -193,7 +204,7 @@
                 <input v-else-if="cellEditable(row, column.key)" v-model="row[column.key]" :type="column.date ? 'date' : 'text'" :aria-label="column.label" maxlength="500" />
                 <span v-else>{{ row[column.key] || '—' }}</span>
               </td>
-              <td class="pa-column--action"><span v-if="tab === 'area'" class="pa-status">{{ row.areaLockedAt ? 'Submitted' : 'Draft' }}</span><button v-else-if="tab === 'execution'" class="pa-text-button" :disabled="!canEdit || !!row.areaLockedAt" @click="removeRow(row)">Remove</button><span v-else>Synced to Execution</span></td>
+              <td class="pa-column--action"><span v-if="tab === 'area'" class="pa-status">{{ row.areaLockedAt ? 'Submitted' : 'Draft' }}</span><button v-else-if="tab === 'execution'" class="pa-text-button" :disabled="!canEdit || !!row.areaLockedAt || rowCohortCompleted(row)" @click="removeRow(row)">Remove</button><span v-else>Synced to Execution</span></td>
                   </tr>
                 </template>
               </template>
@@ -659,6 +670,8 @@ const auditActionLabel = action => ({
   reopen: 'Unlock Resources',
   submit_area: 'Submit Area details',
   reopen_area: 'Unlock Area details',
+  complete_cohort: 'Complete cohort',
+  reopen_cohort: 'Reopen cohort',
 }[action] || action)
 function auditChangeText(change) {
   if (change.type === 'status') return `${change.label}: ${change.from || '—'} → ${change.to || '—'}`
@@ -772,8 +785,31 @@ function confirmHiringTypeChange() {
     pending.control.value = pending.value
   })
 }
+const EXECUTION_LOCK_FIELDS = ['site', 'hiringType', 'language', 'pidCreationDate', 'gscPid', 'deletedPid', 'jobLevel']
+const HR_LOCK_FIELDS = ['requisitionId', 'hiringStatus', 'remarks', 'tentativeDoj', 'actualDoj', 'apmmId']
+function cohortCompletion(tabName, cohort) {
+  return record.value?.cohortCompletion?.[tabName]?.[String(cohort || '').trim()] || null
+}
+function cohortFieldLocked(row, key) {
+  return (EXECUTION_LOCK_FIELDS.includes(key) && Boolean(cohortCompletion('execution', row.cohort))) ||
+    (HR_LOCK_FIELDS.includes(key) && Boolean(cohortCompletion('hr', row.cohort)))
+}
+function rowCohortCompleted(row) {
+  return Boolean(cohortCompletion('execution', row.cohort) || cohortCompletion('hr', row.cohort))
+}
+async function completeCohort(cohort) {
+  const label = tab.value === 'execution' ? 'Execution' : 'HR / TAA'
+  if (!window.confirm(`Complete ${label} for ${cohort}? The ${label} fields of this cohort will be locked and the Gantt milestone Actual date will be recorded now.`)) return
+  if (await save('complete_cohort', { tab: tab.value, cohort })) success.value = `${label} completed for ${cohort}. Gantt Actual updated.`
+}
+async function reopenCohort(cohort) {
+  const reason = window.prompt(`Reason to reopen ${cohort}:`)
+  if (!reason || !reason.trim()) return
+  if (await save('reopen_cohort', { tab: tab.value, cohort, reason: reason.trim() })) success.value = `${cohort} reopened. Gantt Actual cleared.`
+}
 function cellEditable(row, key) {
   if (key === 'cohort') return false
+  if (tab.value !== 'area' && cohortFieldLocked(row, key)) return false
   if (tab.value === 'area') return canEditArea.value && !row.areaLockedAt
   if (!canEdit.value) return false
   if (tab.value === 'hr') return hrColumns.value.some(column => column.key === key)
@@ -1378,6 +1414,7 @@ async function importData(event) {
 .pa-cohort-tag { background: #e8f4fa; border-radius: 10px; color: var(--cohort-accent); padding: 3px 8px; }
 .pa-cohort-group__summary,.pa-cohort-group__toggle { color: var(--muted); margin-left: 12px; }
 .pa-cohort-group__toggle { float: right; }
+.pa-cohort-complete { display: inline-flex; align-items: center; gap: 8px; margin-left: 16px; vertical-align: middle; cursor: default; }
 @media (max-width: 700px) {
   .pa-cohort-builder > div { margin-left: 0; width: 100%; }
   .pa-cohort-builder > div mc-button:last-child { margin-left: auto; }

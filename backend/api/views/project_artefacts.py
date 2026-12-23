@@ -8,11 +8,11 @@ from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import AccessEnablement, ApprovalWorkflow, BusinessCase, LearningCapabilityRecord, MigrationIntakeSubmission, MigrationTeam, ProjectResources, StakeholderRegistration
+from api.models import AccessEnablement, ApprovalWorkflow, BusinessCase, LearningCapabilityRecord, MigrationIntakeSubmission, MigrationTeam, ProjectMilestoneCompletion, ProjectResources, StakeholderRegistration
 from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.business_case import approval_progress, build_business_case, case_status, online_case_is_approved
 from api.services.project_artefacts import (
-    AREA_FIELDS, BARRIER_TYPES, EXECUTION_FIELDS, HIRING_STATUSES, HIRING_TYPES, JOB_LEVELS,
+    AREA_FIELDS, BARRIER_TYPES, EXECUTION_FIELDS, HIRING_STATUSES, HIRING_TYPES, HR_HIRING_TYPES, JOB_LEVELS,
     HR_FIELDS, IT_ITEMS, LANGUAGES, SYSTEM_CATALOGUE, access_summary, date_value,
     integer, hiring_types_for_site, migration_manager_emails, project_permissions, resource_audit_changes, resource_ready, resource_sites,
     rows_list, scope_source, text, visible_resource_projects,
@@ -45,6 +45,21 @@ def _resource_audit_history(audit_log):
         if entry.get("action") == "submit":
             active_unlock = None
     return history
+
+
+def _completed_cohort_tabs(project):
+    from api.services.gantt_derived import resource_tab_completions
+
+    return set(resource_tab_completions(project))
+
+
+def _cohort_completion_payload(project):
+    from api.services.gantt_derived import resource_tab_completions
+
+    payload = {"execution": {}, "hr": {}}
+    for (tab, cohort), item in resource_tab_completions(project).items():
+        payload[tab][cohort] = {"at": timezone.localtime(item.completed_at).isoformat(), "by": item.completed_by}
+    return payload
 
 
 def _serialize(project, record, kind, email):
@@ -108,6 +123,7 @@ def _serialize(project, record, kind, email):
                         })
         result.update({
             "rows": rows, "ready": ready, "hiringTypes": HIRING_TYPES,
+            "cohortCompletion": _cohort_completion_payload(project),
             "hiringStatuses": HIRING_STATUSES, "languages": LANGUAGES,
             "siteOptions": resource_sites(project),
             "gscSiteOptions": resource_sites(project),
@@ -171,13 +187,20 @@ def _validate_apmm_id(value, required=False):
         raise ValueError("APMM ID must contain exactly 3 letters followed by 3 numbers (for example ABC123).")
 
 
-def _resource_rows(payload, record, permissions, action, email, source):
+def _resource_rows(payload, record, permissions, action, email, source, completed=None):
+    completed = completed or {}
     raw = rows_list(payload.get("rows", record.rows if record else []), "Resources")
     previous = {row["id"]: row for row in (record.rows if record else [])}
     if not permissions["edit"] and set(previous) != {row["id"] for row in raw}:
         raise PermissionError("Only a project lead or Resources administrator can add or remove resources.")
     if any(row.get("areaLockedAt") and row["id"] not in {item["id"] for item in raw} for row in previous.values()):
         raise ValueError("Reopen Area details before removing a submitted resource.")
+    raw_ids = {item["id"] for item in raw}
+    for row in previous.values():
+        cohort = str(row.get("cohort") or "").strip()
+        if row["id"] not in raw_ids and any((tab, cohort) in completed for tab in COHORT_TAB_FIELDS):
+            raise ValueError(f"{cohort} is marked Complete. Reopen it before removing its positions.")
+    area_cohort = str(payload.get("cohort") or "").strip() if action in {"submit_area", "reopen_area"} else ""
     result = []
     for row in raw:
         old = previous.get(row["id"], {})
@@ -225,17 +248,94 @@ def _resource_rows(payload, record, permissions, action, email, source):
             raise ValueError("Actual DOJ cannot be earlier than PID creation.")
         if normalized["hiringStatus"] == "Onboarded" and not all(normalized[field] for field in ("actualDoj", "apmmId", "requisitionId")):
             raise ValueError("Onboarded resources require Actual DOJ, APMM ID and Requisition ID.")
-        if action == "submit_area":
+        if action == "submit_area" and (not area_cohort or normalized["cohort"] == area_cohort):
             if not normalized["areaPid"]:
                 raise ValueError("Area PID is required for every row before submitting Area details.")
             if not normalized["areaLockedAt"]:
                 normalized.update({"areaLockedAt": timezone.now().isoformat(), "areaLockedBy": email})
-        if action == "reopen_area":
+        if action == "reopen_area" and (not area_cohort or normalized["cohort"] == area_cohort):
             normalized.update({"areaLockedAt": "", "areaLockedBy": ""})
+        for tab, fields in COHORT_TAB_FIELDS.items():
+            for cohort in {str(old.get("cohort") or "").strip(), normalized["cohort"].strip()}:
+                if (tab, cohort) in completed and (not old or any(normalized[field] != old.get(field, "") for field in fields)):
+                    raise ValueError(f"{COHORT_TAB_LABELS[tab]} for {cohort} is marked Complete. Reopen it before changing its positions.")
         result.append(normalized)
-    if action == "submit_area" and not result:
+    if action == "submit_area" and not [row for row in result if not area_cohort or row["cohort"] == area_cohort]:
         raise ValueError("Add at least one resource before submitting Area details.")
     return result
+
+
+COHORT_TAB_FIELDS = {"execution": EXECUTION_FIELDS, "hr": HR_FIELDS}
+COHORT_TAB_LABELS = {"execution": "Execution", "hr": "HR / TAA"}
+EXECUTION_REQUIRED = (
+    ("site", "GSC Site"), ("hiringType", "Hiring Type"), ("language", "Language"),
+    ("pidCreationDate", "PID Creation Date"), ("gscPid", "GSC PID"), ("jobLevel", "Job Level"),
+)
+
+
+def cohort_completion_blockers(tab, rows):
+    """Readiness of one cohort's positions before its Execution / HR-TAA tab can be marked Complete."""
+    blockers = []
+    for index, row in enumerate(rows, 1):
+        label = row.get("gscPid") or f"Position {index}"
+        if tab == "execution":
+            missing = [name for field, name in EXECUTION_REQUIRED if not row.get(field)]
+            if row.get("hiringType") == "Efficiency" and not row.get("deletedPid"):
+                missing.append("Deleted PID for Efficiency")
+        else:
+            missing = [name for field, name in (("actualDoj", "Actual DOJ"), ("apmmId", "APMM ID")) if not row.get(field)]
+            if row.get("hiringType") in HR_HIRING_TYPES:
+                if row.get("hiringStatus") != "Onboarded":
+                    missing.append("Hiring Status Onboarded")
+                if not row.get("requisitionId"):
+                    missing.append("Requisition ID")
+        if missing:
+            blockers.append(f"{label}: {', '.join(missing)}")
+    return blockers
+
+
+def _resource_cohort_completion(request, project, record, permissions, payload, action, email):
+    from api.services.gantt_derived import RESOURCE_TAB_MILESTONES, cohort_rows
+
+    tab = payload.get("tab")
+    cohort = str(payload.get("cohort") or "").strip()
+    if tab not in RESOURCE_TAB_MILESTONES:
+        return Response({"error": "Choose the Execution or HR / TAA tab."}, status=400)
+    if action == "complete_cohort" and not permissions["edit"]:
+        return Response({"error": "Only a project lead or Resources administrator can mark a cohort Complete."}, status=403)
+    if action == "reopen_cohort" and not permissions["reopen"]:
+        return Response({"error": "Only the assigned Migration Manager or a Platform Super Admin can reopen a completed cohort."}, status=403)
+    rows = cohort_rows(record.rows if record else [], cohort)
+    if not cohort or not rows:
+        return Response({"error": "Select a saved cohort with positions."}, status=400)
+    if blocked := require_write(request, project, "resources", email):
+        return blocked
+    milestone = RESOURCE_TAB_MILESTONES[tab]
+    existing = ProjectMilestoneCompletion.objects.filter(project=project, milestone_id=milestone, cohort=cohort)
+    reason = ""
+    try:
+        if action == "complete_cohort":
+            if existing.exists():
+                raise ValueError(f"{COHORT_TAB_LABELS[tab]} for {cohort} is already Complete.")
+            if blockers := cohort_completion_blockers(tab, rows):
+                raise ValueError(f"Complete {COHORT_TAB_LABELS[tab]} details for {cohort} first. " + "; ".join(blockers[:5]))
+            ProjectMilestoneCompletion.objects.create(
+                project=project, milestone_id=milestone, cohort=cohort,
+                completed_at=timezone.now(), completed_by=email,
+            )
+        else:
+            if not existing.exists():
+                raise ValueError(f"{COHORT_TAB_LABELS[tab]} for {cohort} is not Complete.")
+            reason = text(payload.get("reason"), "Reopen reason", 2000, True)
+            existing.delete()
+    except ValueError as exc:
+        return Response({"error": str(exc)}, status=400)
+    record.audit_log = [*record.audit_log, {
+        "action": action, "by": email, "at": timezone.now().isoformat(),
+        "revision": record.revision, "reason": reason, "tab": tab, "cohort": cohort,
+    }]
+    record.save(update_fields=["audit_log", "updated_at"])
+    return Response(_serialize(project, record, "resources", email))
 
 
 def _access_data(payload, record, permissions, source, email):
@@ -362,9 +462,11 @@ def project_artefact(request, project_id, kind):
         if type(revision) is not int or revision != (record.revision if record else 0) or payload.get("sourceVersion") != source["version"]:
             return Response({"error": "Project or Scope data changed. Reload before saving; your inputs have been retained."}, status=409)
         action = payload.get("action", "save")
-        allowed = {"save", "submit", "reopen", "submit_area", "reopen_area"} if kind == "resources" else {"save", "submit", "reopen", "confirm_it"}
+        allowed = {"save", "submit", "reopen", "submit_area", "reopen_area", "complete_cohort", "reopen_cohort"} if kind == "resources" else {"save", "submit", "reopen", "confirm_it"}
         if not isinstance(action, str) or action not in allowed:
             return Response({"error": "Unsupported artefact action."}, status=400)
+        if action in {"complete_cohort", "reopen_cohort"}:
+            return _resource_cohort_completion(request, project, record, permissions, payload, action, email)
         if kind == "resources" and action == "reopen" and not permissions["reopen"]:
             return Response({"error": "Only the assigned Migration Manager or a Platform Super Admin can unlock Resources."}, status=403)
         if not permissions["edit"] and not (kind == "access_enablement" and permissions["it"] and action in {"save", "confirm_it"}) and not (
@@ -396,7 +498,7 @@ def project_artefact(request, project_id, kind):
                 if kind == "access_enablement":
                     record.it_confirmation = {}
             elif kind == "resources":
-                rows = _resource_rows(payload, record, permissions, action, email, source)
+                rows = _resource_rows(payload, record, permissions, action, email, source, _completed_cohort_tabs(project))
                 if any(row["site"] and row["site"] not in resource_sites(project) for row in rows):
                     raise ValueError("Choose a GSC site from the project or site catalogue.")
                 if action == "submit" and not resource_ready(rows, source):

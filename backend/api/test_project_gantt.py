@@ -143,6 +143,7 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
                 "api.views.project_gantt._resource_cohort_names",
                 return_value=["Wave 1"],
             ),
+            patch("api.services.gantt_milestones.build_milestone_tree", return_value={}),
         ):
             response = _serialize_plan(plan, project)
 
@@ -343,7 +344,8 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         )
         plan = SimpleNamespace(tasks=[], updated_at=None)
 
-        with patch("api.views.project_gantt._phase_tracker_states", return_value={}):
+        with patch("api.views.project_gantt._phase_tracker_states", return_value={}), \
+                patch("api.services.gantt_milestones.build_milestone_tree", return_value={}):
             response = _serialize_plan(plan, project)
 
         self.assertEqual(len(response["tasks"]), 15)
@@ -383,6 +385,24 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertIn("Confirm and lock Resources", response.data["error"])
 
+    def test_owner_people_search_requires_gantt_lease_and_flags_stakeholders(self):
+        from api.models import StakeholderRegistration, UserNameList
+
+        UserNameList.objects.create(display_name="Ada Lovelace", mail="ada@example.com")
+        UserNameList.objects.create(display_name="Ada Byron", mail="byron@example.com")
+        StakeholderRegistration.objects.create(
+            project=self.project, team_members=[{"email": "ada@example.com", "fullName": "Ada Lovelace"}],
+        )
+        self.client = APIClient()
+        self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
+        url = f"/api/migration-dashboard/projects/{self.project.pk}/gantt/people/?q=ada"
+
+        self.assertEqual(self.client.get(url).status_code, 409)
+        response = self.edit_request("get", url, None)
+
+        self.assertEqual(response.status_code, 200)
+        flags = {row["mail"]: row["inStakeholders"] for row in response.data["rows"]}
+        self.assertEqual(flags, {"ada@example.com": True, "byron@example.com": False})
     def test_scope_statement_unlock_clears_live_actual(self):
         scope = ScopeStatement.objects.create(
             project=self.project,
@@ -419,3 +439,161 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
         scope_task = next(task for task in reopened if task["id"] == "phase-scope-statement")
         self.assertEqual(scope_task["phaseStatus"], "in_progress")
         self.assertIsNone(scope_task["actual"])
+
+
+class GanttMilestoneTests(TestCase):
+    def setUp(self):
+        self.project = MigrationIntakeSubmission.objects.create(
+            migration_request_id="GANTT-MILESTONE-TEST",
+            requestor="owner@example.com",
+            project_name="Gantt milestone test",
+            function_name="Order to cash",
+            products=["Ocean"],
+            region="EUR",
+            fte_number="1",
+        )
+        self.cohorts = ["Cohort 1", "Cohort 2"]
+
+    def _tree(self, plan=None, states=None):
+        from api.services.gantt_milestones import build_milestone_tree
+
+        return build_milestone_tree(self.project, plan, states or {}, self.cohorts)
+
+    @staticmethod
+    def _milestone(tree, milestone_id):
+        return next(
+            milestone
+            for stage in tree["stages"]
+            for artefact in stage["artefacts"]
+            for milestone in artefact["milestones"]
+            if milestone["id"] == milestone_id
+        )
+
+    def test_tree_has_stage_artefact_milestone_cohort_structure(self):
+        tree = self._tree()
+
+        self.assertEqual([stage["id"] for stage in tree["stages"]],
+                         ["initiate", "plan", "execute", "monitor_control", "close_realize_value"])
+        initiate = [a["id"] for a in tree["stages"][0]["artefacts"]]
+        self.assertNotIn("access-enablement", initiate)
+        self.assertIn("access-enablement", [a["id"] for a in tree["stages"][2]["artefacts"]])
+        self.assertEqual(len(self._milestone(tree, "kt-area-training-scores")["cohorts"]), 2)
+        # 9 cohort milestones x 2 cohorts + 12 project-level milestones.
+        self.assertEqual(tree["summary"], {"total": 30, "planned": 0, "completed": 0})
+
+    def test_single_milestone_artefact_completes_when_page_is_locked(self):
+        locked_at = timezone.now()
+        tree = self._tree(states={
+            "phase-project-charter": {"status": "secured", "completedAt": locked_at, "completedBy": "pm@example.com"},
+            "phase-knowledge-transfer": {"status": "in_progress"},
+        })
+
+        charter = self._milestone(tree, "charter-finalized")
+        self.assertEqual(charter["status"], "completed")
+        self.assertEqual(charter["completedBy"], "pm@example.com")
+        self.assertEqual(self._milestone(tree, "kt-gsc-training-scores")["cohorts"][0]["status"], "in_progress")
+
+    def test_manual_completion_is_independent_per_cohort(self):
+        from api.services.gantt_milestones import set_manual_completion
+
+        set_manual_completion(self.project, "kt-gsc-training-scores", "Cohort 1", True, "a@example.com", self.cohorts)
+        tree = self._tree()
+
+        rows = self._milestone(tree, "kt-gsc-training-scores")["cohorts"]
+        self.assertEqual([row["status"] for row in rows], ["completed", "not_started"])
+        self.assertEqual(rows[0]["completedBy"], "a@example.com")
+        self.assertEqual(
+            [row["status"] for row in self._milestone(tree, "kt-area-training-scores")["cohorts"]],
+            ["not_started", "not_started"],
+        )
+        with self.assertRaisesRegex(ValueError, "locking its artefact page"):
+            set_manual_completion(self.project, "charter-finalized", "", True, "a@example.com", self.cohorts)
+        with self.assertRaisesRegex(ValueError, "current Resource Cohort"):
+            set_manual_completion(self.project, "kt-gsc-training-scores", "Ghost", True, "a@example.com", self.cohorts)
+
+    def test_derived_milestones_follow_resources_baseline_and_safety_pages(self):
+        from unittest.mock import patch
+
+        from api.models import BaselineKpiRecord, BusinessImpactAnalysis, ProjectMilestoneCompletion, ProjectResources
+        from api.services.gantt_milestones import set_manual_completion
+
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"id": "r1", "cohort": "Cohort 1", "areaPid": "A1", "areaLockedAt": "2026-12-01T09:00:00+08:00", "areaLockedBy": "area@example.com"},
+            {"id": "r2", "cohort": "Cohort 1", "areaPid": "A2", "areaLockedAt": "2026-12-02T09:00:00+08:00", "areaLockedBy": "area2@example.com"},
+            {"id": "r3", "cohort": "Cohort 2", "areaPid": "A3", "areaLockedAt": "", "hiringStatus": "In Progress"},
+        ])
+        ProjectMilestoneCompletion.objects.create(
+            project=self.project, milestone_id="resources-execution-complete", cohort="Cohort 2",
+            completed_at=timezone.now(), completed_by="pm@example.com",
+        )
+        BaselineKpiRecord.objects.create(project=self.project, state={"cohorts": {
+            "Cohort 1": {"setupSubmitted": True, "setupLocked": True, "setupSubmittedAt": "2026-12-03T10:00:00+08:00",
+                         "setupSubmittedBy": "poc@example.com", "kpis": [
+                             {"id": "kpi-1", "weeklyValues": [None] * 4, "hypercareClosedAt": "2026-12-20T10:00:00+08:00", "hypercareClosedBy": "sme@example.com"},
+                         ]},
+            "Cohort 2": {"setupSubmitted": True, "setupLocked": False, "kpis": [
+                {"id": "kpi-1", "weeklyValues": ["1", None], "hypercareClosedAt": "2026-12-20T10:00:00+08:00"},
+                {"id": "kpi-2", "weeklyValues": [None, None]},
+            ]},
+        }})
+        BusinessImpactAnalysis.objects.create(project=self.project)
+        questionnaires = [
+            {"status": "signed_off", "submittedAt": "2026-12-04T10:00:00+08:00", "submittedBy": "poc@example.com",
+             "reviews": {"resilience": {"at": "2026-12-05T10:00:00+08:00", "by": "br@example.com"}}},
+            {"status": "submitted", "submittedAt": "2026-12-06T10:00:00+08:00", "submittedBy": "sme@example.com", "reviews": {}},
+        ]
+        with patch("api.services.gantt_derived.impact_questionnaires", return_value=questionnaires):
+            tree = self._tree()
+
+        def statuses(milestone_id):
+            return [row["status"] for row in self._milestone(tree, milestone_id)["cohorts"]]
+
+        self.assertEqual(statuses("resources-execution-complete"), ["in_progress", "completed"])
+        self.assertEqual(statuses("resources-hr-joined"), ["not_started", "in_progress"])
+        area = self._milestone(tree, "resources-area-pid-release")["cohorts"]
+        self.assertEqual([row["status"] for row in area], ["completed", "in_progress"])
+        self.assertEqual(area[0]["completedBy"], "area2@example.com")
+        self.assertTrue(area[0]["completedAt"].startswith("2026-12-02"))
+        definition = self._milestone(tree, "baseline-kpi-definition")["cohorts"]
+        self.assertEqual([row["status"] for row in definition], ["completed", "in_progress"])
+        self.assertEqual(definition[0]["completedBy"], "poc@example.com")
+        self.assertEqual(statuses("hypercare-performance-closed"), ["completed", "in_progress"])
+        questionnaire = self._milestone(tree, "safety-area-questionnaire")
+        self.assertEqual((questionnaire["status"], questionnaire["completedBy"]), ("completed", "sme@example.com"))
+        self.assertEqual(self._milestone(tree, "safety-bcp-signoff")["status"], "in_progress")
+        with self.assertRaisesRegex(ValueError, "automatically"):
+            set_manual_completion(self.project, "resources-hr-joined", "Cohort 1", True, "a@example.com", self.cohorts)
+
+    def test_legacy_week_plans_convert_to_milestone_dates(self):
+        from api.models import ProjectGanttPlan
+
+        plan = ProjectGanttPlan.objects.create(project=self.project, tasks=[
+            {"id": "phase-knowledge-transfer", "plan": {"startWeek": 1, "endWeek": 2},
+             "comments": [{"id": "c1", "text": "moved", "fromPlan": {"startWeek": 1, "endWeek": 1},
+                           "toPlan": {"startWeek": 1, "endWeek": 2}}]},
+            {"id": _cohort_task_id("execute", "Cohort 2"), "plan": {"startWeek": 3, "endWeek": 3}},
+        ])
+        tree = self._tree(plan)
+        start = self.project.created_at.date()
+        monday = start - timezone.timedelta(days=start.weekday()) + timezone.timedelta(weeks=1)
+
+        plan_rows = self._milestone(tree, "kt-gsc-training-plan")["cohorts"]
+        self.assertEqual(plan_rows[0]["plan"], {"start": monday.isoformat(),
+                                                "end": (monday + timezone.timedelta(days=13)).isoformat()})
+        self.assertEqual(plan_rows[0]["comments"][0]["text"], "moved")
+        score_rows = self._milestone(tree, "kt-gsc-training-scores")["cohorts"]
+        self.assertEqual(score_rows[1]["plan"]["start"], (monday + timezone.timedelta(weeks=2)).isoformat())
+
+    def test_changing_saved_plan_requires_comment(self):
+        from api.services.gantt_milestones import normalize_milestone_payload
+
+        saved = {"oa-finalized": {"plan": {"start": "2026-01-05", "end": "2026-01-09"}, "comments": []}}
+        changed = {"oa-finalized": {"plan": {"start": "2026-01-05", "end": "2026-01-16"}, "comments": []}}
+        with self.assertRaisesRegex(ValueError, "comment is required"):
+            normalize_milestone_payload(changed, saved, self.cohorts)
+        changed["oa-finalized"]["comments"] = [{"id": "x", "text": "Vendor delay"}]
+        changed["oa-finalized"]["owner"] = {"email": "Owner@Example.com", "name": "Owner"}
+        items = normalize_milestone_payload(changed, saved, self.cohorts)
+        self.assertEqual(items["oa-finalized"]["owner"]["email"], "owner@example.com")
+        with self.assertRaisesRegex(ValueError, "Unknown milestone"):
+            normalize_milestone_payload({"resources-hr-joined::Ghost": {}}, {}, self.cohorts)

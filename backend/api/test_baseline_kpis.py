@@ -473,6 +473,40 @@ class BaselineKpiTests(TestCase):
         self.assertEqual(too_many.status_code, 400)
         self.assertIn("must not exceed 10", too_many.data["error"])
 
+    def test_setup_records_definition_time_and_hypercare_closes_per_kpi(self):
+        setup = self.save_setup()
+        self.assertEqual(setup.status_code, 200, setup.data)
+        cohort = setup.data["cohorts"][0]
+        self.assertEqual(cohort["setupSubmittedBy"], "area-poc@example.com")
+        self.assertTrue(cohort["setupSubmittedAt"])
+
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        denied = self.client.put(self.url, {"action": "close_hypercare", "revision": 1, "cohortName": "Cohort A", "kpiId": "kpi-1"}, format="json")
+        self.assertEqual(denied.status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-sme@example.com")
+        closed = self.client.put(self.url, {"action": "close_hypercare", "revision": 1, "cohortName": "Cohort A", "kpiId": "kpi-1"}, format="json")
+        self.assertEqual(closed.status_code, 200, closed.data)
+        kpi = closed.data["cohorts"][0]["kpis"][0]
+        self.assertEqual(kpi["hypercareClosedBy"], "gsc-sme@example.com")
+        frozen = self.client.put(self.url, {
+            "action": "weekly", "revision": 2, "cohortName": "Cohort A",
+            "kpis": [{"id": "kpi-1", "weeklyValues": ["90", None, None, None]}],
+        }, format="json")
+        self.assertEqual(frozen.status_code, 200, frozen.data)
+        self.assertEqual(frozen.data["cohorts"][0]["kpis"][0]["weeklyValues"], [None] * 4)
+        extend = self.client.put(self.url, {
+            "action": "extend", "revision": 3, "cohortName": "Cohort A", "additionalWeeks": 1, "reason": "More",
+        }, format="json")
+        self.assertEqual(extend.status_code, 400)
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        reopened = self.client.put(self.url, {
+            "action": "reopen_hypercare", "revision": 3, "cohortName": "Cohort A", "kpiId": "kpi-1", "reason": "KPI regressed",
+        }, format="json")
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertNotIn("hypercareClosedAt", reopened.data["cohorts"][0]["kpis"][0])
+        self.assertEqual(reopened.data["cohorts"][0]["hypercareHistory"][-1]["reason"], "KPI regressed")
+
     def test_group_overwrite_requires_manager_reason_and_keeps_countries(self):
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         other_country = next(country for country in self.client.get(self.url).data["countries"] if country != "Croatia")

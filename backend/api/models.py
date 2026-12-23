@@ -1138,6 +1138,14 @@ class ProjectGanttPlan(models.Model):
         blank=True,
         help_text="Project Gantt Attributes metadata.",
     )
+    milestones = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "{items: {<milestoneId>[::<cohort>]: {plan:{start,end}, owner:{email,name}, "
+            "comments:[{id, at, text, updatedBy, fromPlan, toPlan}]}}}"
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1147,3 +1155,26 @@ class ProjectGanttPlan(models.Model):
     def __str__(self):
         mid = self.migration_request_id or self.project_id
         return f"Gantt plan for {mid}"
+
+
+class ProjectMilestoneCompletion(models.Model):
+    """Manual Complete of a Gantt milestone (optionally per cohort); its time is the Actual date."""
+
+    project = models.ForeignKey(
+        MigrationIntakeSubmission,
+        on_delete=models.CASCADE,
+        related_name="milestone_completions",
+    )
+    milestone_id = models.CharField(max_length=80)
+    cohort = models.CharField(max_length=255, blank=True, default="")
+    completed_at = models.DateTimeField()
+    completed_by = models.CharField(max_length=254, blank=True, default="")
+
+    class Meta:
+        db_table = "project_milestone_completion"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "milestone_id", "cohort"],
+                name="uniq_project_milestone_cohort",
+            )
+        ]

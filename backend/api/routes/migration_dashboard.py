@@ -34,7 +34,7 @@ from api.views.migration_dashboard import (
     project_detail,
     submit_business_case,
 )
-from api.views.project_gantt import project_gantt
+from api.views.project_gantt import project_gantt, project_gantt_milestone_completion, project_gantt_people
 from api.views.project_charter import (
     get_project_charter,
     save_project_charter,
@@ -173,6 +173,16 @@ urlpatterns = [
         "projects/<int:project_id>/gantt/",
         project_gantt,
         name="project-gantt",
+    ),
+    path(
+        "projects/<int:project_id>/gantt/people/",
+        project_gantt_people,
+        name="project-gantt-people",
+    ),
+    path(
+        "projects/<int:project_id>/gantt/milestones/<str:milestone_id>/completion/",
+        project_gantt_milestone_completion,
+        name="project-gantt-milestone-completion",
     ),
     path(
         "projects/<int:project_id>/opportunity-assessment/",

@@ -239,6 +239,30 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         row = response.data["rows"][0]
         self.assertEqual(self.post("resources", rows=[{**row, "areaPid": "A999"}]).status_code, 200)
 
+    def test_cohort_complete_per_tab_locks_fields_and_area_submits_per_cohort(self):
+        first = {**self.resource(), "cohort": "Cohort 1", "jobLevel": "JL2", "pidCreationDate": ""}
+        second = {**self.resource(), "id": "position-2", "cohort": "Cohort 2", "jobLevel": "JL2", "gscPid": "P60068788"}
+        self.assertEqual(self.post("resources", rows=[first, second]).status_code, 200)
+        response = self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("PID Creation Date", response.data["error"])
+        rows = [{**first, "pidCreationDate": "2026-01-01"}, second]
+        self.assertEqual(self.post("resources", rows=rows).status_code, 200)
+        response = self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["cohortCompletion"]["execution"]["Cohort 1"]["by"], "owner@example.com")
+        self.assertEqual(response.data["cohortCompletion"]["hr"], {})
+        locked = self.post("resources", rows=[{**rows[0], "language": "French"}, second])
+        self.assertEqual(locked.status_code, 400)
+        self.assertIn("Reopen", locked.data["error"])
+        self.assertEqual(self.post("resources", rows=[{**rows[0], "remarks": "HR note"}, second]).status_code, 200)
+        self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1", reason="Fix").status_code, 403)
+
+        response = self.post("resources", "submit_area", cohort="Cohort 2")
+        self.assertEqual(response.status_code, 200, response.data)
+        locks = {row["cohort"]: bool(row["areaLockedAt"]) for row in response.data["rows"]}
+        self.assertEqual(locks, {"Cohort 1": False, "Cohort 2": True})
+
     def test_efficiency_does_not_require_recruitment_and_preserves_actual_doj(self):
         response = self.post("resources", rows=[self.resource(True)])
         self.assertEqual(response.status_code, 200)
@@ -412,6 +436,24 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         response = self.post("access-enablement", "reopen", reason="Update equipment")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["itConfirmation"], {})
+
+    def test_access_gantt_completion_uses_confirm_action_time_and_user(self):
+        from datetime import timedelta
+        from django.utils.dateparse import parse_datetime
+        from api.models import AccessEnablement
+        from api.views.project_gantt import _phase_tracker_states
+
+        self.ready_access()
+        self.assertEqual(self.post("access-enablement", "submit").status_code, 200)
+        record = AccessEnablement.objects.get(project=self.project)
+        confirmed = [entry for entry in record.audit_log if entry["action"] == "submit"][-1]
+        AccessEnablement.objects.filter(pk=record.pk).update(
+            updated_at=timezone.now() + timedelta(days=3), updated_by="later@example.com"
+        )
+        state = _phase_tracker_states(self.project)["phase-access-enablement"]
+        self.assertEqual(state["status"], "secured")
+        self.assertEqual(state["completedBy"], "owner@example.com")
+        self.assertEqual(state["completedAt"], parse_datetime(confirmed["at"]))
 
     def test_it_quantity_edit_reopens_confirmation(self):
         self.ready_access()

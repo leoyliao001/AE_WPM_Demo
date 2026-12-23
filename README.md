@@ -326,6 +326,27 @@ because these actions change the availability of the saved cohort plan.
 The Gantt grid and its step counts exclude the plan's own `phase-gantt`
 marker, which remains available for lifecycle tracking and Project Charter.
 
+The Gantt page is organised as Stage → Artefact → Milestone → Cohort
+(`backend/api/services/gantt_milestones.py`). Milestone plans (start/end date or
+ISO week, Responsible Owner) are saved in `ProjectGanttPlan.milestones`, and the
+legacy week-based `tasks` are derived from them for the other consumers.
+Single-milestone artefacts complete when their page is locked or confirmed.
+Derived milestones (`backend/api/services/gantt_derived.py`) take their Actual
+from the artefact page: Resources Execution / HR-TAA per-cohort **Complete**
+(`complete_cohort` / `reopen_cohort` actions, which lock that tab's fields for the
+cohort) and per-cohort Area submit; Baseline & KPIs setup save (definition) and
+per-KPI **Close Hypercare** (`close_hypercare` / `reopen_hypercare`; the cohort
+completes when all its KPIs are closed); Safety & Resilience questionnaire submit
+and resilience Reviewed. Knowledge Transfer plan milestones follow the per-cohort
+**Complete** on the GSC L&D — Foundational Training and Area — Knowledge Transfer
+tabs (`complete_cohort` / `reopen_cohort` on the learning-capability API; a reopen
+needs a reason, and completed cohort plans are locked). Knowledge Transfer score
+milestones and Lessons Learnt are
+completed per cohort through
+`POST /api/migration-dashboard/projects/<id>/gantt/milestones/<milestoneId>/completion/`,
+which records Completed By and Completed At. Apply migration
+`0099_gantt_milestones` before deploying.
+
 Deploy frontend and backend together and apply migration
 `0088_projectpageeditleaseaudit_projectpageeditlease` before enabling the
 feature. All application instances must share the same database. Edit ownership

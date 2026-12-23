@@ -214,3 +214,45 @@ class LearningCapabilityTests(TestCase):
         self.assertEqual((audit.page, audit.actor_email, audit.previous_owner_email, audit.reason),
                          ("learning-capability", "admin@example.com", "manager@example.com", "Resolve conflict"))
         self.assertEqual(self.client.post(self.lease_url, {"action": "heartbeat", "token": token}, format="json").status_code, 409)
+    def test_cohort_plan_completion_per_tab_feeds_gantt_and_locks_cohort(self):
+        from api.models import ProjectMilestoneCompletion, ProjectResources
+        from api.services.gantt_derived import derived_states
+
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"id": "r1", "cohort": "Wave 1"}, {"id": "r2", "cohort": "Wave 2"},
+        ])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        incomplete = {**self.state(), "plans": {"Wave 1": {"start": "2026-01-01", "fdays": "", "trainer": "T"}}}
+        self.assertEqual(self.client.put(self.url, {"revision": 0, "state": incomplete, "editToken": token}, format="json").status_code, 200)
+        blocked = self.client.put(self.url, {"action": "complete_cohort", "tab": "foundation", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("Foundational (days)", blocked.data["error"])
+
+        self.assertEqual(self.client.put(self.url, {"revision": 1, "state": self.state(), "editToken": token}, format="json").status_code, 200)
+        done = self.client.put(self.url, {"action": "complete_cohort", "tab": "foundation", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(done.data["completion"]["foundation"]["Wave 1"]["by"], "manager@example.com")
+        self.assertEqual(done.data["completion"]["area"], {})
+
+        states = derived_states(self.project, ["Wave 1", "Wave 2"])
+        self.assertTrue(states["kt-gsc-training-plan::Wave 1"]["complete"])
+        self.assertFalse(states["kt-gsc-training-plan::Wave 2"]["complete"])
+        self.assertFalse(states["kt-area-transfer-plan::Wave 1"]["complete"])
+
+        changed = {**self.state(), "plans": {"Wave 1": {"start": "2027-01-01", "fdays": "9", "trainer": "Other"}}}
+        saved = self.client.put(self.url, {"revision": done.data["revision"], "state": changed, "editToken": token}, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(saved.data["state"]["plans"]["Wave 1"]["trainer"], "Trainer")
+
+        area = self.client.put(self.url, {"action": "complete_cohort", "tab": "area", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(area.status_code, 200, area.data)
+        no_reason = self.client.put(self.url, {"action": "reopen_cohort", "tab": "foundation", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(no_reason.status_code, 400)
+        reopened = self.client.put(self.url, {"action": "reopen_cohort", "tab": "foundation", "cohort": "Wave 1", "reason": "Trainer changed", "editToken": token}, format="json")
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertNotIn("Wave 1", reopened.data["completion"]["foundation"])
+        self.assertIn("Wave 1", reopened.data["completion"]["area"])
+        self.assertEqual(reopened.data["completionHistory"][-1]["reason"], "Trainer changed")
+        self.assertNotIn("_completionHistory", reopened.data["state"])
+        self.assertFalse(ProjectMilestoneCompletion.objects.filter(milestone_id="kt-gsc-training-plan").exists())

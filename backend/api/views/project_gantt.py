@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -45,6 +46,7 @@ from api.services.business_impact_analysis import (
 )
 from api.services.project_artefacts import access_summary, resource_ready, scope_source
 from api.permissions.attributes_access import get_request_email, normalize_email
+from api.services.people_directory import search_people
 from api.services.project_page_edit_lease import require_write
 from api.views.stakeholder_registration import stakeholder_status
 from api.views.opportunity_task_scope import opportunity_status
@@ -147,9 +149,13 @@ def _cohort_task_id(stage, cohort_name):
 def _phase_tracker_states(project, plan=None, include_charter_review=True):
     states = {}
 
-    def set_state(task_id, complete=False, started=False, completed_at=None):
+    def set_state(task_id, complete=False, started=False, completed_at=None, completed_by=""):
         state = "secured" if complete else "in_progress" if started else "not_started"
-        states[task_id] = {"status": state, "completedAt": completed_at if complete else None}
+        states[task_id] = {
+            "status": state,
+            "completedAt": completed_at if complete else None,
+            "completedBy": (completed_by or None) if complete else None,
+        }
 
     registration = StakeholderRegistration.objects.filter(project=project).first()
     registration_status = stakeholder_status(registration)
@@ -158,6 +164,7 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
         complete=registration_status == "secured",
         started=registration_status == "in_progress",
         completed_at=registration.page_locked_at if registration else None,
+        completed_by=registration.page_locked_by if registration else "",
     )
 
     opportunity_scope = OpportunityAssessmentScope.objects.filter(project=project).first()
@@ -174,6 +181,7 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
         complete=oa_status == "secured",
         started=oa_status == "in_progress",
         completed_at=opportunity_scope.locked_at if opportunity_scope else None,
+        completed_by=opportunity_scope.locked_by if opportunity_scope else "",
     )
 
     scope = ScopeStatement.objects.filter(project=project).first()
@@ -216,6 +224,7 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
         complete=bool(charter and charter.locked_at),
         started=bool(charter and not charter.locked_at),
         completed_at=charter.locked_at if charter else None,
+        completed_by=charter.locked_by if charter else "",
     )
     if charter and charter.locked_at and include_charter_review:
         from api.services.project_charter import build_charter_sources
@@ -230,6 +239,7 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
         complete=bool(checklist and checklist.locked_at),
         started=checklist_started(checklist),
         completed_at=checklist.locked_at if checklist else None,
+        completed_by=checklist.locked_by if checklist else "",
     )
     if checklist and checklist.locked_at:
         states["phase-people-consultation"]["openItems"] = checklist.items.filter(applicable=True).exclude(status="confirmed").count()
@@ -257,11 +267,23 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
             access.systems, access.barriers, access.it_items, access.it_confirmation, scope_data
         )["ready"]
     )
+    access_confirmation = next(
+        (
+            entry for entry in reversed(access.audit_log if access and isinstance(access.audit_log, list) else [])
+            if isinstance(entry, dict) and entry.get("action") == "submit"
+        ),
+        None,
+    )
     set_state(
         "phase-access-enablement",
         complete=access_is_ready,
         started=bool(access),
-        completed_at=access.updated_at if access else None,
+        completed_at=(
+            parse_datetime(access_confirmation["at"])
+            if access_confirmation and isinstance(access_confirmation.get("at"), str) and parse_datetime(access_confirmation["at"])
+            else access.updated_at if access else None
+        ),
+        completed_by=(access_confirmation or {}).get("by") or (access.updated_by if access else ""),
     )
 
     impact = BusinessImpactAnalysis.objects.filter(project=project).first()
@@ -369,6 +391,7 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
         complete=bool(agreement and agreement.status == "confirmed"),
         started=bool(agreement),
         completed_at=agreement.confirmed_at if agreement else None,
+        completed_by=agreement.confirmed_by if agreement else "",
     )
     return states
 
@@ -854,6 +877,7 @@ def _serialize_plan(
     )
     weeks = build_gantt_weeks(project.created_at)
     start_week = weeks[0]["calendarWeekNumber"] if weeks else DEFAULT_CALENDAR_START_WEEK
+    from api.services.gantt_milestones import build_milestone_tree
     return {
         "project_id": project.id,
         "migration_request_id": mid or None,
@@ -862,6 +886,7 @@ def _serialize_plan(
         "cohort_names": cohort_names,
         "tasks": tasks,
         "template_tasks": template_tasks,
+        "milestoneTree": build_milestone_tree(project, plan, phase_states, cohort_names),
         "weeks": weeks,
         "calendar_start_week": start_week,
         "intake_created_at": project.created_at.isoformat() if project.created_at else None,
@@ -900,22 +925,96 @@ def _save_project_gantt(request, project_id):
             )
         if blocked := require_write(request, project, "gantt", email):
             return blocked
-        tasks = _normalize_tasks(
-            request.data.get("tasks"),
-            cohort_names=_resource_cohort_names(project),
-        )
+        cohort_names = _resource_cohort_names(project)
         existing = ProjectGanttPlan.objects.filter(project=project).first()
-        # Keep full Plan-comment history per stage (append-only merge with DB).
-        if existing:
-            tasks = _merge_saved_task_comments(existing.tasks, tasks)
+        milestones = None
+        if "milestones" in request.data:
+            from api.services import gantt_milestones as gm
+            items = gm.normalize_milestone_payload(
+                request.data.get("milestones"),
+                gm.saved_items(existing, cohort_names, project.created_at),
+                cohort_names,
+            )
+            milestones = {"version": 1, "items": items}
+            tasks = gm.legacy_tasks_from_items(
+                items, cohort_names, project.created_at, existing.tasks if existing else None
+            )
+        else:
+            tasks = _normalize_tasks(request.data.get("tasks"), cohort_names=cohort_names)
+            # Keep full Plan-comment history per stage (append-only merge with DB).
+            if existing:
+                tasks = _merge_saved_task_comments(existing.tasks, tasks)
     except ValueError as exc:
         return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-    plan, _created = ProjectGanttPlan.objects.update_or_create(
-        project=project,
-        defaults={
-            "tasks": tasks,
-            "migration_request_id": project.migration_request_id or "",
-        },
-    )
+    defaults = {
+        "tasks": tasks,
+        "migration_request_id": project.migration_request_id or "",
+    }
+    if milestones is not None:
+        defaults["milestones"] = milestones
+    plan, _created = ProjectGanttPlan.objects.update_or_create(project=project, defaults=defaults)
     return Response(_serialize_plan(plan, project))
+
+
+MILESTONE_EDIT_PAGES = {
+    "resources": "resources",
+    "knowledge-transfer": "learning-capability",
+    "baseline-kpis": "baseline-kpis",
+    "safety-resilience": "business-impact-analysis",
+}
+
+
+@api_view(["POST"])
+@transaction.atomic
+def project_gantt_milestone_completion(request, project_id: int, milestone_id: str):
+    """Manual Complete / Reopen of a milestone (per cohort when cohort-tracked)."""
+    from api.services import gantt_milestones as gm
+
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required."}, status=401)
+    project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+    if not project:
+        return Response({"error": "Project not found."}, status=404)
+    milestone = gm.MILESTONES_BY_ID.get(milestone_id)
+    if not milestone:
+        return Response({"error": "Unknown milestone."}, status=404)
+    page = MILESTONE_EDIT_PAGES.get(milestone["artefact"])
+    if page and (blocked := require_write(request, project, page, email)):
+        return blocked
+    try:
+        gm.set_manual_completion(
+            project,
+            milestone_id,
+            request.data.get("cohort"),
+            request.data.get("complete", True) is not False,
+            email,
+            _resource_cohort_names(project),
+        )
+    except ValueError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    plan = ProjectGanttPlan.objects.filter(project=project).first()
+    return Response(_serialize_plan(plan, project))
+
+@api_view(["GET"])
+def project_gantt_people(request, project_id: int):
+    """Responsible Owner search: the Stakeholder people directory, for the active Gantt editor."""
+    from api.services.gantt_milestones import owner_options
+
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required."}, status=401)
+    project = _get_project(project_id)
+    if not project:
+        return Response({"error": "Project not found."}, status=404)
+    if blocked := require_write(request, project, "gantt", email):
+        return blocked
+    query = str(request.query_params.get("q") or "").strip()
+    if len(query) < 2:
+        return Response({"error": "Enter at least 2 characters to search."}, status=status.HTTP_400_BAD_REQUEST)
+    stakeholders = {person["email"] for person in owner_options(project)}
+    result = search_people(query)
+    for person in result["rows"]:
+        person["inStakeholders"] = normalize_email(person.get("mail")) in stakeholders
+    return Response(result)

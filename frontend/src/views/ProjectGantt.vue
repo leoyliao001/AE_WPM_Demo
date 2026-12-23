@@ -19,7 +19,7 @@
       v-if="refreshError"
       appearance="warning"
       fit="medium"
-      heading="Unable to refresh phase status"
+      heading="Unable to refresh milestone status"
       :body="refreshError"
     />
     <mc-notification
@@ -27,11 +27,24 @@
       appearance="warning"
       fit="medium"
       heading="Resources are not complete and locked"
-      body="Complete and confirm Resources to initialize cohort rows. Until then, only fixed phase rows are shown and Gantt editing is disabled."
+      body="Complete and confirm Resources to initialize cohort milestones. Until then, only project-level milestones are shown and Gantt editing is disabled."
     />
 
     <template v-if="!loadError">
       <ProjectEditSessionBar :session="session" />
+      <mc-tab-bar
+        class="gantt-tabs"
+        fit="medium"
+        :currentindex="activeTabIndex"
+        @tabchange="activeTab = GANTT_TABS[$event.detail]?.id || 'gantt'"
+      >
+        <template v-for="tab in GANTT_TABS" :key="tab.id">
+          <mc-tab slot="tab" :label="tab.label" :icon="tab.icon" />
+          <div slot="panel" class="gantt-tabs__panel" />
+        </template>
+      </mc-tab-bar>
+      <GanttRulesGuide v-if="activeTab === 'rules'" />
+      <div v-show="activeTab === 'gantt'">
       <div v-if="!resourcesReady && route.query.from !== 'toll-gates'" class="gantt-resource-link">
         <router-link :to="`/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`">
           Open Resources
@@ -61,25 +74,20 @@
       <section class="gantt-panel">
         <div class="panel-head">
           <div>
-            <h2>{{ fieldLabels.migrationKeySteps }}</h2>
+            <h2>Milestones by Stage</h2>
             <p>
               {{
                 !editMode
-                  ? 'View mode — start an edit session to change Plan bars.'
+                  ? 'View mode — start an edit session to set Plan dates and Responsible Owners.'
                   : isDirty
                     ? 'Unsaved changes — first Plan save is free; later Plan updates need a comment on Save.'
                     : savedAt
                       ? `Saved plan · last update ${savedAtLabel}`
-                      : 'Empty Plan: set freely. Updating a saved Plan asks for a comment when you Save.'
+                      : 'Click a milestone or its Planned bar for details. In Edit mode, drag a Planned bar to shift it by whole weeks, or drag its edges to change the start / end week.'
               }}
             </p>
           </div>
           <div class="panel-actions">
-            <mc-tag
-              appearance="neutral"
-              fit="small"
-              :label="`${displayedTasks.length} steps · ${weeks.length} weeks`"
-            />
             <mc-button
               appearance="neutral"
               variant="outlined"
@@ -93,9 +101,9 @@
               appearance="neutral"
               variant="outlined"
               fit="small"
-              label="Reset template"
-              :disabled="saving || loading || !editMode || !resourcesReady"
-              @click="resetToTemplate"
+              label="Discard changes"
+              :disabled="saving || loading || !editMode || !isDirty"
+              @click="discardChanges"
             />
             <mc-button
               appearance="primary"
@@ -108,27 +116,181 @@
           </div>
         </div>
 
-        <ProjectGanttChart
+        <GanttMilestoneChart
           v-if="!loading"
-          :editable="editMode && resourcesReady"
+          :stages="displayStages"
           :weeks="weeks"
-          :tasks="displayedTasks"
-          :bar-types="barTypes"
-          :field-labels="fieldLabels"
-          :today-week="todayWeek"
-          @update-task="onUpdateTask"
-          @duplicate-task="onDuplicateTask"
-          @remove-task="onRemoveTask"
+          :selected-cohorts="selectedCohorts"
+          :selected-item-id="drawerOpen ? drawerItemId : ''"
+          :editable="editMode && !saving"
+          @open-item="openDrawer"
+          @move-plan="onMovePlan"
           @view-comments="onViewComments"
         />
 
-        <aside v-for="note in notes" :key="note.title" class="gantt-notes">
-          <h3>{{ note.title }}</h3>
-          <ul>
-            <li v-for="item in note.items" :key="item">{{ item }}</li>
-          </ul>
+        <aside class="gantt-notes">
+          <h3>How milestones complete</h3>
+          <p>
+            Actual dates and Status come automatically from each artefact page's Complete / Submit / Lock action – never from entering data alone.
+            <mc-button
+              appearance="primary"
+              variant="plain"
+              fit="small"
+              icon="mi-book-open"
+              label="See all stage, artefact and milestone rules in Rules & Logic"
+              @click="activeTab = 'rules'"
+            />
+          </p>
         </aside>
       </section>
+      </div>
+
+      <mc-drawer
+        :open="drawerOpen"
+        position="right"
+        dimension="medium"
+        @closing="closeDrawer"
+      >
+        <span slot="heading">{{ drawerItem?.milestoneName || 'Milestone' }}</span>
+        <div v-if="drawerItem" class="milestone-drawer">
+          <p class="milestone-drawer__path">
+            {{ drawerItem.stageName }} · {{ drawerItem.artefactName }}
+            <template v-if="drawerItem.cohort"> · {{ drawerItem.cohort }}</template>
+            <template v-else> · Project level</template>
+          </p>
+
+          <div class="milestone-drawer__status">
+            <span class="milestone-drawer__badge" :class="`milestone-drawer__badge--${drawerItem.status}`">
+              {{ STATUS_LABELS[drawerItem.status] }}
+            </span>
+            <span v-if="drawerItem.completedAt">
+              Actual {{ formatDateLabel(drawerItem.completedAt) }}
+              <template v-if="drawerItem.completedBy"> · by {{ drawerItem.completedBy }}</template>
+            </span>
+          </div>
+          <p class="milestone-drawer__hint">
+            {{
+              drawerItem.completionRule
+                ? drawerItem.completionRule
+                : drawerItem.completion === 'page'
+                ? `Completed automatically when the ${drawerItem.artefactName} page is locked / confirmed.`
+                : `Completed only by clicking Complete on the ${drawerItem.artefactName} page${drawerItem.cohort ? ' for this cohort' : ''}.`
+            }}
+            Actual dates are not edited here.
+          </p>
+
+          <fieldset class="milestone-drawer__group" :disabled="!editMode">
+            <legend>Planned dates</legend>
+            <div class="milestone-drawer__mode">
+              <label><input v-model="drawerForm.mode" type="radio" value="date" /> Exact dates</label>
+              <label><input v-model="drawerForm.mode" type="radio" value="week" /> ISO week</label>
+            </div>
+            <div v-if="drawerForm.mode === 'date'" class="milestone-drawer__row">
+              <label>
+                <span>Planned Start</span>
+                <input v-model="drawerForm.start" type="date" />
+              </label>
+              <label>
+                <span>Planned End</span>
+                <input v-model="drawerForm.end" type="date" :min="drawerForm.start || undefined" />
+              </label>
+            </div>
+            <div v-else class="milestone-drawer__row">
+              <label>
+                <span>Start week</span>
+                <select v-model="drawerForm.startWeek">
+                  <option value="">Select week</option>
+                  <option v-for="week in isoWeekOptions" :key="`s-${week.value}`" :value="week.value">{{ week.label }}</option>
+                </select>
+              </label>
+              <label>
+                <span>End week</span>
+                <select v-model="drawerForm.endWeek">
+                  <option value="">Select week</option>
+                  <option v-for="week in isoWeekOptions" :key="`e-${week.value}`" :value="week.value">{{ week.label }}</option>
+                </select>
+              </label>
+            </div>
+            <p class="milestone-drawer__preview">Plan: {{ formatPlanLabel(drawerPlan) }}</p>
+          </fieldset>
+
+          <fieldset class="milestone-drawer__group" :disabled="!editMode">
+            <legend>Responsible Owner</legend>
+            <label class="milestone-drawer__full">
+              <span>Search people by name or email (Stakeholder Registration first)</span>
+              <input
+                v-model="drawerForm.owner"
+                type="text"
+                placeholder="Search name or name@maersk.com"
+                autocomplete="off"
+                @input="onOwnerInput"
+                @focus="ownerPickerOpen = true"
+                @blur="ownerPickerOpen = false"
+                @keydown.esc.stop="ownerPickerOpen = false"
+              />
+            </label>
+            <div v-if="editMode && ownerPickerOpen && ownerQuery" class="owner-picker">
+              <template v-if="ownerStakeholderMatches.length">
+                <p class="owner-picker__label">Stakeholder Registration</p>
+                <button
+                  v-for="person in ownerStakeholderMatches"
+                  :key="`s-${person.email}`"
+                  type="button"
+                  class="owner-picker__option"
+                  @mousedown.prevent="selectOwner(person.email, person.name)"
+                >
+                  <strong>{{ person.name }}</strong>
+                  <span>{{ person.email }}{{ person.title ? ` · ${person.title}` : '' }}</span>
+                </button>
+              </template>
+              <template v-if="ownerQuery.length >= 2">
+                <p class="owner-picker__label">People directory</p>
+                <p v-if="ownerSearch.loading.value" class="owner-picker__status">Searching…</p>
+                <p v-else-if="ownerSearch.error.value" class="owner-picker__status owner-picker__status--error">{{ ownerSearch.error.value }}</p>
+                <p v-else-if="ownerSearch.searched.value && !ownerDirectoryMatches.length" class="owner-picker__status">No people found.</p>
+                <button
+                  v-for="person in ownerDirectoryMatches"
+                  :key="`d-${person.id}`"
+                  type="button"
+                  class="owner-picker__option"
+                  @mousedown.prevent="selectOwner(person.mail, person.displayName)"
+                >
+                  <strong>{{ person.displayName }}</strong>
+                  <span>{{ person.mail }}</span>
+                </button>
+              </template>
+              <p v-else-if="!ownerStakeholderMatches.length" class="owner-picker__status">Type at least 2 characters to search.</p>
+            </div>
+            <p v-if="drawerOwnerName" class="milestone-drawer__preview">{{ drawerOwnerName }}</p>
+          </fieldset>
+
+          <p v-if="drawerError" class="milestone-drawer__error">{{ drawerError }}</p>
+
+          <div v-if="drawerItem.comments.length" class="milestone-drawer__comments">
+            <button type="button" class="milestone-drawer__link" @click="onViewComments(drawerItemId)">
+              View {{ drawerItem.comments.length }} Plan change comment{{ drawerItem.comments.length === 1 ? '' : 's' }}
+            </button>
+          </div>
+        </div>
+        <div slot="footer" class="milestone-drawer__footer">
+          <mc-button appearance="neutral" variant="outlined" fit="medium" label="Close" @click="closeDrawer" />
+          <mc-button
+            v-if="editMode"
+            appearance="neutral"
+            variant="outlined"
+            fit="medium"
+            label="Clear Plan"
+            @click="clearDrawerPlan"
+          />
+          <mc-button
+            v-if="editMode"
+            appearance="primary"
+            fit="medium"
+            label="Apply"
+            @click="applyDrawer"
+          />
+        </div>
+      </mc-drawer>
 
       <mc-dialog
         :open="resultDialogOpen"
@@ -166,7 +328,7 @@
 
       <mc-dialog
         :open="historyDialogOpen"
-        :heading="historyDialogHeading"
+        heading="Plan comment history"
         dimension="large"
         showclosebutton
         @closing="closeHistoryDialog"
@@ -174,8 +336,8 @@
         <div class="history-dialog">
           <div class="history-dialog__hero">
             <div class="history-dialog__hero-main">
-              <p class="history-dialog__eyebrow">Project Phases</p>
-              <h3 class="history-dialog__title">{{ historyDialogTaskName || 'Stage' }}</h3>
+              <p class="history-dialog__eyebrow">Milestone</p>
+              <h3 class="history-dialog__title">{{ historyDialogTaskName || 'Milestone' }}</h3>
               <p class="history-dialog__subtitle">
                 Append-only Plan change log · oldest to newest ·
                 {{ historyDialogComments.length }}
@@ -191,7 +353,7 @@
           </div>
 
           <p v-if="!historyDialogComments.length" class="history-dialog__empty">
-            No Plan comments on this stage yet. The first Plan save does not require a comment;
+            No Plan comments on this milestone yet. The first Plan save does not require a comment;
             later updates will.
           </p>
 
@@ -257,9 +419,9 @@
             <template v-if="pendingPlanChanges.length > 1">
               {{ reasonStepIndex + 1 }} of {{ pendingPlanChanges.length }} —
             </template>
-            Plan for <strong>{{ currentPendingPlanChange?.taskName || 'this stage' }}</strong> was
+            Plan for <strong>{{ currentPendingPlanChange?.taskName || 'this milestone' }}</strong> was
             already saved. Add a comment before saving this update. Earlier comments stay on this
-            stage.
+            milestone.
           </p>
           <p v-if="currentPendingPlanChange" class="reason-dialog__range">
             {{ formatPlanLabel(currentPendingPlanChange.fromPlan) }}
@@ -321,118 +483,66 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
 import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
+import GanttMilestoneChart from '../components/GanttMilestoneChart.vue'
+import GanttRulesGuide from '../components/GanttRulesGuide.vue'
 import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
+import { useDirectorySearch } from '../composables/useDirectorySearch.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
-import ProjectGanttChart from '../components/ProjectGanttChart.vue'
-import {
-  projectGanttFixture,
-  buildProjectGanttWeeks,
-  projectGanttBarTypes
-} from '../data/projectGanttFixture.js'
+import { buildProjectGanttWeeks } from '../data/projectGanttFixture.js'
+import { DATE_RE, DAY_MS, isoWeekMonday, isoWeekOf, parseIso } from '../utils/ganttWeeks.js'
 import { getCurrentUserEmail } from '../auth/azureAuth.js'
 import '@maersk-global/mds-components-core/mc-multi-select'
 import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-notification'
-import '@maersk-global/mds-components-core/mc-tag'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-dialog'
+import '@maersk-global/mds-components-core/mc-drawer'
 import '@maersk-global/mds-components-core/mc-icon'
+import '@maersk-global/mds-components-core/mc-tab-bar'
+import '@maersk-global/mds-components-core/mc-tab'
 
-const cloneRange = (range) => {
-  if (!range || typeof range !== 'object') return null
-  const startWeek = Number(range.startWeek)
-  const endWeek = Number(range.endWeek)
-  if (!Number.isFinite(startWeek) || !Number.isFinite(endWeek)) return null
-  return { startWeek, endWeek }
+const STATUS_LABELS = {
+  not_started: 'Not Started',
+  in_progress: 'In Progress',
+  completed: 'Completed'
 }
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+const GANTT_TABS = [
+  { id: 'gantt', label: 'Gantt', icon: 'mi-bars-horizontal' },
+  { id: 'rules', label: 'Rules & Logic', icon: 'mi-book-open' },
+]
+const activeTab = ref('gantt')
+const activeTabIndex = computed(() => Math.max(0, GANTT_TABS.findIndex((tab) => tab.id === activeTab.value)))
 
-const hasPlanData = (plan) => Boolean(cloneRange(plan))
-
+const clonePlan = (plan) =>
+  plan && DATE_RE.test(plan.start || '') && DATE_RE.test(plan.end || '')
+    ? { start: plan.start, end: plan.end }
+    : null
+const plansEqual = (a, b) => (a?.start || null) === (b?.start || null) && (a?.end || null) === (b?.end || null)
+const cloneOwner = (owner) =>
+  owner?.email ? { email: String(owner.email).toLowerCase(), name: owner.name || null } : null
+const cloneComments = (comments) =>
+  Array.isArray(comments)
+    ? comments
+        .filter((entry) => entry && String(entry.text || '').trim())
+        .map((entry) => ({
+          id: entry.id || null,
+          at: entry.at || null,
+          text: String(entry.text).trim(),
+          updatedBy: entry.updatedBy || null,
+          fromPlan: clonePlan(entry.fromPlan),
+          toPlan: clonePlan(entry.toPlan)
+        }))
+    : []
 const makeCommentId = () =>
   `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-
-const currentUpdaterLabel = () => {
-  const email = String(getCurrentUserEmail() || '').trim()
-  return email || 'unknown'
-}
-
-const cloneComments = (comments) => {
-  if (!Array.isArray(comments)) return []
-  return comments
-    .map((entry) => {
-      if (!entry || typeof entry !== 'object') return null
-      const text = String(entry.text || '').trim()
-      if (!text) return null
-      const id = entry.id != null && String(entry.id).trim() ? String(entry.id).trim() : null
-      const updatedBy = String(entry.updatedBy || entry.updated_by || '').trim() || null
-      return {
-        id,
-        at: entry.at ? String(entry.at) : new Date().toISOString(),
-        text,
-        updatedBy,
-        fromPlan: cloneRange(entry.fromPlan),
-        toPlan: cloneRange(entry.toPlan)
-      }
-    })
-    .filter(Boolean)
-}
-
-const cloneTasks = (rows) =>
-  rows.map((task) => ({
-    id: task.id,
-    name: task.name,
-    lifecycleStage:
-      task.lifecycleStage ||
-      projectGanttFixture.tasks.find((templateTask) => templateTask.id === task.id)
-        ?.lifecycleStage ||
-      'initiate',
-    plan: cloneRange(task.plan),
-    actual: cloneRange(task.actual),
-    actualStatus: task.actualStatus ?? null,
-    phaseTracked: task.phaseTracked === true,
-    phaseStatus: task.phaseStatus ?? null,
-    phaseNeedsReview: task.phaseNeedsReview === true,
-    phaseOpenItems: task.phaseOpenItems ?? 0,
-    cohortTracked: task.cohortTracked === true,
-    cohortName: task.cohortName ?? null,
-    comments: cloneComments(task.comments)
-  }))
-
-const makeTaskId = (name) => {
-  const base =
-    String(name || 'stage')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'stage'
-  return `${base}-${Date.now().toString(36)}`
-}
-
-/**
- * Plain JSON payload for PUT.
- * Optional draftCommentsByTaskId appends new Plan-change comments for this save only
- * (history on each task is kept; server also merges append-only).
- */
-const serializeTasksForSave = (rows, draftCommentsByTaskId = {}) =>
-  (rows || []).map((task) => {
-    const taskId = String(task.id || '').trim()
-    const rawDraft = draftCommentsByTaskId[taskId]
-    const draftList = !rawDraft ? [] : Array.isArray(rawDraft) ? rawDraft : [rawDraft]
-    return {
-      id: taskId,
-      name: String(task.name || '').trim(),
-      lifecycleStage: task.lifecycleStage,
-      plan: cloneRange(task.plan),
-      actual: cloneRange(task.actual),
-      comments: [...cloneComments(task.comments), ...cloneComments(draftList)]
-    }
-  })
+const currentUpdaterLabel = () => String(getCurrentUserEmail() || '').trim() || 'unknown'
 
 const route = useRoute()
 const project = ref(null)
@@ -452,21 +562,19 @@ const reasonText = ref('')
 const reasonError = ref('')
 const pendingPlanChanges = ref([])
 const reasonStepIndex = ref(0)
-/** Draft comments collected at Save-time (applied only in PUT payload until success). */
+/** Draft comments collected at Save-time (sent only in the PUT payload until success). */
 const draftCommentsByTaskId = ref({})
 const historyDialogOpen = ref(false)
 const historyDialogTaskName = ref('')
 const historyDialogComments = ref([])
 const historyDialogCurrentPlan = ref(null)
-const lastSavedTasks = ref([])
-const fieldLabels = projectGanttFixture.fieldLabels
 const weeks = ref(buildProjectGanttWeeks())
-const barTypes = ref([...projectGanttBarTypes])
-const notes = projectGanttFixture.notes
-const todayWeek = projectGanttFixture.todayWeek
-const tasks = ref(cloneTasks(projectGanttFixture.tasks))
-const templateTasks = ref(cloneTasks(projectGanttFixture.tasks))
 const resourcesReady = ref(false)
+const tree = ref({ stages: [], ownerOptions: [] })
+/** Editable Plan/Owner per milestone item id; savedItems is the last persisted copy. */
+const items = ref({})
+const savedItems = ref({})
+
 useTopbarNotice(computed(() => {
   if (route.query.from !== 'toll-gates' || loading.value || loadError.value || resourcesReady.value) return null
   return {
@@ -474,12 +582,13 @@ useTopbarNotice(computed(() => {
     blockersHeading: 'Resources are not complete and locked',
     blockers: [{
       key: 'resources',
-      message: 'Complete and confirm Resources to initialize cohort rows. Until then, only fixed phase rows are shown and Gantt editing is disabled.',
+      message: 'Complete and confirm Resources to initialize cohort milestones. Until then, only project-level milestones are shown and Gantt editing is disabled.',
       to: `/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`,
       linkLabel: 'Open Resources',
     }],
   }
 }))
+
 const cohortNames = ref([])
 const selectedCohorts = ref(null)
 const selectedCohortValues = computed(() => selectedCohorts.value ?? cohortNames.value)
@@ -497,16 +606,6 @@ const updateCohortOptions = (values) => {
     ? [...nextNames]
     : previousSelection.filter((name) => nextNames.includes(name))
 }
-const displayedTasks = computed(() => {
-  const selected = selectedCohorts.value === null ? null : new Set(selectedCohorts.value)
-  // Keep the plan's own lifecycle marker in saved data, not in its task grid.
-  return tasks.value.filter((task) =>
-    task.id !== 'phase-gantt' && (
-      !selected || !task.cohortTracked || task.lifecycleStage === 'initiate' ||
-      selected.has(task.cohortName)
-    )
-  )
-})
 
 function selectCohorts(event) {
   const selected = Array.isArray(event?.detail)
@@ -520,18 +619,96 @@ function selectCohorts(event) {
   selectedCohorts.value = [...new Set(selectedNames)]
 }
 
+/** Flat index of every leaf (project-level milestone or milestone cohort). */
+const leafIndex = computed(() => {
+  const index = {}
+  for (const stage of tree.value.stages || []) {
+    for (const artefact of stage.artefacts) {
+      for (const milestone of artefact.milestones) {
+        const leaves = milestone.cohortTracked ? milestone.cohorts : [milestone]
+        for (const leaf of leaves) {
+          index[leaf.id] = {
+            ...leaf,
+            stageName: stage.name,
+            artefactName: artefact.name,
+            milestoneName: milestone.name,
+            completion: milestone.completion,
+            completionRule: milestone.completionRule || '',
+            cohort: leaf.cohort || ''
+          }
+        }
+      }
+    }
+  }
+  return index
+})
+
+const todayIso = () => new Date().toISOString().slice(0, 10)
+const withEdits = (leaf) => {
+  const edit = items.value[leaf.id] || {}
+  const plan = clonePlan(edit.plan)
+  return {
+    ...leaf,
+    plan,
+    owner: cloneOwner(edit.owner),
+    comments: cloneComments(edit.comments),
+    late: Boolean(plan && leaf.completedAt && leaf.completedAt.slice(0, 10) > plan.end),
+    overdue: Boolean(plan && !leaf.completedAt && todayIso() > plan.end)
+  }
+}
+const displayStages = computed(() =>
+  (tree.value.stages || []).map((stage) => ({
+    ...stage,
+    artefacts: stage.artefacts.map((artefact) => ({
+      ...artefact,
+      milestones: artefact.milestones.map((milestone) =>
+        milestone.cohortTracked
+          ? { ...milestone, cohorts: milestone.cohorts.map(withEdits) }
+          : { ...milestone, ...withEdits(milestone) }
+      )
+    }))
+  }))
+)
+const ownerOptions = computed(() => tree.value.ownerOptions || [])
+
+const itemsFromTree = (stages) => {
+  const next = {}
+  for (const stage of stages || []) {
+    for (const artefact of stage.artefacts) {
+      for (const milestone of artefact.milestones) {
+        for (const leaf of milestone.cohortTracked ? milestone.cohorts : [milestone]) {
+          next[leaf.id] = {
+            plan: clonePlan(leaf.plan),
+            owner: cloneOwner(leaf.owner),
+            comments: cloneComments(leaf.comments)
+          }
+        }
+      }
+    }
+  }
+  return next
+}
+const cloneItems = (source) =>
+  Object.fromEntries(
+    Object.entries(source).map(([id, item]) => [
+      id,
+      { plan: clonePlan(item.plan), owner: cloneOwner(item.owner), comments: cloneComments(item.comments) }
+    ])
+  )
+
+const leafLabel = (id) => {
+  const leaf = leafIndex.value[id]
+  if (!leaf) return id
+  return `${leaf.artefactName} · ${leaf.milestoneName}${leaf.cohort ? ` · ${leaf.cohort}` : ''}`
+}
+
 const currentPendingPlanChange = computed(
   () => pendingPlanChanges.value[reasonStepIndex.value] || null
 )
-
 const currentStageCommentHistory = computed(() => {
   const pending = currentPendingPlanChange.value
-  if (!pending?.taskId) return []
-  const task = tasks.value.find((row) => row.id === pending.taskId)
-  return cloneComments(task?.comments)
+  return pending?.taskId ? cloneComments(items.value[pending.taskId]?.comments) : []
 })
-
-const historyDialogHeading = computed(() => 'Plan comment history')
 
 const backTo = computed(() =>
   route.query.from === 'toll-gates'
@@ -541,19 +718,17 @@ const backTo = computed(() =>
 const backLabel = computed(() =>
   route.query.from === 'toll-gates' ? 'Back to toll gates' : 'Back to project'
 )
-
 const pageTitle = computed(() =>
   project.value?.projectName ? `Gantt — ${project.value.projectName}` : 'Project Gantt'
 )
-
 const pageSubtitle = computed(() => {
   if (project.value) {
     const start = weeks.value?.[0]?.calendarWeek
     return start
-      ? `${project.value.migrationRequestId} — Calendar weeks start at ${start} (intake week + 1).`
-      : `${project.value.migrationRequestId} — edit Project Phases Plan bars for this project.`
+      ? `${project.value.migrationRequestId} — Timeline starts at ${start} (intake week + 1).`
+      : `${project.value.migrationRequestId} — plan milestones for this project.`
   }
-  return 'Edit Project Phases Plan bars for this project.'
+  return 'Plan milestones for this project.'
 })
 
 const savedAtLabel = computed(() => {
@@ -571,18 +746,7 @@ const savedAtLabel = computed(() => {
   }
 })
 
-const applyGanttPayload = (data, projectData = null) => {
-  resourcesReady.value = data?.resources_ready === true
-  updateCohortOptions(data?.cohort_names)
-
-  const nextTasks = Array.isArray(data?.tasks) ? data.tasks : []
-  const nextTemplate = Array.isArray(data?.template_tasks)
-    ? data.template_tasks
-    : projectGanttFixture.tasks
-  const initialTasks = cloneTasks(nextTasks.length ? nextTasks : projectGanttFixture.tasks)
-  tasks.value = initialTasks
-  templateTasks.value = cloneTasks(nextTemplate)
-
+const applyWeeks = (data, projectData) => {
   if (Array.isArray(data?.weeks) && data.weeks.length) {
     weeks.value = data.weeks.map((week, index) => ({
       index: week.index ?? index + 1,
@@ -592,160 +756,236 @@ const applyGanttPayload = (data, projectData = null) => {
       calendarYear: week.calendarYear
     }))
   } else {
-    const createdAt =
-      data?.intake_created_at || projectData?.createdAt || project.value?.createdAt || null
+    const createdAt = data?.intake_created_at || projectData?.createdAt || project.value?.createdAt || null
     weeks.value = buildProjectGanttWeeks(createdAt || undefined)
   }
-
-  barTypes.value = Array.isArray(data?.barTypes) && data.barTypes.length
-    ? data.barTypes
-    : [...projectGanttBarTypes]
-
-  savedAt.value = data?.updated_at || null
-  lastSavedTasks.value = cloneTasks(tasks.value)
 }
 
-const rangesEqual = (a, b) =>
-  a?.startWeek === b?.startWeek && a?.endWeek === b?.endWeek
-
-const formatPlanLabel = (range) => {
-  if (!range) return 'none'
-  return `wk${String(range.startWeek).padStart(2, '0')}–wk${String(range.endWeek).padStart(2, '0')}`
+const applyGanttPayload = (data, projectData = null) => {
+  resourcesReady.value = data?.resources_ready === true
+  updateCohortOptions(data?.cohort_names)
+  tree.value = data?.milestoneTree || { stages: [], ownerOptions: [] }
+  items.value = itemsFromTree(tree.value.stages)
+  savedItems.value = cloneItems(items.value)
+  applyWeeks(data, projectData)
+  savedAt.value = data?.milestoneTree?.saved ? data?.updated_at || null : null
 }
 
-const formatCommentHistoryMeta = (entry) => {
-  const when = formatCommentDateTime(entry?.at)
-  const by = entry?.updatedBy ? String(entry.updatedBy).trim() : ''
-  const range =
-    entry?.fromPlan || entry?.toPlan
-      ? `${formatPlanLabel(entry.fromPlan)} → ${formatPlanLabel(entry.toPlan)}`
-      : ''
-  const parts = []
-  if (when !== 'Unknown time') parts.push(when)
-  if (by) parts.push(`by ${by}`)
-  if (range) parts.push(range)
-  return parts.join(' · ') || 'Previous'
+// --- Date / ISO week helpers ------------------------------------------------
+
+const toIso = (date) => date.toISOString().slice(0, 10)
+const isoWeekOptions = computed(() => {
+  const first = weeks.value[0]
+  if (!first?.calendarYear || !first?.calendarWeekNumber) return []
+  const start = isoWeekMonday(first.calendarYear, first.calendarWeekNumber)
+  // Allow planning beyond the visible timeline (about two years).
+  return Array.from({ length: 104 }, (_, index) => {
+    const monday = new Date(start.getTime() + index * 7 * DAY_MS)
+    const value = isoWeekOf(toIso(monday))
+    return {
+      value,
+      label: `${value.replace('-W', ' · Wk')} (${monday.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })})`,
+      monday
+    }
+  })
+})
+const weekBounds = (value) => {
+  const match = /^(\d{4})-W(\d{2})$/.exec(value || '')
+  if (!match) return null
+  const monday = isoWeekMonday(Number(match[1]), Number(match[2]))
+  return { start: toIso(monday), end: toIso(new Date(monday.getTime() + 6 * DAY_MS)) }
+}
+const formatDateLabel = (value) => {
+  const date = parseIso(value)
+  return date
+    ? date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    : '—'
+}
+const formatPlanLabel = (plan) => {
+  if (!plan?.start) return 'none'
+  return `${formatDateLabel(plan.start)} – ${formatDateLabel(plan.end)} (${isoWeekOf(plan.start).replace('-W', ' Wk')}–${isoWeekOf(plan.end).replace('-W', ' Wk')})`
 }
 
 const formatCommentDateTime = (iso) => {
   if (!iso) return 'Unknown time'
-  try {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return String(iso)
-    // Always English — project UI is en-US only.
-    return date.toLocaleString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    })
-  } catch {
-    return String(iso)
-  }
-}
-
-const applyTaskUpdate = (payload) => {
-  if (!editMode.value) return
-  const { id } = payload || {}
-  if (!id) return
-  const index = tasks.value.findIndex((task) => task.id === id)
-  if (index < 0) return
-  const current = tasks.value[index]
-
-  let nextName = current.name
-  let nextLifecycleStage = current.lifecycleStage
-  const taskStructureLocked = current.phaseTracked || current.cohortTracked
-  const hasName =
-    !taskStructureLocked && Object.prototype.hasOwnProperty.call(payload, 'name')
-  if (hasName) {
-    nextName = String(payload.name ?? '')
-  }
-  const hasLifecycleStage =
-    !taskStructureLocked && Object.prototype.hasOwnProperty.call(payload, 'lifecycleStage')
-  if (hasLifecycleStage) {
-    nextLifecycleStage = String(payload.lifecycleStage || '')
-  }
-
-  let nextPlan = current.plan
-  if (payload.plan && typeof payload.plan === 'object') {
-    nextPlan = cloneRange(payload.plan) || current.plan
-  } else if (
-    Number.isFinite(Number(payload.startWeek)) &&
-    Number.isFinite(Number(payload.endWeek))
-  ) {
-    nextPlan =
-      cloneRange({
-        startWeek: payload.startWeek,
-        endWeek: payload.endWeek
-      }) || current.plan
-  }
-
-  const nameChanged = hasName && nextName !== current.name
-  const lifecycleStageChanged =
-    hasLifecycleStage && nextLifecycleStage !== current.lifecycleStage
-  const planChanged = !rangesEqual(current.plan, nextPlan)
-
-  if (!nameChanged && !lifecycleStageChanged && !planChanged) return
-
-  let nextActual = current.actual
-  let nextActualStatus = current.actualStatus
-
-  if (planChanged && current.actual && nextPlan) {
-    nextActualStatus =
-      current.actual.endWeek <= nextPlan.endWeek ? 'on_time' : 'late'
-  }
-
-  const next = [...tasks.value]
-  next[index] = {
-    ...current,
-    name: nextName,
-    lifecycleStage: nextLifecycleStage,
-    plan: nextPlan,
-    actual: nextActual,
-    actualStatus: nextActualStatus
-  }
-  tasks.value = next
-  isDirty.value = true
-}
-
-const onUpdateTask = (payload) => {
-  applyTaskUpdate(payload)
-}
-
-/** Compare current Plans vs last saved: updates of already-saved Plans need a comment. */
-const getPlanChangesRequiringReason = () => {
-  const baselineById = new Map(lastSavedTasks.value.map((task) => [task.id, task]))
-  const changes = []
-  for (const task of tasks.value) {
-    const saved = baselineById.get(task.id)
-    const fromPlan = saved ? cloneRange(saved.plan) : null
-    const toPlan = cloneRange(task.plan)
-    if (!hasPlanData(fromPlan)) continue
-    if (rangesEqual(fromPlan, toPlan)) continue
-    changes.push({
-      taskId: task.id,
-      taskName: task.name,
-      fromPlan,
-      toPlan
-    })
-  }
-  return changes
-}
-
-const draftCoversPlanChanges = (changes) => {
-  if (!changes.length) return true
-  const drafts = draftCommentsByTaskId.value || {}
-  return changes.every((change) => {
-    const entry = drafts[change.taskId]
-    if (!entry?.text) return false
-    return (
-      rangesEqual(entry.fromPlan, change.fromPlan) &&
-      rangesEqual(entry.toPlan, change.toPlan)
-    )
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return String(iso)
+  return date.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
   })
 }
+const formatCommentHistoryMeta = (entry) => {
+  const parts = []
+  const when = formatCommentDateTime(entry?.at)
+  if (when !== 'Unknown time') parts.push(when)
+  if (entry?.updatedBy) parts.push(`by ${entry.updatedBy}`)
+  if (entry?.fromPlan || entry?.toPlan) {
+    parts.push(`${formatPlanLabel(entry.fromPlan)} → ${formatPlanLabel(entry.toPlan)}`)
+  }
+  return parts.join(' · ') || 'Previous'
+}
+
+// --- Side drawer --------------------------------------------------------------
+
+const drawerOpen = ref(false)
+const drawerItemId = ref('')
+const drawerError = ref('')
+const drawerForm = reactive({ mode: 'date', start: '', end: '', startWeek: '', endWeek: '', owner: '' })
+const drawerItem = computed(() => {
+  const leaf = leafIndex.value[drawerItemId.value]
+  return leaf ? { ...leaf, comments: cloneComments(items.value[leaf.id]?.comments) } : null
+})
+const drawerPlan = computed(() => {
+  if (drawerForm.mode === 'week') {
+    const start = weekBounds(drawerForm.startWeek)
+    const end = weekBounds(drawerForm.endWeek)
+    return start && end ? { start: start.start, end: end.end } : null
+  }
+  return DATE_RE.test(drawerForm.start) && DATE_RE.test(drawerForm.end)
+    ? { start: drawerForm.start, end: drawerForm.end }
+    : null
+})
+const ownerPickerOpen = ref(false)
+const ownerPicked = ref({ email: '', name: '' })
+const ownerQuery = computed(() => drawerForm.owner.trim())
+const ownerStakeholderMatches = computed(() => {
+  const query = ownerQuery.value.toLowerCase()
+  if (!query) return []
+  return ownerOptions.value
+    .filter((person) => person.email.includes(query) || person.name.toLowerCase().includes(query))
+    .slice(0, 8)
+})
+const ownerDirectoryMatches = computed(() => {
+  const known = new Set(ownerStakeholderMatches.value.map((person) => person.email))
+  return ownerSearch.results.value.filter((person) => !known.has(String(person.mail || '').toLowerCase()))
+})
+const onOwnerInput = () => {
+  ownerPickerOpen.value = true
+  ownerSearch.schedule(ownerQuery.value)
+}
+const selectOwner = (email, name) => {
+  const normalized = String(email || '').trim().toLowerCase()
+  drawerForm.owner = normalized
+  ownerPicked.value = { email: normalized, name: String(name || '').trim() }
+  ownerPickerOpen.value = false
+  ownerSearch.reset()
+}
+const resolveOwnerName = (email) => {
+  const person = ownerOptions.value.find((option) => option.email === email)
+  if (person) return person.name
+  if (ownerPicked.value.email === email && ownerPicked.value.name) return ownerPicked.value.name
+  const current = items.value[drawerItemId.value]?.owner
+  return current?.email === email ? current.name || null : null
+}
+const drawerOwnerName = computed(() => {
+  const email = drawerForm.owner.trim().toLowerCase()
+  const person = ownerOptions.value.find((option) => option.email === email)
+  if (person) return `${person.name}${person.title ? ` · ${person.title}` : ''}`
+  if (!email || !EMAIL_RE.test(email)) return ''
+  const name = resolveOwnerName(email)
+  return name ? `${name} · People directory` : 'Not found in Stakeholder Registration — saved as email only.'
+})
+
+const openDrawer = (itemId) => {
+  if (!leafIndex.value[itemId]) return
+  const item = items.value[itemId] || {}
+  const plan = clonePlan(item.plan)
+  drawerItemId.value = itemId
+  drawerForm.mode = 'date'
+  drawerForm.start = plan?.start || ''
+  drawerForm.end = plan?.end || ''
+  drawerForm.startWeek = plan ? isoWeekOf(plan.start) : ''
+  drawerForm.endWeek = plan ? isoWeekOf(plan.end) : ''
+  drawerForm.owner = item.owner?.email || ''
+  ownerPicked.value = { email: '', name: '' }
+  ownerPickerOpen.value = false
+  ownerSearch.reset()
+  drawerError.value = ''
+  drawerOpen.value = true
+}
+const closeDrawer = () => {
+  drawerOpen.value = false
+  ownerPickerOpen.value = false
+  ownerSearch.reset()
+}
+const clearDrawerPlan = () => {
+  drawerForm.start = ''
+  drawerForm.end = ''
+  drawerForm.startWeek = ''
+  drawerForm.endWeek = ''
+}
+const onMovePlan = ({ itemId, plan }) => {
+  if (!editMode.value || saving.value || !leafIndex.value[itemId]) return
+  const current = items.value[itemId]
+  if (!current?.plan || plansEqual(current.plan, plan)) return
+  items.value = { ...items.value, [itemId]: { ...current, plan } }
+  isDirty.value = true
+}
+const applyDrawer = () => {
+  if (!editMode.value || !drawerItemId.value) return
+  const hasPlanInput = drawerForm.mode === 'week'
+    ? drawerForm.startWeek || drawerForm.endWeek
+    : drawerForm.start || drawerForm.end
+  const plan = drawerPlan.value
+  if (hasPlanInput && !plan) {
+    drawerError.value = 'Select both a Planned Start and a Planned End.'
+    return
+  }
+  if (plan && plan.end < plan.start) {
+    drawerError.value = 'Planned End must be on or after Planned Start.'
+    return
+  }
+  const email = drawerForm.owner.trim().toLowerCase()
+  if (email && !EMAIL_RE.test(email)) {
+    drawerError.value = 'Responsible Owner must be a valid email address.'
+    return
+  }
+  const current = items.value[drawerItemId.value] || { comments: [] }
+  const owner = email ? { email, name: resolveOwnerName(email) } : null
+  if (plansEqual(current.plan, plan) && (current.owner?.email || '') === email
+      && (current.owner?.name || null) === (owner?.name || null)) {
+    closeDrawer()
+    return
+  }
+  items.value = { ...items.value, [drawerItemId.value]: { ...current, plan, owner } }
+  isDirty.value = true
+  closeDrawer()
+}
+
+// --- Comments history ---------------------------------------------------------
+
+const onViewComments = (itemId) => {
+  if (!itemId) return
+  historyDialogTaskName.value = leafLabel(itemId)
+  historyDialogComments.value = cloneComments(items.value[itemId]?.comments)
+  historyDialogCurrentPlan.value = clonePlan(items.value[itemId]?.plan)
+  historyDialogOpen.value = true
+}
+const closeHistoryDialog = () => {
+  historyDialogOpen.value = false
+  historyDialogTaskName.value = ''
+  historyDialogComments.value = []
+  historyDialogCurrentPlan.value = null
+}
+
+// --- Save -----------------------------------------------------------------------
+
+const getPlanChangesRequiringReason = () =>
+  Object.entries(items.value)
+    .map(([id, item]) => ({ id, fromPlan: clonePlan(savedItems.value[id]?.plan), toPlan: clonePlan(item.plan) }))
+    .filter((change) => change.fromPlan && !plansEqual(change.fromPlan, change.toPlan))
+    .map((change) => ({ taskId: change.id, taskName: leafLabel(change.id), fromPlan: change.fromPlan, toPlan: change.toPlan }))
+
+const draftCoversPlanChanges = (changes) =>
+  changes.every((change) => {
+    const entry = draftCommentsByTaskId.value[change.taskId]
+    return entry?.text && plansEqual(entry.fromPlan, change.fromPlan) && plansEqual(entry.toPlan, change.toPlan)
+  })
 
 const resetReasonDialog = ({ clearDrafts = false } = {}) => {
   reasonDialogOpen.value = false
@@ -755,10 +995,13 @@ const resetReasonDialog = ({ clearDrafts = false } = {}) => {
   reasonStepIndex.value = 0
   if (clearDrafts) draftCommentsByTaskId.value = {}
 }
+const cancelReasonDialog = () => resetReasonDialog({ clearDrafts: false })
 
-const cancelReasonDialog = () => {
-  // Keep typed drafts so a later Save can resume; discard only the open wizard.
-  resetReasonDialog({ clearDrafts: false })
+const draftTextFor = (change) => {
+  const draft = draftCommentsByTaskId.value[change?.taskId]
+  return draft && plansEqual(draft.fromPlan, change.fromPlan) && plansEqual(draft.toPlan, change.toPlan)
+    ? draft.text
+    : ''
 }
 
 const confirmReasonDialog = async () => {
@@ -773,7 +1016,6 @@ const confirmReasonDialog = async () => {
     resetReasonDialog({ clearDrafts: true })
     return
   }
-
   draftCommentsByTaskId.value = {
     ...draftCommentsByTaskId.value,
     [pending.taskId]: {
@@ -781,81 +1023,25 @@ const confirmReasonDialog = async () => {
       at: new Date().toISOString(),
       text: reason,
       updatedBy: currentUpdaterLabel(),
-      fromPlan: cloneRange(pending.fromPlan),
-      toPlan: cloneRange(pending.toPlan)
+      fromPlan: clonePlan(pending.fromPlan),
+      toPlan: clonePlan(pending.toPlan)
     }
   }
-
   const nextIndex = reasonStepIndex.value + 1
   if (nextIndex < pendingPlanChanges.value.length) {
     reasonStepIndex.value = nextIndex
-    const nextChange = pendingPlanChanges.value[nextIndex]
-    const existingDraft = draftCommentsByTaskId.value[nextChange?.taskId]
-    reasonText.value =
-      existingDraft &&
-      rangesEqual(existingDraft.fromPlan, nextChange.fromPlan) &&
-      rangesEqual(existingDraft.toPlan, nextChange.toPlan)
-        ? existingDraft.text
-        : ''
+    reasonText.value = draftTextFor(pendingPlanChanges.value[nextIndex])
     reasonError.value = ''
     return
   }
-
   resetReasonDialog({ clearDrafts: false })
   await persistGantt()
 }
 
-const onDuplicateTask = ({ id } = {}) => {
-  if (!id || !editMode.value) return
-  const index = tasks.value.findIndex((task) => task.id === id)
-  if (index < 0) return
-  const source = tasks.value[index]
-  if (source.phaseTracked || source.cohortTracked) return
-  const duplicated = {
-    id: makeTaskId(source.name),
-    name: source.name,
-    lifecycleStage: source.lifecycleStage,
-    plan: null,
-    actual: null,
-    actualStatus: null,
-    comments: []
-  }
-  const next = [...tasks.value]
-  next.splice(index + 1, 0, duplicated)
-  tasks.value = next
-  isDirty.value = true
-}
-
-const onViewComments = ({ id } = {}) => {
-  if (!id) return
-  const task = tasks.value.find((row) => row.id === id)
-  if (!task) return
-  historyDialogTaskName.value = task.name || 'Stage'
-  historyDialogComments.value = cloneComments(task.comments)
-  historyDialogCurrentPlan.value = cloneRange(task.plan)
-  historyDialogOpen.value = true
-}
-
-const closeHistoryDialog = () => {
-  historyDialogOpen.value = false
-  historyDialogTaskName.value = ''
-  historyDialogComments.value = []
-  historyDialogCurrentPlan.value = null
-}
-
-const onRemoveTask = ({ id } = {}) => {
-  if (!id || !editMode.value) return
-  if (tasks.value.length <= 1) return
-  const task = tasks.value.find((row) => row.id === id)
-  if (task?.phaseTracked || task?.cohortTracked) return
-  tasks.value = tasks.value.filter((task) => task.id !== id)
-  isDirty.value = true
-}
-
-const resetToTemplate = () => {
-  if (!editMode.value) return
-  tasks.value = cloneTasks(templateTasks.value.length ? templateTasks.value : projectGanttFixture.tasks)
-  isDirty.value = true
+const discardChanges = () => {
+  items.value = cloneItems(savedItems.value)
+  draftCommentsByTaskId.value = {}
+  isDirty.value = false
 }
 
 const openResultDialog = ({ heading, message, isError = false }) => {
@@ -864,7 +1050,6 @@ const openResultDialog = ({ heading, message, isError = false }) => {
   resultDialogIsError.value = isError
   resultDialogOpen.value = true
 }
-
 const closeResultDialog = () => {
   resultDialogOpen.value = false
 }
@@ -877,16 +1062,16 @@ const loadAll = async () => {
   resultDialogOpen.value = false
   resetReasonDialog({ clearDrafts: true })
   closeHistoryDialog()
+  closeDrawer()
   project.value = null
   isDirty.value = false
   resourcesReady.value = false
   cohortNames.value = []
   selectedCohorts.value = null
-  tasks.value = cloneTasks(projectGanttFixture.tasks)
-  templateTasks.value = cloneTasks(projectGanttFixture.tasks)
-  barTypes.value = [...projectGanttBarTypes]
+  tree.value = { stages: [], ownerOptions: [] }
+  items.value = {}
+  savedItems.value = {}
   savedAt.value = null
-  lastSavedTasks.value = []
 
   try {
     const [projectRes, ganttRes] = await Promise.all([
@@ -908,46 +1093,33 @@ const loadAll = async () => {
 }
 
 const refreshPhaseStatus = async () => {
-  if (
-    loading.value ||
-    saving.value ||
-    refreshing.value ||
-    !route.params.id
-  ) return
+  if (loading.value || saving.value || refreshing.value || !route.params.id) return
   const projectId = route.params.id
   refreshing.value = true
   try {
-    const { data } = await axios.get(
-      `/api/migration-dashboard/projects/${projectId}/gantt/`
-    )
+    const { data } = await axios.get(`/api/migration-dashboard/projects/${projectId}/gantt/`)
     if (projectId !== route.params.id) return
     if (isDirty.value) {
-      const currentById = new Map(tasks.value.map((task) => [task.id, task]))
-      const latestTasks = cloneTasks(Array.isArray(data?.tasks) ? data.tasks : [])
-      const latestIds = new Set(latestTasks.map((task) => task.id))
-      tasks.value = latestTasks.map((latest) => {
-        const current = currentById.get(latest.id)
-        return current
-          ? { ...latest, plan: cloneRange(current.plan), comments: cloneComments(current.comments) }
-          : latest
-      })
-      draftCommentsByTaskId.value = Object.fromEntries(
-        Object.entries(draftCommentsByTaskId.value).filter(([id]) => latestIds.has(id))
-      )
-      if (Array.isArray(data?.template_tasks)) {
-        templateTasks.value = cloneTasks(data.template_tasks)
-      }
+      // Refresh statuses and Actual dates but keep unsaved Plan/Owner edits.
+      const edits = items.value
       resourcesReady.value = data?.resources_ready === true
-      savedAt.value = data?.updated_at || savedAt.value
       updateCohortOptions(data?.cohort_names)
+      tree.value = data?.milestoneTree || tree.value
+      const latest = itemsFromTree(tree.value.stages)
+      items.value = Object.fromEntries(
+        Object.entries(latest).map(([id, item]) => [id, edits[id] ? { ...item, plan: edits[id].plan, owner: edits[id].owner } : item])
+      )
+      savedItems.value = latest
+      draftCommentsByTaskId.value = Object.fromEntries(
+        Object.entries(draftCommentsByTaskId.value).filter(([id]) => id in latest)
+      )
     } else {
       applyGanttPayload(data || {}, project.value)
     }
     refreshError.value = ''
   } catch (error) {
     if (projectId === route.params.id) {
-      refreshError.value =
-        error?.response?.data?.error ?? 'Unable to refresh current phase statuses.'
+      refreshError.value = error?.response?.data?.error ?? 'Unable to refresh milestone status.'
     }
   } finally {
     refreshing.value = false
@@ -958,19 +1130,26 @@ const persistGantt = async () => {
   if (saving.value || loading.value || !editMode.value) return
   saving.value = true
   try {
-    const payload = {
-      tasks: serializeTasksForSave(tasks.value, draftCommentsByTaskId.value)
-    }
+    const milestones = Object.fromEntries(
+      Object.entries(items.value).map(([id, item]) => {
+        const draft = draftCommentsByTaskId.value[id]
+        return [id, {
+          plan: clonePlan(item.plan),
+          owner: cloneOwner(item.owner),
+          comments: [...cloneComments(item.comments), ...(draft ? cloneComments([draft]) : [])]
+        }]
+      })
+    )
     const { data } = await session.write('put',
       `/api/migration-dashboard/projects/${route.params.id}/gantt/`,
-      payload
+      { milestones }
     )
     applyGanttPayload(data || {})
     draftCommentsByTaskId.value = {}
     isDirty.value = false
     openResultDialog({
       heading: 'Saved',
-      message: `Gantt saved (${tasks.value.length} stages). Refresh will keep your changes.`,
+      message: `Gantt saved (${Object.keys(items.value).length} milestones).`,
       isError: false
     })
   } catch (error) {
@@ -984,41 +1163,28 @@ const persistGantt = async () => {
   }
 }
 
-const openCommentDialogForChanges = (changes) => {
-  pendingPlanChanges.value = changes
-  reasonStepIndex.value = 0
-  const first = changes[0]
-  const existingDraft = draftCommentsByTaskId.value[first?.taskId]
-  reasonText.value =
-    existingDraft &&
-    rangesEqual(existingDraft.fromPlan, first.fromPlan) &&
-    rangesEqual(existingDraft.toPlan, first.toPlan)
-      ? existingDraft.text
-      : ''
-  reasonError.value = ''
-  reasonDialogOpen.value = true
-}
-
 const saveGantt = async () => {
   if (!resourcesReady.value || !editMode.value || saving.value || loading.value || reasonDialogOpen.value) return
-
   const changes = getPlanChangesRequiringReason()
-  if (changes.length) {
-    if (draftCoversPlanChanges(changes)) {
-      await persistGantt()
-      return
-    }
-    openCommentDialogForChanges(changes)
+  if (changes.length && !draftCoversPlanChanges(changes)) {
+    pendingPlanChanges.value = changes
+    reasonStepIndex.value = 0
+    reasonText.value = draftTextFor(changes[0])
+    reasonError.value = ''
+    reasonDialogOpen.value = true
     return
   }
-
-  draftCommentsByTaskId.value = {}
+  if (!changes.length) draftCommentsByTaskId.value = {}
   await persistGantt()
 }
 
 const pending = computed(() => loading.value || saving.value || refreshing.value)
 useUnsavedChanges(isDirty, pending)
 const session = useArtefactEditSession('gantt', { reload: loadAll, dirty: isDirty, pending, eligible: () => resourcesReady.value })
+const ownerSearch = useDirectorySearch(
+  computed(() => `/api/migration-dashboard/projects/${encodeURIComponent(route.params.id)}/gantt/people/`),
+  { headers: () => ({ 'X-Project-Edit-Token': session.token.value }) },
+)
 const editMode = computed(() => session.canEdit.value && resourcesReady.value)
 onMounted(loadAll)
 watch(() => route.params.id, loadAll)
@@ -1123,6 +1289,18 @@ watch(() => route.params.id, loadAll)
 
 .gantt-notes li + li {
   margin-top: 4px;
+}
+
+.gantt-notes p {
+  margin: 0;
+  color: #64748b;
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.gantt-tabs {
+  display: block;
+  margin: 4px 0 16px;
 }
 
 .result-dialog {
@@ -1603,5 +1781,171 @@ watch(() => route.params.id, loadAll)
     opacity: 1;
     transform: translateY(0);
   }
+}
+.milestone-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 14px;
+}
+
+.milestone-drawer__path {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.milestone-drawer__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: #334155;
+}
+
+.milestone-drawer__badge {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.milestone-drawer__badge--not_started { background: #f1f5f9; color: #475569; }
+.milestone-drawer__badge--in_progress { background: #fef3c7; color: #92400e; }
+.milestone-drawer__badge--completed { background: #dcfce7; color: #166534; }
+
+.milestone-drawer__hint {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12px;
+}
+
+.milestone-drawer__group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.milestone-drawer__group legend {
+  padding: 0 4px;
+  font-weight: 700;
+}
+
+.owner-picker {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+}
+
+.owner-picker__label {
+  margin: 0;
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.owner-picker__status {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.owner-picker__status--error {
+  color: #b45309;
+}
+
+.owner-picker__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.owner-picker__option:hover {
+  background: #eff6ff;
+}
+
+.owner-picker__option span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.milestone-drawer__mode {
+  display: flex;
+  gap: 16px;
+}
+
+.milestone-drawer__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.milestone-drawer__row label,
+.milestone-drawer__full {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.milestone-drawer__row input,
+.milestone-drawer__row select,
+.milestone-drawer__full input {
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.milestone-drawer__preview {
+  margin: 0;
+  color: #0b5fa5;
+  font-size: 12px;
+}
+
+.milestone-drawer__error {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.milestone-drawer__link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #0077b8;
+  font: inherit;
+  cursor: pointer;
+}
+
+.milestone-drawer__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>
