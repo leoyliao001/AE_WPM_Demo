@@ -11,16 +11,19 @@
             <p class="bc-page-subtitle">Review project details, scope and financial value — then submit your business case for approval.</p>
             <p class="bc-project-identity">{{ record.projectName }} <span>{{ record.migrationRequestId }}</span></p>
           </div>
-          <div class="bc-actions bc-no-print">
-            <details class="bc-more-actions">
-              <summary>More actions</summary>
-              <div><mc-button appearance="neutral" variant="plain" fit="small" label="Reload latest" :disabled="blocked" @click="reload" />
-                <mc-button appearance="neutral" variant="plain" fit="small" label="Print / Save PDF" :disabled="blocked" @click="printPage" />
-                <mc-button appearance="neutral" variant="plain" fit="small" label="Save / refresh sources" :disabled="!editable || blocked" @click="persist('refresh')" /></div>
-            </details>
-            <mc-button appearance="neutral" variant="outlined" fit="medium" label="Save draft" :loading="pending" :disabled="!editable || blocked" @click="persist('save')" />
-            <mc-button appearance="primary" fit="medium" label="Complete / submit" :disabled="!record.canSubmit || !editable || blocked || dirty || record.reviewRequired || record.sourceChanged" @click="persist('submit')" />
-            <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="medium" label="Unlock" :disabled="blocked || !leaseCanEdit" @click="showUnlock = !showUnlock" />
+          <div class="bc-actions bc-no-print compact-actions">
+            <ProjectEditSessionBar :session="session" inline />
+            <mc-button appearance="neutral" variant="outlined" fit="small" label="Save draft" :loading="pending" :disabled="!editable || blocked" @click="persist('save')" />
+            <mc-button appearance="primary" fit="small" label="Complete / submit" :disabled="!record.canSubmit || !editable || blocked || dirty || record.reviewRequired || record.sourceChanged" @click="persist('submit')" />
+            <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="blocked || !leaseCanEdit" @click="showUnlock = !showUnlock" />
+            <mc-menu position="bottom-right">
+              <mc-button slot="trigger" class="icon-only" appearance="neutral" variant="plain" fit="small" icon="ellipsis-vertical" hiddenlabel label="More actions" title="More actions" />
+              <mc-list>
+                <mc-list-item label="Reload latest" :disabled="blocked" @click="reload" />
+                <mc-list-item label="Print / Save PDF" :disabled="blocked" @click="printPage" />
+                <mc-list-item label="Save / refresh sources" :disabled="!editable || blocked" @click="persist('refresh')" />
+              </mc-list>
+            </mc-menu>
           </div>
         </div>
         <div class="bc-hero-meta">
@@ -30,7 +33,6 @@
           <span aria-live="polite">Revision {{ record.revision }} · {{ dirty ? 'Unsaved changes' : record.saved ? 'Saved' : 'Not yet saved' }}</span>
           <span v-if="record.updatedAt" class="bc-updated">Updated {{ date(record.updatedAt) }} · {{ record.updatedBy || '—' }}</span>
         </div>
-        <ProjectEditSessionBar :session="session" />
         <form v-if="record.canUnlock && showUnlock" class="bc-no-print" @submit.prevent="unlock">
           <p class="bc-note">Unlocking resets the current approval. Previous decisions remain in the history.</p>
           <label>Unlock reason<textarea v-model="unlockReason" :disabled="blocked || !leaseCanEdit" required rows="2" /></label>
@@ -196,6 +198,9 @@ import { useDirectorySearch } from '../composables/useDirectorySearch.js'
 import { canAccessAttributesTable, fetchMyAttributesAccess } from '../utils/attributesAccess.js'
 import '../styles/businessCase.css'
 import '@maersk-global/mds-components-core/mc-button'
+import '@maersk-global/mds-components-core/mc-menu'
+import '@maersk-global/mds-components-core/mc-list'
+import '@maersk-global/mds-components-core/mc-list-item'
 import '@maersk-global/mds-components-core/mc-tag'
 import '@maersk-global/mds-components-core/mc-notification'
 import '@maersk-global/mds-components-core/mc-multi-select'

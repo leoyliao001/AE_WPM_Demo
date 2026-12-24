@@ -5,11 +5,11 @@
       <div v-if="error" class="pa-feedback pa-feedback--error" role="alert">{{ error }} <button v-if="!record" class="pa-text-button" @click="load">Retry</button></div>
       <div v-if="success" class="pa-feedback pa-feedback--success" role="status">{{ success }}</div>
       <template v-if="record && !loading">
-        <ProjectEditSessionBar :session="session" />
         <header class="pa-hero">
           <div class="pa-heading">
             <div><p class="pa-eyebrow">Initiate / Operational readiness</p><h1>Access &amp; Enablement</h1><span class="pa-status" :class="`pa-status--${record.status}`">{{ record.status.replaceAll('_', ' ') }}</span></div>
-            <div class="pa-actions">
+            <div class="pa-actions compact-actions">
+              <ProjectEditSessionBar :session="session" inline />
               <mc-button appearance="neutral" variant="outlined" label="Export" :disabled="!!busy" @click="exportData" />
               <mc-button v-if="!record.frozen" appearance="neutral" variant="outlined" label="Save draft" :disabled="!editable || (!record.permissions.edit && !record.permissions.it)" @click="save()" />
               <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Submit for confirmation" :disabled="!editable || !ready" @click="save('submit')" />

@@ -6,13 +6,13 @@
         <router-link v-if="report" class="dashboard-return" aria-current-value="false" to="/migration-dashboard">&larr; Migration Dashboard</router-link>
         <p v-else>WPM PULSE / LEADERSHIP HUB</p>
         <h1>{{ report?.label || 'Migration Dashboard' }}</h1>
-        <div v-if="!report">Portfolio delivery, project health and executive reporting in one place.</div>
+        <div v-if="!report">Track portfolio delivery, check project health and review business cases.</div>
       </header>
 
       <div class="leadership-content">
-        <nav v-if="!report" class="report-cards" aria-label="Dashboard reports">
-          <router-link v-for="item in reports" :key="item.id" class="leadership-panel report-card" aria-current-value="false"
-            :to="{ name: 'MigrationDashboard', query: { report: item.id } }">
+        <nav v-if="!report" class="report-cards" aria-label="Reports and approvals">
+          <router-link v-for="item in cards" :key="item.id" class="leadership-panel report-card" aria-current-value="false"
+            :to="item.route || { name: 'MigrationDashboard', query: { report: item.id } }">
             <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor"
               stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path :d="item.icon" />
@@ -21,7 +21,7 @@
             <p>{{ item.description }}</p>
             <span class="report-action">
               <span v-if="item.id === 'executive'" class="status-pill">Coming soon</span>
-              <span v-else>Open report</span>
+              <span v-else>{{ item.route ? 'Open approvals' : 'Open report' }}</span>
               <span aria-hidden="true">&rarr;</span>
             </span>
           </router-link>
@@ -58,6 +58,19 @@ const reports = [
   {
     id: 'executive', label: 'Executive Overview', icon: 'M3 4h18v16H3zM3 10h18M11 10v10',
     description: 'Consolidated portfolio reporting for leadership decisions.'
+  }
+]
+const cards = [
+  ...reports,
+  {
+    id: 'elt', label: 'ELT Approval', route: '/approval-cycle/elt',
+    icon: 'M5 3h10l4 4v14H5zM14 3v5h5M8 14l3 3 5-6',
+    description: 'Review business cases awaiting ELT approval and see past decisions.'
+  },
+  {
+    id: 'gsc-head-1', label: 'GSC Head-1 Approval', route: '/approval-cycle/gsc-head-1',
+    icon: 'M12 2l9 4v6c0 5-5 8-9 10-4-2-9-5-9-10V6zM8 12l3 3 5-6',
+    description: 'Review business cases awaiting GSC Head-1 approval and see past decisions.'
   }
 ]
 const report = computed(() => reports.find(item => item.id === route.query.report))

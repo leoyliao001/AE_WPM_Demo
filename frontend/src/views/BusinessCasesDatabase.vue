@@ -14,8 +14,7 @@
     <p v-if="success" class="bc-success" role="status">{{ success }}</p>
     <p v-if="blocked" role="status">Working…</p>
     <form v-if="record" class="bc-editor" aria-labelledby="bc-record-title" @submit.prevent="saveRecord('save')">
-      <ProjectEditSessionBar :session="session" />
-      <h2 id="bc-record-title">{{ record.saved ? 'Edit' : 'Create' }} Business Case record</h2>
+      <div class="editor-title-row"><h2 id="bc-record-title">{{ record.saved ? 'Edit' : 'Create' }} Business Case record</h2><ProjectEditSessionBar :session="session" inline /></div>
       <p><strong>{{ record.migrationRequestId }} · {{ record.projectName }}</strong> · Revision {{ record.revision }} · {{ record.status }}</p>
       <p class="bc-note">This is an inline database editor, not the presentation page. Only Business Case-owned narrative and financial inputs are edited here. Maintain Intake, Scope and Cost Rates in their source databases.</p>
       <p v-if="record.sourceChanged || record.reviewRequired" class="bc-warning">

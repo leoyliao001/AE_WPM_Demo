@@ -306,6 +306,8 @@ def _sync_group_cohort(source, target):
         "weeks": source["weeks"],
         "setupSubmitted": source["setupSubmitted"],
         "setupLocked": source["setupLocked"],
+        "setupSubmittedAt": source.get("setupSubmittedAt", ""),
+        "setupSubmittedBy": source.get("setupSubmittedBy", ""),
         "kpis": copy.deepcopy(source["kpis"]),
     }
 
@@ -476,6 +478,9 @@ def _validate_weekly(kpis, current_kpis, weeks):
         values = raw.get("weeklyValues")
         if not isinstance(values, list) or len(values) != weeks:
             raise ValueError("Each KPI must contain a result for every week.")
+        if current.get("hypercareClosedAt"):
+            result.append(current)
+            continue
         clean_values = []
         for week_index, value in enumerate(values):
             if value in (None, ""):
@@ -520,15 +525,15 @@ def baseline_kpis(request, project_id):
         return Response(_response(project, record, permissions))
 
     action = str(request.data.get("action") or "")
-    if action not in {"setup", "details", "unlock", "weekly", "extend", "mode", "group", "delete_group", "country"}:
+    if action not in {"setup", "details", "unlock", "weekly", "extend", "mode", "group", "delete_group", "country", "close_hypercare", "reopen_hypercare"}:
         return Response({"error": "Choose a valid Baseline & KPI save action."}, status=400)
     if action in {"setup", "details", "country"} and not permissions["setup"]:
         return Response({"error": "Only the assigned Area POC, Area SME, Migration Manager, or Super Admin can save KPI setup."}, status=403)
-    if action == "unlock" and not permissions["unlock"]:
+    if action in {"unlock", "reopen_hypercare"} and not permissions["unlock"]:
         return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock KPI setup."}, status=403)
     if action in {"mode", "group", "delete_group"} and not permissions["unlock"]:
         return Response({"error": "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."}, status=403)
-    if action in {"weekly", "extend"} and not permissions["weekly"]:
+    if action in {"weekly", "extend", "close_hypercare"} and not permissions["weekly"]:
         return Response({"error": "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."}, status=403)
 
     try:
@@ -543,11 +548,11 @@ def baseline_kpis(request, project_id):
         permissions = _permissions(project, email)
         if action in {"setup", "details", "country"} and not permissions["setup"]:
             return Response({"error": "Only the assigned Area POC, Area SME, Migration Manager, or Super Admin can save KPI setup."}, status=403)
-        if action == "unlock" and not permissions["unlock"]:
+        if action in {"unlock", "reopen_hypercare"} and not permissions["unlock"]:
             return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock KPI setup."}, status=403)
         if action in {"mode", "group", "delete_group"} and not permissions["unlock"]:
             return Response({"error": "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."}, status=403)
-        if action in {"weekly", "extend"} and not permissions["weekly"]:
+        if action in {"weekly", "extend", "close_hypercare"} and not permissions["weekly"]:
             return Response({"error": "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."}, status=403)
         lease = ProjectPageEditLease.objects.filter(project=project, page="baseline-kpis").first()
         if not edit_leases.verify(lease, email, request.data.get("editToken")):
@@ -567,7 +572,7 @@ def baseline_kpis(request, project_id):
         mode = "group" if old_state.get("mode") == "group" else "individual"
         groups = _groups(old_state, cohort_names)
 
-        if mode == "group" and action in {"setup", "details", "unlock", "weekly", "extend"}:
+        if mode == "group" and action in {"setup", "details", "unlock", "weekly", "extend", "close_hypercare", "reopen_hypercare"}:
             item = request.data.get("cohort")
             name = (
                 str(item.get("name") or "").strip()
@@ -686,12 +691,17 @@ def baseline_kpis(request, project_id):
                 for kpi in kpis:
                     old_kpi = old_kpis.get(kpi["id"], {})
                     kpi["weeklyValues"] = old_kpi.get("weeklyValues", [None] * weeks)
+                    for key in ("hypercareClosedAt", "hypercareClosedBy"):
+                        if old_kpi.get(key):
+                            kpi[key] = old_kpi[key]
                 stored_cohorts[name] = {
                     **existing,
                     "countries": normalized_countries,
                     "startDate": start_date or existing["startDate"],
                     "setupSubmitted": True,
                     "setupLocked": True,
+                    "setupSubmittedAt": timezone.now().isoformat(),
+                    "setupSubmittedBy": email,
                     "kpis": kpis,
                 }
 
@@ -772,6 +782,8 @@ def baseline_kpis(request, project_id):
                 existing = _cohort_data(name, stored_cohorts.get(name), project.target_start_date)
                 if not existing["setupSubmitted"]:
                     raise ValueError("Save the KPI setup before extending Hypercare.")
+                if existing["kpis"] and all(kpi.get("hypercareClosedAt") for kpi in existing["kpis"]):
+                    raise ValueError("Hypercare is closed for every KPI. Reopen a KPI before extending Hypercare.")
                 reason = str(request.data.get("reason") or "").strip()
                 if not reason:
                     raise ValueError("An extension reason is required.")
@@ -792,7 +804,41 @@ def baseline_kpis(request, project_id):
                 })
                 stored_cohorts[name] = existing
 
-            if mode == "group" and action in {"setup", "details", "unlock", "weekly", "extend"}:
+            elif action in {"close_hypercare", "reopen_hypercare"}:
+                name = str(request.data.get("cohortName") or "").strip()
+                if name not in cohort_names:
+                    raise ValueError("The selected Cohort no longer exists in Resources.")
+                existing = _cohort_data(name, stored_cohorts.get(name), project.target_start_date)
+                if not existing["setupSubmitted"]:
+                    raise ValueError("Save the KPI setup before closing Hypercare.")
+                kpi_id = str(request.data.get("kpiId") or "")
+                kpi = next((item for item in existing["kpis"] if item.get("id") == kpi_id), None)
+                if not kpi:
+                    raise ValueError("Reload the page; the KPI rows changed.")
+                history = existing.get("hypercareHistory") if isinstance(existing.get("hypercareHistory"), list) else []
+                reason = ""
+                if action == "close_hypercare":
+                    if kpi.get("hypercareClosedAt"):
+                        raise ValueError("Hypercare is already closed for this KPI.")
+                    kpi.update({"hypercareClosedAt": timezone.now().isoformat(), "hypercareClosedBy": email})
+                else:
+                    if not kpi.get("hypercareClosedAt"):
+                        raise ValueError("Hypercare is not closed for this KPI.")
+                    reason = str(request.data.get("reason") or "").strip()
+                    if not reason:
+                        raise ValueError("A reopen reason is required.")
+                    if len(reason) > MAX_SETUP_UNLOCK_REASON_LENGTH:
+                        raise ValueError("The reopen reason is too long.")
+                    kpi.pop("hypercareClosedAt", None)
+                    kpi.pop("hypercareClosedBy", None)
+                history.append({
+                    "action": action, "kpiId": kpi_id, "reason": reason,
+                    "at": timezone.now().isoformat(), "by": email,
+                })
+                existing["hypercareHistory"] = history
+                stored_cohorts[name] = existing
+
+            if mode == "group" and action in {"setup", "details", "unlock", "weekly", "extend", "close_hypercare", "reopen_hypercare"}:
                 group = next((group for group in groups if name in group["members"]), None)
                 if group:
                     source = stored_cohorts[name]

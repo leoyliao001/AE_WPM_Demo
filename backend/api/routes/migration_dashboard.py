@@ -34,7 +34,7 @@ from api.views.migration_dashboard import (
     project_detail,
     submit_business_case,
 )
-from api.views.project_gantt import project_gantt
+from api.views.project_gantt import project_gantt, project_gantt_milestone_completion, project_gantt_people
 from api.views.project_charter import (
     get_project_charter,
     save_project_charter,
@@ -80,6 +80,7 @@ urlpatterns = [
     path("projects/<int:project_id>/baseline-kpis/", baseline_kpis, name="baseline-kpis"),
     path("projects/<int:project_id>/edit-lease/<str:page>/", project_page_edit_lease, name="project-page-edit-lease"),
     path("projects/<int:project_id>/learning-capability/evidence/", download_learning_evidence, name="learning-capability-evidence"),
+    path("projects/<int:project_id>/learning-capability/attachments/<uuid:attachment_id>/", download_learning_evidence, name="learning-capability-attachment"),
     path("projects/<int:project_id>/lessons-learnt/", lessons_learnt, name="lessons-learnt"),
     path("projects/<int:project_id>/opportunity-assessment/catalogue-requests/", submit_fpo_catalogue_request, name="fpo-catalogue-request-submit"),
     path("projects/<int:project_id>/opportunity-assessment/catalogue-requests/<int:request_id>/acknowledge/", acknowledge_fpo_catalogue_request, name="fpo-catalogue-request-acknowledge"),
@@ -172,6 +173,16 @@ urlpatterns = [
         "projects/<int:project_id>/gantt/",
         project_gantt,
         name="project-gantt",
+    ),
+    path(
+        "projects/<int:project_id>/gantt/people/",
+        project_gantt_people,
+        name="project-gantt-people",
+    ),
+    path(
+        "projects/<int:project_id>/gantt/milestones/<str:milestone_id>/completion/",
+        project_gantt_milestone_completion,
+        name="project-gantt-milestone-completion",
     ),
     path(
         "projects/<int:project_id>/opportunity-assessment/",

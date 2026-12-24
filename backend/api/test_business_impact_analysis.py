@@ -114,7 +114,14 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.post().status_code, 403)
 
     def test_complete_workflow_freeze_role_identity_and_signoff(self):
+        from api.services.gantt_derived import derived_states
+
+        def gantt():
+            states = derived_states(self.project, [])
+            return states["safety-area-questionnaire"]["complete"], states["safety-bcp-signoff"]["complete"]
+
         data = self.submitted()
+        self.assertEqual(gantt(), (True, False))
         self.assertEqual(data["questionnaires"][0]["progress"]["answered"], 10)
         self.assertEqual(data["questionnaires"][0]["status"], "submitted")
         self.assertEqual(self.post().status_code, 409)
@@ -124,6 +131,7 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         self.assertEqual(self.post("sign_off").status_code, 400)
         self.reviews()
+        self.assertEqual(gantt(), (True, True))
         self.client.credentials(HTTP_X_USER_EMAIL="execution@example.com")
         response = self.post("sign_off")
         self.assertEqual(response.status_code, 200, response.data)
@@ -139,6 +147,7 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         self.assertEqual(reopened.status_code, 200)
         self.assertEqual(reopened.data["questionnaires"][0]["reviews"], {})
         self.assertEqual(reopened.data["questionnaires"][0]["status"], "draft")
+        self.assertEqual(gantt(), (False, False))
         self.assertEqual(reopened.data["auditLog"][-1]["reason"], "Update service window")
         self.assertEqual(len(reopened.data["auditLog"][-1]["old"]["questionnaires"]["intake-scope"]["reviews"]), 4)
 

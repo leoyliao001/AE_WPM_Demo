@@ -1,6 +1,6 @@
 <template>
   <section class="oa-page">
-    <ProjectEditSessionBar v-if="documentSource" :session="session" />
+    <div v-if="documentSource" class="oa-session-row"><ProjectEditSessionBar :session="session" inline /></div>
     <div v-if="loading || saving" class="oa-status" role="status">{{ saving ? 'Saving assessment…' : 'Loading opportunity assessment…' }}</div>
     <div v-if="lockFeedback" class="oa-error" role="alert">{{ lockFeedback }}</div>
     <div v-if="error" class="oa-error" role="alert">

@@ -32,7 +32,6 @@
       />
 
       <template v-if="record && !loading">
-        <ProjectEditSessionBar :session="session" />
         <header class="page-hero">
           <div class="hero-row">
             <div>
@@ -46,7 +45,8 @@
                 <span v-if="dirty">Unsaved changes</span>
               </p>
             </div>
-            <div class="toolbar">
+            <div class="toolbar compact-actions">
+              <ProjectEditSessionBar :session="session" inline />
               <mc-button appearance="neutral" variant="outlined" fit="small" label="Export" :disabled="Boolean(busy)" @click="exportCsv" />
               <mc-button
                 v-if="!record.locked"
@@ -822,7 +822,7 @@ h1 { margin: 0 0 8px; font-size: 27px; letter-spacing: -.3px; }
 .project-meta { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 7px 0 0; color: var(--muted); font-size: 11px; }
 .project-meta strong { color: #35445a; }
 .project-meta span + span { padding-left: 12px; border-left: 1px solid var(--line); }
-.toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.toolbar { justify-content: flex-end; }
 .warning-banner { display: flex; align-items: center; gap: 10px; margin: 10px 0; padding: 11px 14px; border: 1px solid #f1c979; border-left: 4px solid #f39427; border-radius: 7px; background: #fff5e3; color: #905506; font-size: 12px; line-height: 1.5; }
 .warning-icon, .warning-count { display: grid; flex: 0 0 20px; width: 20px; height: 20px; place-items: center; border-radius: 50%; background: #f39427; color: #fff; font-weight: 700; }
 .warning-count { margin-left: auto; }

@@ -124,6 +124,36 @@ class LearningCapabilityTests(TestCase):
                 self.assertEqual(download.status_code, 200)
                 self.assertEqual(b"".join(download.streaming_content), b"evidence bytes")
 
+    def test_shared_attachments_survive_plan_saves_and_download_independently(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            payload = {"state": json.dumps(self.state()), "revision": 0, "editToken": token}
+            payload["attachments"] = [SimpleUploadedFile("plan.pdf", body) for body in (b"one", b"two")]
+            saved = self.client.put(self.url, payload, format="multipart")
+            self.assertEqual(saved.status_code, 200, saved.data)
+            self.assertIsNone(saved.data["evidence"])
+            self.assertEqual(len(saved.data["attachments"]), 2)
+            updated = self.client.put(self.url, {"state": self.state(), "revision": 1, "editToken": token}, format="json")
+            self.assertEqual(updated.status_code, 200)
+            self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+            files = self.client.get(self.url).data["attachments"]
+            self.assertEqual(files, saved.data["attachments"])
+            for file, body in zip(files, (b"one", b"two")):
+                response = self.client.get(file["url"])
+                self.assertEqual(b"".join(response.streaming_content), body)
+            self.client.credentials(HTTP_X_USER_EMAIL="unassigned@example.com")
+            self.assertEqual(self.client.get(files[0]["url"]).status_code, 403)
+
+    def test_invalid_attachment_rejects_entire_batch(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        result = self.client.put(self.url, {
+            "state": json.dumps(self.state()), "revision": 0, "editToken": self.acquire(),
+            "attachments": [SimpleUploadedFile("a.pdf", b"a"), SimpleUploadedFile("b.exe", b"b")],
+        }, format="multipart")
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(LearningCapabilityRecord.objects.exists())
+
     def test_invalid_learning_state_is_rejected(self):
         self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
         response = self.client.put(
@@ -184,3 +214,95 @@ class LearningCapabilityTests(TestCase):
         self.assertEqual((audit.page, audit.actor_email, audit.previous_owner_email, audit.reason),
                          ("learning-capability", "admin@example.com", "manager@example.com", "Resolve conflict"))
         self.assertEqual(self.client.post(self.lease_url, {"action": "heartbeat", "token": token}, format="json").status_code, 409)
+    def test_cohort_plan_completion_per_tab_feeds_gantt_and_locks_cohort(self):
+        from api.models import ProjectMilestoneCompletion, ProjectResources
+        from api.services.gantt_derived import derived_states
+
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"id": "r1", "cohort": "Wave 1"}, {"id": "r2", "cohort": "Wave 2"},
+        ])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        incomplete = {**self.state(), "plans": {"Wave 1": {"start": "2026-01-01", "fdays": "", "trainer": "T"}}}
+        self.assertEqual(self.client.put(self.url, {"revision": 0, "state": incomplete, "editToken": token}, format="json").status_code, 200)
+        blocked = self.client.put(self.url, {"action": "complete_cohort", "tab": "foundation", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("Foundational (days)", blocked.data["error"])
+
+        self.assertEqual(self.client.put(self.url, {"revision": 1, "state": self.state(), "editToken": token}, format="json").status_code, 200)
+        done = self.client.put(self.url, {"action": "complete_cohort", "tab": "foundation", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(done.data["completion"]["foundation"]["Wave 1"]["by"], "manager@example.com")
+        self.assertEqual(done.data["completion"]["area"], {})
+
+        states = derived_states(self.project, ["Wave 1", "Wave 2"])
+        self.assertTrue(states["kt-gsc-training-plan::Wave 1"]["complete"])
+        self.assertFalse(states["kt-gsc-training-plan::Wave 2"]["complete"])
+        self.assertFalse(states["kt-area-transfer-plan::Wave 1"]["complete"])
+
+        changed = {**self.state(), "plans": {"Wave 1": {"start": "2027-01-01", "fdays": "9", "trainer": "Other"}}}
+        saved = self.client.put(self.url, {"revision": done.data["revision"], "state": changed, "editToken": token}, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(saved.data["state"]["plans"]["Wave 1"]["trainer"], "Trainer")
+
+        area = self.client.put(self.url, {"action": "complete_cohort", "tab": "area", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(area.status_code, 200, area.data)
+        no_reason = self.client.put(self.url, {"action": "reopen_cohort", "tab": "foundation", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(no_reason.status_code, 400)
+        reopened = self.client.put(self.url, {"action": "reopen_cohort", "tab": "foundation", "cohort": "Wave 1", "reason": "Trainer changed", "editToken": token}, format="json")
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertNotIn("Wave 1", reopened.data["completion"]["foundation"])
+        self.assertIn("Wave 1", reopened.data["completion"]["area"])
+        self.assertEqual(reopened.data["completionHistory"][-1]["reason"], "Trainer changed")
+        self.assertNotIn("_completionHistory", reopened.data["state"])
+        self.assertFalse(ProjectMilestoneCompletion.objects.filter(milestone_id="kt-gsc-training-plan").exists())
+
+    def test_training_scores_complete_per_cohort_and_score_type(self):
+        from api.models import ProjectResources
+        from api.services.gantt_derived import derived_states
+
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"id": "r1", "cohort": "Wave 1"}, {"id": "r2", "cohort": "Wave 1"}, {"id": "r3", "cohort": "Wave 2"},
+        ])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        state = {**self.state(), "scores": {"Wave 1": [{"name": "A", "foundation": "85", "kt": "90"}, {"name": "B", "foundation": "70", "kt": ""}]}}
+        self.assertEqual(self.client.put(self.url, {"revision": 0, "state": state, "editToken": token}, format="json").status_code, 200)
+
+        blocked = self.client.put(self.url, {"action": "complete_cohort", "tab": "area-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("1 / 2 scored", blocked.data["error"])
+        gsc = self.client.put(self.url, {"action": "complete_cohort", "tab": "gsc-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(gsc.status_code, 200, gsc.data)
+        states = derived_states(self.project, ["Wave 1", "Wave 2"])
+        self.assertTrue(states["kt-gsc-training-scores::Wave 1"]["complete"])
+        self.assertFalse(states["kt-gsc-training-scores::Wave 2"]["complete"])
+        self.assertFalse(states["kt-area-training-scores::Wave 1"]["complete"])
+        self.assertTrue(states["kt-area-training-scores::Wave 1"]["started"])
+
+        # Completed Foundational scores are locked while KT scores stay editable.
+        edited = {**self.state(), "scores": {"Wave 1": [{"name": "A", "foundation": "10", "kt": "90"}, {"name": "B", "foundation": "10", "kt": "88"}]}}
+        saved = self.client.put(self.url, {"revision": gsc.data["revision"], "state": edited, "editToken": token}, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual([row["foundation"] for row in saved.data["state"]["scores"]["Wave 1"]], ["85", "70"])
+        self.assertEqual(saved.data["state"]["scores"]["Wave 1"][1]["kt"], "88")
+        area = self.client.put(self.url, {"action": "complete_cohort", "tab": "area-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(area.status_code, 200, area.data)
+        self.assertTrue(derived_states(self.project, ["Wave 1"])["kt-area-training-scores::Wave 1"]["complete"])
+
+        reopened = self.client.put(self.url, {"action": "reopen_cohort", "tab": "gsc-scores", "cohort": "Wave 1", "reason": "Rescore", "editToken": token}, format="json")
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        states = derived_states(self.project, ["Wave 1"])
+        self.assertFalse(states["kt-gsc-training-scores::Wave 1"]["complete"])
+        self.assertTrue(states["kt-area-training-scores::Wave 1"]["complete"])
+
+    def test_gsc_scores_can_complete_when_cohort_goes_straight_to_kt(self):
+        from api.models import ProjectResources
+
+        ProjectResources.objects.create(project=self.project, rows=[{"id": "r1", "cohort": "Wave 1"}])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        state = {**self.state(), "plans": {"Wave 1": {"start": "2026-01-01", "fdays": "0", "trainer": "T"}}, "scores": {"Wave 1": [{"name": "A", "foundation": "", "kt": ""}]}}
+        self.assertEqual(self.client.put(self.url, {"revision": 0, "state": state, "editToken": token}, format="json").status_code, 200)
+        done = self.client.put(self.url, {"action": "complete_cohort", "tab": "gsc-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(done.status_code, 200, done.data)

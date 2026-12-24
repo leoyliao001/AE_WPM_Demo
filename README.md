@@ -219,6 +219,9 @@ configured Django media storage; their project association and metadata are
 stored in SQL Server. Only the Migration Manager assigned in Stakeholder
 Registration or a Platform Super Admin can save L&D records. TAA Resources
 continues to use the existing project `ProjectResources` database record.
+The Knowledge Transfer Attachments panel is shared across all tabs for a project.
+Choose Edit → Add files → Save to append multiple files (5 MB each). Project
+viewers can download each file. These attachments do not count as score evidence.
 
 Baseline & KPIs is stored per project in SQL Server (`baseline_kpi_record`).
 Migration `0081_baselinekpirecord` creates its persistence table. KPI setup is
@@ -305,8 +308,9 @@ The standalone personal review trays are `/approval-cycle/gsc-head-1` and
 `/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Only the current
 assigned reviewer can act. The next review starts after the first approval.
 Returns require a comment and reopen the previous stage. Manual approvals
-do not enter either tray. On Welcome, Leadership Hub links directly to
-Migration Dashboard, ELT Approval and GSC Head-1 Approval as peer destinations.
+do not enter either tray. On Welcome, Leadership Hub links to Migration Dashboard.
+The dashboard has separate ELT Approval and GSC Head-1 Approval cards below
+the three reports. Both approval pages link back to the dashboard.
 
 While online final reviews are pending, the visible Approvals detail page
 checks the selected project every 10 seconds and on return to the tab.
@@ -322,6 +326,27 @@ Resources cannot be confirmed or reopened while a Gantt edit session is active,
 because these actions change the availability of the saved cohort plan.
 The Gantt grid and its step counts exclude the plan's own `phase-gantt`
 marker, which remains available for lifecycle tracking and Project Charter.
+
+The Gantt page is organised as Stage → Artefact → Milestone → Cohort
+(`backend/api/services/gantt_milestones.py`). Milestone plans (start/end date or
+ISO week, Responsible Owner) are saved in `ProjectGanttPlan.milestones`, and the
+legacy week-based `tasks` are derived from them for the other consumers.
+Single-milestone artefacts complete when their page is locked or confirmed.
+Derived milestones (`backend/api/services/gantt_derived.py`) take their Actual
+from the artefact page: Resources Execution / HR-TAA per-cohort **Complete**
+(`complete_cohort` / `reopen_cohort` actions, which lock that tab's fields for the
+cohort) and per-cohort Area submit; Baseline & KPIs setup save (definition) and
+per-KPI **Close Hypercare** (`close_hypercare` / `reopen_hypercare`; the cohort
+completes when all its KPIs are closed); Safety & Resilience questionnaire submit
+and resilience Reviewed. Knowledge Transfer plan milestones follow the per-cohort
+**Complete** on the GSC L&D — Foundational Training and Area — Knowledge Transfer
+tabs (`complete_cohort` / `reopen_cohort` on the learning-capability API; a reopen
+needs a reason, and completed cohort plans are locked). Knowledge Transfer score
+milestones and Lessons Learnt are
+completed per cohort through
+`POST /api/migration-dashboard/projects/<id>/gantt/milestones/<milestoneId>/completion/`,
+which records Completed By and Completed At. Apply migration
+`0099_gantt_milestones` before deploying.
 
 Deploy frontend and backend together and apply migration
 `0088_projectpageeditleaseaudit_projectpageeditlease` before enabling the
@@ -998,6 +1023,11 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   DOJ and APMM ID in the same record. Efficiency has no requisition or tentative
   DOJ; Actual DOJ means onboarding onto the project, and the deleted PID is
   required before final confirmation.
+- Area groups the same FTE rows by their Execution cohorts, with unassigned
+  positions still visible. Switching views does not copy or reset Area details.
+- Every saved Resources row needs a GSC PID of one letter plus exactly 8 digits
+  (for example `P60068789`). Creating a cohort saves the whole table, so the
+  cohort builder lists any blockers (name, selection, invalid GSC PIDs) first.
 - Area PIDs can be submitted separately and are then immutable until reopened
   with a reason. Final Resources confirmation requires a row count matching Scope
   and complete Area / onboarding details. Confirmation freezes all views;

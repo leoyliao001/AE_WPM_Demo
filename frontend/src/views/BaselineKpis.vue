@@ -234,6 +234,7 @@
                       Week {{ index + 1 }}<small>{{ weekRange(cohort, index) }}</small>
                     </th>
                     <th>Additional Comments</th>
+                    <th v-if="cohort.setupSubmitted">Hypercare</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -377,7 +378,7 @@
                     <td
                       v-for="(value, index) in kpi.weeklyValues"
                       :key="`${kpi.id}-week-${index}`"
-                      :class="{ 'bk-week-cell--locked': !canEditWeekly(cohort) }"
+                      :class="{ 'bk-week-cell--locked': !canEditWeekly(cohort) || kpi.hypercareClosedAt }"
                     >
                       <div class="bk-week-field">
                         <mc-input
@@ -389,7 +390,7 @@
                           step="any"
                           placeholder="Result"
                           :value.prop="value"
-                          :disabled="!canEditWeekly(cohort) || busy"
+                          :disabled="!canEditWeekly(cohort) || !!kpi.hypercareClosedAt || busy"
                           @input="setWeekValue(cohort, kpi, index, $event)"
                         />
                         <small
@@ -409,6 +410,29 @@
                         @input="kpi.additionalComments = $event.target.value; syncGroupDraft(record, cohort, 'kpis')"
                       />
                       <small class="bk-count">{{ kpi.additionalComments.length }}/500</small>
+                    </td>
+                    <td v-if="cohort.setupSubmitted" class="bk-hypercare-cell">
+                      <template v-if="kpi.hypercareClosedAt">
+                        <span class="bk-hypercare-closed" :title="`Closed by ${kpi.hypercareClosedBy || '—'}`">Closed · {{ formatTimestamp(kpi.hypercareClosedAt) }}</span>
+                        <mc-button
+                          v-if="record.permissions.unlock && canEditGroupCohort(cohort)"
+                          appearance="neutral"
+                          variant="outlined"
+                          fit="small"
+                          label="Reopen"
+                          :disabled="busy || !leaseCanEdit"
+                          @click="reopenHypercare(cohort, kpi)"
+                        />
+                      </template>
+                      <mc-button
+                        v-else-if="canEditWeekly(cohort)"
+                        appearance="primary"
+                        fit="small"
+                        label="Close Hypercare"
+                        :disabled="busy"
+                        @click="closeHypercare(cohort, kpi)"
+                      />
+                      <span v-else class="bk-hint">Open</span>
                     </td>
                   </tr>
                 </tbody>
@@ -966,7 +990,7 @@ function removeKpi(cohort, id) {
 
 async function saveAction(action, payload, message) {
   if (busy.value || !leaseCanEdit.value) return false
-  if (dirty.value && ['setup', 'details', 'weekly', 'unlock', 'extend'].includes(action)
+  if (dirty.value && ['setup', 'details', 'weekly', 'unlock', 'extend', 'close_hypercare', 'reopen_hypercare'].includes(action)
       && !window.confirm('This action reloads the page. Other unsaved inputs not included in this action will be discarded. Continue?')) return false
   busy.value = true
   error.value = ''
@@ -1099,6 +1123,17 @@ async function extendHypercare(cohort) {
     const current = record.value.cohorts.find(item => item.name === cohort.name)
     if (current) current.extensionOpen = false
   }
+}
+
+async function closeHypercare(cohort, kpi) {
+  if (!window.confirm(`Confirm Hypercare is closed for "${kpi.kpi || 'this KPI'}" in ${cohort.name}? Its weekly results will be locked. When every KPI of the cohort is closed, the Gantt "Hypercare performance closed" milestone is completed.`)) return
+  await saveAction('close_hypercare', { cohortName: cohort.name, kpiId: kpi.id }, `Hypercare closed for ${kpi.kpi || 'KPI'} in ${cohort.name}.`)
+}
+
+async function reopenHypercare(cohort, kpi) {
+  const reason = window.prompt(`Reason to reopen Hypercare for "${kpi.kpi || 'this KPI'}":`)
+  if (!reason || !reason.trim()) return
+  await saveAction('reopen_hypercare', { cohortName: cohort.name, kpiId: kpi.id, reason: reason.trim() }, `Hypercare reopened for ${kpi.kpi || 'KPI'} in ${cohort.name}.`)
 }
 
 function weekRange(cohort, index) {
@@ -1245,6 +1280,9 @@ watch(projectId, () => {
 .bk-table td:nth-child(4), .bk-table td:nth-child(5) { min-width: 190px; }
 .bk-table td.bk-comments-cell { min-width: 220px; }
 .bk-count { color: #657b8b; display: block; font-size: 10px; margin-top: 3px; text-align: right; }
+.bk-hypercare-cell { min-width: 150px; }
+.bk-hypercare-cell > * + * { margin-top: 6px; }
+.bk-hypercare-closed { background: #e6f4ea; border-radius: 4px; color: #1e6b35; display: block; font-size: 11px; font-weight: 600; padding: 3px 6px; }
 .bk-percent { align-items: center; display: flex; gap: 5px; }
 .bk-percent span { color: #526b7c; font-size: 12px; }
 .bk-week-field { display: grid; gap: 5px; min-width: 130px; }

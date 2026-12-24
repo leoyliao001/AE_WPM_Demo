@@ -130,6 +130,12 @@ class BaselineKpiTests(TestCase):
         )
         return response
 
+    def gantt(self, milestone):
+        from api.services.gantt_derived import derived_states
+
+        states = derived_states(self.project, ["Cohort A", "Cohort B"])
+        return [states[f"{milestone}::{cohort}"]["complete"] for cohort in ("Cohort A", "Cohort B")]
+
     def test_get_uses_resource_cohorts_and_intake_region_area_countries(self):
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         response = self.client.get(self.url)
@@ -279,6 +285,7 @@ class BaselineKpiTests(TestCase):
     def test_setup_lock_requires_manager_unlock_reason_and_relocks_on_save(self):
         setup = self.save_setup()
         self.assertEqual(setup.status_code, 200, setup.data)
+        self.assertEqual(self.gantt("baseline-kpi-definition"), [True, False])
 
         self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
         locked_edit = self.client.put(
@@ -331,6 +338,7 @@ class BaselineKpiTests(TestCase):
         self.assertEqual(unlocked.status_code, 200, unlocked.data)
         cohort = unlocked.data["cohorts"][0]
         self.assertFalse(cohort["setupLocked"])
+        self.assertEqual(self.gantt("baseline-kpi-definition"), [False, False])
         self.assertEqual(cohort["setupUnlockHistory"][-1]["by"], "manager@example.com")
         self.assertEqual(
             cohort["setupUnlockHistory"][-1]["reason"],
@@ -353,6 +361,7 @@ class BaselineKpiTests(TestCase):
         )
         self.assertEqual(relocked.status_code, 200, relocked.data)
         self.assertTrue(relocked.data["cohorts"][0]["setupLocked"])
+        self.assertEqual(self.gantt("baseline-kpi-definition"), [True, False])
         stored = BaselineKpiRecord.objects.get(project=self.project).state["cohorts"]["Cohort A"]
         self.assertEqual(stored["setupUnlockHistory"][-1]["reason"], "Approved KPI definition change.")
 
@@ -473,6 +482,42 @@ class BaselineKpiTests(TestCase):
         self.assertEqual(too_many.status_code, 400)
         self.assertIn("must not exceed 10", too_many.data["error"])
 
+    def test_setup_records_definition_time_and_hypercare_closes_per_kpi(self):
+        setup = self.save_setup()
+        self.assertEqual(setup.status_code, 200, setup.data)
+        cohort = setup.data["cohorts"][0]
+        self.assertEqual(cohort["setupSubmittedBy"], "area-poc@example.com")
+        self.assertTrue(cohort["setupSubmittedAt"])
+
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        denied = self.client.put(self.url, {"action": "close_hypercare", "revision": 1, "cohortName": "Cohort A", "kpiId": "kpi-1"}, format="json")
+        self.assertEqual(denied.status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-sme@example.com")
+        closed = self.client.put(self.url, {"action": "close_hypercare", "revision": 1, "cohortName": "Cohort A", "kpiId": "kpi-1"}, format="json")
+        self.assertEqual(closed.status_code, 200, closed.data)
+        kpi = closed.data["cohorts"][0]["kpis"][0]
+        self.assertEqual(kpi["hypercareClosedBy"], "gsc-sme@example.com")
+        self.assertEqual(self.gantt("hypercare-performance-closed"), [True, False])
+        frozen = self.client.put(self.url, {
+            "action": "weekly", "revision": 2, "cohortName": "Cohort A",
+            "kpis": [{"id": "kpi-1", "weeklyValues": ["90", None, None, None]}],
+        }, format="json")
+        self.assertEqual(frozen.status_code, 200, frozen.data)
+        self.assertEqual(frozen.data["cohorts"][0]["kpis"][0]["weeklyValues"], [None] * 4)
+        extend = self.client.put(self.url, {
+            "action": "extend", "revision": 3, "cohortName": "Cohort A", "additionalWeeks": 1, "reason": "More",
+        }, format="json")
+        self.assertEqual(extend.status_code, 400)
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        reopened = self.client.put(self.url, {
+            "action": "reopen_hypercare", "revision": 3, "cohortName": "Cohort A", "kpiId": "kpi-1", "reason": "KPI regressed",
+        }, format="json")
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertNotIn("hypercareClosedAt", reopened.data["cohorts"][0]["kpis"][0])
+        self.assertEqual(self.gantt("hypercare-performance-closed"), [False, False])
+        self.assertEqual(reopened.data["cohorts"][0]["hypercareHistory"][-1]["reason"], "KPI regressed")
+
     def test_group_overwrite_requires_manager_reason_and_keeps_countries(self):
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         other_country = next(country for country in self.client.get(self.url).data["countries"] if country != "Croatia")
@@ -570,6 +615,7 @@ class BaselineKpiTests(TestCase):
         self.assertEqual(setup.status_code, 200, setup.data)
         first, second = setup.data["cohorts"]
         self.assertTrue(first["setupLocked"] and second["setupLocked"])
+        self.assertEqual(self.gantt("baseline-kpi-definition"), [True, True])
         self.assertEqual(first["kpis"], second["kpis"])
         self.assertEqual(second["countries"], [other])
         self.assertEqual(second["startDate"], "2026-03-01")
@@ -580,6 +626,7 @@ class BaselineKpiTests(TestCase):
         }, format="json")
         self.assertEqual(unlocked.status_code, 200, unlocked.data)
         self.assertTrue(all(not cohort["setupLocked"] for cohort in unlocked.data["cohorts"]))
+        self.assertEqual(self.gantt("baseline-kpi-definition"), [False, False])
         self.assertTrue(all(cohort["setupUnlockHistory"][-1]["reason"] == "Update definitions" for cohort in unlocked.data["cohorts"]))
 
         self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")

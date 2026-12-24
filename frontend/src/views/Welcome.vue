@@ -98,11 +98,7 @@ const exploreCards = [
     title: 'Leadership Hub',
     description: 'Track portfolio health and review business cases.',
     tags: ['Portfolio health', 'Approvals'],
-    actions: [
-      { label: 'Migration Dashboard', route: '/migration-dashboard' },
-      { label: 'ELT Approval', route: '/approval-cycle/elt' },
-      { label: 'GSC Head-1 Approval', route: '/approval-cycle/gsc-head-1' }
-    ],
+    actions: [{ label: 'Migration Dashboard', route: '/migration-dashboard' }],
     icon: 'mi-chart-bars-vertical',
     image: '/c05f31e9-c833-4481-8bfa-754f8317ebcf.webp'
   },
@@ -320,27 +316,5 @@ const go = (route) => router.push(route)
   .hub-principle__icon { flex-basis: 26px; height: 26px; width: 26px; }
   .hub-principle h3 { font-size: 10px; line-height: 1.15; margin: 0 0 2px; }
   .hub-principle p { font-size: 9px; line-height: 1.2; }
-}
-.explore-card--leadership .card-actions {
-  align-self: stretch;
-  display: grid;
-  grid-template-columns: 1fr .8fr 1fr;
-  gap: 6px;
-}
-.explore-card--leadership .card-link {
-  padding: 6px 4px;
-  border-radius: 6px;
-  line-height: 1.2;
-  text-wrap: balance;
-}
-.explore-card--leadership .card-link span { display: none; }
-@media (min-width: 821px) {
-  .explore-grid { column-gap: 24px; }
-  .explore-card--leadership .explore-card__body {
-    width: 88%;
-    box-sizing: border-box;
-    padding: 6px 14% 6px 14px;
-    clip-path: polygon(0 0, 100% 0, 88% 100%, 0 100%);
-  }
 }
 </style>

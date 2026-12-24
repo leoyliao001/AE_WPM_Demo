@@ -46,6 +46,23 @@
           <article><span>Cohorts planned</span><b>{{ cohorts.length }}</b><small>{{ allocatedFtes }} of {{ approvedFtes }} FTE in cohorts</small></article>
         </section>
 
+        <section class="kt-attachments" aria-label="Knowledge Transfer attachments">
+          <div class="attachment-row">
+            <strong>Attachments ({{ learningRecord.attachments?.length || 0 }})</strong>
+            <span>Shared across all tabs · 5 MB per file</span>
+            <button v-if="learningAccess.edit" type="button" class="kt-button" :disabled="!canEdit || saving" @click="attachmentInput.click()">+ Add files</button>
+            <input ref="attachmentInput" type="file" multiple hidden :accept="attachmentTypes" @change="addAttachments" />
+          </div>
+          <div v-for="file in learningRecord.attachments" :key="file.id" class="attachment-row">
+            <span>{{ file.name }} · {{ Math.ceil(file.size / 1024) }} KB</span>
+            <button type="button" class="inline-action" @click="downloadFile(file)">Download</button>
+          </div>
+          <div v-for="(file, index) in pendingAttachments" :key="index" class="attachment-row">
+            <span>{{ file.name }} · Pending upload — click Save below</span>
+            <button type="button" class="inline-action" :disabled="saving || !canEdit" @click="pendingAttachments.splice(index, 1)">Remove</button>
+          </div>
+          <p v-if="attachmentError" role="alert" class="feedback--error">{{ attachmentError }}</p>
+        </section>
         <nav class="kt-tabs" aria-label="Knowledge transfer sections">
           <button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: activeTab === tab.id }" @click="activeTab = tab.id">
             {{ tab.label }}<small>{{ tab.caption }}</small>
@@ -61,21 +78,29 @@
           <div class="table-wrap">
             <table class="kt-table foundation-table">
               <thead>
-                <tr class="group-heading"><th></th><th colspan="3">Cohort (from Resources)</th><th colspan="4">GSC L&amp;D input — Foundational training</th><th colspan="3">Readiness timeline (calculated)</th></tr>
-                <tr><th>#</th><th>Cohort</th><th>FTE</th><th>Start date</th><th>Foundational (days)</th><th>L&amp;D Trainer</th><th>Training Details</th><th>Status</th><th>KT (days)</th><th>Total (days)</th><th>Timeline</th></tr>
+                <tr class="group-heading"><th></th><th colspan="3">Cohort (from Resources)</th><th colspan="4">GSC L&amp;D input — Foundational training</th><th colspan="3">Readiness timeline (calculated)</th><th>Gantt</th></tr>
+                <tr><th>#</th><th>Cohort</th><th>FTE</th><th>Start date</th><th>Foundational (days)</th><th>L&amp;D Trainer</th><th>Training Details</th><th>Status</th><th>KT (days)</th><th>Total (days)</th><th>Timeline</th><th>Plan completion</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(cohort, index) in cohorts" :key="cohort.name">
                   <td class="read-only">{{ index + 1 }}</td><td class="read-only"><b>{{ cohort.name }}</b></td><td class="read-only number">{{ cohort.fte }}</td>
-                  <td><input v-model="cohortPlan(cohort.name).start" type="date" :disabled="!canEdit" @change="markDirty" /></td>
-                  <td><input v-model="cohortPlan(cohort.name).fdays" type="number" min="0" step="0.5" placeholder="0" :disabled="!canEdit" @input="markDirty" /></td>
-                  <td><input v-model="cohortPlan(cohort.name).trainer" placeholder="Trainer name" :disabled="!canEdit" @input="markDirty" /></td>
-                  <td><input v-model="cohortPlan(cohort.name).details" placeholder="Modules, schedule, location…" :disabled="!canEdit" @input="markDirty" /></td>
-                  <td><select v-model="cohortPlan(cohort.name).status" :disabled="!canEdit" @change="markDirty"><option v-for="status in cohortStatuses" :key="status">{{ status }}</option></select></td>
+                  <td><input v-model="cohortPlan(cohort.name).start" type="date" :disabled="!canEditCohort('foundation', cohort.name)" @change="markDirty" /></td>
+                  <td><input v-model="cohortPlan(cohort.name).fdays" type="number" min="0" step="0.5" placeholder="0" :disabled="!canEditCohort('foundation', cohort.name)" @input="markDirty" /></td>
+                  <td><input v-model="cohortPlan(cohort.name).trainer" placeholder="Trainer name" :disabled="!canEditCohort('foundation', cohort.name)" @input="markDirty" /></td>
+                  <td><input v-model="cohortPlan(cohort.name).details" placeholder="Modules, schedule, location…" :disabled="!canEditCohort('foundation', cohort.name)" @input="markDirty" /></td>
+                  <td><select v-model="cohortPlan(cohort.name).status" :disabled="!canEditCohort('foundation', cohort.name)" @change="markDirty"><option v-for="status in cohortStatuses" :key="status">{{ status }}</option></select></td>
                   <td class="calculated">{{ cohortKtDays(cohort.name) }}</td><td class="calculated">{{ totalTrainingDays(cohort.name) }}</td>
                   <td><div class="training-timeline" :title="`Foundational ${cohortPlan(cohort.name).fdays || 0} days; KT ${cohortKtDays(cohort.name)} days`"><i class="foundation-segment" :style="{ width: `${timelineWidth(cohortPlan(cohort.name).fdays)}%` }" /><i class="kt-segment" :style="{ width: `${timelineWidth(cohortKtDays(cohort.name))}%` }" /></div></td>
+                  <td class="completion-cell">
+                    <template v-if="ktCompletion('foundation', cohort.name)">
+                      <span class="completion-badge" :title="`Completed by ${ktCompletion('foundation', cohort.name).by || '—'}`">Complete · {{ formatDateTime(ktCompletion('foundation', cohort.name).at) }}</span>
+                      <button v-if="learningAccess.edit" type="button" class="inline-action" :disabled="!canEdit || saving || dirty" @click="reopenCohort('foundation', cohort.name)">Reopen</button>
+                    </template>
+                    <button v-else-if="learningAccess.edit" type="button" class="kt-button kt-button--primary" :disabled="!canEdit || saving || dirty" :title="dirty ? 'Save changes before completing this cohort' : ''" @click="completeCohort('foundation', cohort.name)">Complete</button>
+                    <span v-else class="read-only">Open</span>
+                  </td>
                 </tr>
-                <tr v-if="!cohorts.length"><td class="empty-state" colspan="11">No cohorts yet. Create cohorts in TAA › Resources › project › Create Cohort.</td></tr>
+                <tr v-if="!cohorts.length"><td class="empty-state" colspan="12">No cohorts yet. Create cohorts in TAA › Resources › project › Create Cohort.</td></tr>
               </tbody>
             </table>
           </div>
@@ -87,10 +112,20 @@
           <p v-if="assessmentError" class="note note--warning" role="status">{{ assessmentError }} <button type="button" class="inline-action" @click="loadOpportunityProcesses(String(route.params.id))">Retry Opportunity Assessment</button></p>
           <div v-if="cohorts.length" class="cohort-tabs">
             <button v-for="cohort in cohorts" :key="cohort.name" type="button" :class="{ active: selectedCohort === cohort.name }" @click="selectedCohort = cohort.name">
-              {{ cohort.name }}<small>{{ cohort.fte }} FTE · {{ updatedProcessCount(cohort.name) }} / {{ processes.length }} L3 updated</small>
+              {{ cohort.name }}<small>{{ cohort.fte }} FTE · {{ updatedProcessCount(cohort.name) }} / {{ processes.length }} L3 updated<template v-if="ktCompletion('area', cohort.name)"> · ✓ Complete</template></small>
             </button>
           </div>
           <template v-if="selectedCohort">
+            <div class="completion-bar">
+              <template v-if="ktCompletion('area', selectedCohort)">
+                <span class="completion-badge">{{ selectedCohort }} Area knowledge transfer plan complete · {{ formatDateTime(ktCompletion('area', selectedCohort).at) }} · {{ ktCompletion('area', selectedCohort).by }}</span>
+                <button v-if="learningAccess.edit" type="button" class="kt-button" :disabled="!canEdit || saving || dirty" @click="reopenCohort('area', selectedCohort)">Reopen</button>
+              </template>
+              <template v-else>
+                <span>{{ updatedProcessCount(selectedCohort) }} / {{ processes.length }} L3 updated. Complete this cohort to record the Gantt Actual for Area knowledge transfer plan.</span>
+                <button v-if="learningAccess.edit" type="button" class="kt-button kt-button--primary" :disabled="!canEdit || saving || dirty || updatedProcessCount(selectedCohort) < processes.length" :title="dirty ? 'Save changes before completing this cohort' : ''" @click="completeCohort('area', selectedCohort)">Complete {{ selectedCohort }}</button>
+              </template>
+            </div>
             <div class="toolbar">
               <label>L2<select v-model="filters.l2"><option value="">All</option><option v-for="value in l2Options" :key="value">{{ value }}</option></select></label>
               <label>Training delivered by<select v-model="filters.deliveredBy"><option value="">All</option><option v-for="value in deliveredByOptions" :key="value">{{ value }}</option></select></label>
@@ -98,8 +133,8 @@
               <button type="button" class="kt-button kt-button--primary" @click="applyFilters">View</button><button type="button" class="kt-button" @click="clearAreaFilters">Clear All</button>
               <span class="toolbar-spacer" />
               <label v-if="cohorts.length > 1" class="copy-control">Copy from cohort<select v-model="copySource"><option value="">Choose cohort…</option><option v-for="cohort in otherCohorts" :key="cohort.name" :value="cohort.name">{{ cohort.name }}</option></select></label>
-              <button v-if="cohorts.length > 1" type="button" class="kt-button" :disabled="!canEdit || !copySource" @click="copyCohortEntries">Copy</button>
-              <button type="button" class="kt-button" :disabled="!canEdit" @click="expandAll">Expand all</button><button type="button" class="kt-button" :disabled="!canEdit" @click="collapseAll">Collapse all</button>
+              <button v-if="cohorts.length > 1" type="button" class="kt-button" :disabled="!canEditCohort('area', selectedCohort) || !copySource" @click="copyCohortEntries">Copy</button>
+              <button type="button" class="kt-button" :disabled="!canEditCohort('area', selectedCohort)" @click="expandAll">Expand all</button><button type="button" class="kt-button" :disabled="!canEditCohort('area', selectedCohort)" @click="collapseAll">Collapse all</button>
             </div>
             <div class="table-wrap">
               <table class="kt-table area-table">
@@ -107,24 +142,24 @@
                 <tbody>
                   <template v-for="process in visibleProcesses" :key="process.key">
                     <tr>
-                      <td><button v-if="process.l4.length" type="button" class="expand-button" :disabled="!canEdit" :aria-label="`${processEntry(process).expanded ? 'Collapse' : 'Expand'} ${process.l3}`" @click="toggleProcess(process)">{{ processEntry(process).expanded ? '▾' : '▸' }}</button></td>
+                      <td><button v-if="process.l4.length" type="button" class="expand-button" :disabled="!canEditCohort('area', selectedCohort)" :aria-label="`${processEntry(process).expanded ? 'Collapse' : 'Expand'} ${process.l3}`" @click="toggleProcess(process)">{{ processEntry(process).expanded ? '▾' : '▸' }}</button></td>
                       <td class="read-only">{{ process.l2 }}</td><td class="read-only"><b>{{ process.l3 }}</b></td>
-                      <td v-if="!processEntry(process).expanded"><select v-model="processEntry(process).deliveredBy" :disabled="!canEdit" @change="markDirty"><option value="">—</option><option v-for="value in deliveredByOptions" :key="value">{{ value }}</option></select></td>
-                      <td v-if="!processEntry(process).expanded"><select v-model="processEntry(process).material" :disabled="!canEdit" @change="markDirty"><option value="">—</option><option v-for="value in materialOptions" :key="value">{{ value }}</option></select></td>
-                      <td v-if="!processEntry(process).expanded"><input v-model="processEntry(process).days" type="number" min="0" step="0.5" placeholder="0" :disabled="!canEdit" @input="markDirty" /></td>
-                      <td v-if="!processEntry(process).expanded"><select v-model="processEntry(process).mode" :disabled="!canEdit" @change="markDirty"><option value="">—</option><option v-for="value in deliveryModes" :key="value">{{ value }}</option></select></td>
-                      <td v-if="!processEntry(process).expanded"><input v-model="processEntry(process).trainer" placeholder="Name" :disabled="!canEdit" @input="markDirty" /></td>
-                      <td v-if="!processEntry(process).expanded"><input v-model="processEntry(process).remarks" :disabled="!canEdit" @input="markDirty" /></td>
+                      <td v-if="!processEntry(process).expanded"><select v-model="processEntry(process).deliveredBy" :disabled="!canEditCohort('area', selectedCohort)" @change="markDirty"><option value="">—</option><option v-for="value in deliveredByOptions" :key="value">{{ value }}</option></select></td>
+                      <td v-if="!processEntry(process).expanded"><select v-model="processEntry(process).material" :disabled="!canEditCohort('area', selectedCohort)" @change="markDirty"><option value="">—</option><option v-for="value in materialOptions" :key="value">{{ value }}</option></select></td>
+                      <td v-if="!processEntry(process).expanded"><input v-model="processEntry(process).days" type="number" min="0" step="0.5" placeholder="0" :disabled="!canEditCohort('area', selectedCohort)" @input="markDirty" /></td>
+                      <td v-if="!processEntry(process).expanded"><select v-model="processEntry(process).mode" :disabled="!canEditCohort('area', selectedCohort)" @change="markDirty"><option value="">—</option><option v-for="value in deliveryModes" :key="value">{{ value }}</option></select></td>
+                      <td v-if="!processEntry(process).expanded"><input v-model="processEntry(process).trainer" placeholder="Name" :disabled="!canEditCohort('area', selectedCohort)" @input="markDirty" /></td>
+                      <td v-if="!processEntry(process).expanded"><input v-model="processEntry(process).remarks" :disabled="!canEditCohort('area', selectedCohort)" @input="markDirty" /></td>
                       <td v-if="processEntry(process).expanded" colspan="2" class="read-only">Captured at L4 level</td><td v-if="processEntry(process).expanded" class="calculated">{{ processKtDays(process) }}</td><td v-if="processEntry(process).expanded" colspan="3" />
                     </tr>
                     <tr v-for="child in processEntry(process).expanded ? process.l4 : []" :key="child" class="l4-row">
                       <td /><td /><td class="read-only indent">{{ child }}</td>
-                      <td><select v-model="l4Entry(process, child).deliveredBy" :disabled="!canEdit" @change="markDirty"><option value="">—</option><option v-for="value in deliveredByOptions" :key="value">{{ value }}</option></select></td>
-                      <td><select v-model="l4Entry(process, child).material" :disabled="!canEdit" @change="markDirty"><option value="">—</option><option v-for="value in materialOptions" :key="value">{{ value }}</option></select></td>
-                      <td><input v-model="l4Entry(process, child).days" type="number" min="0" step="0.5" placeholder="0" :disabled="!canEdit" @input="markDirty" /></td>
-                      <td><select v-model="l4Entry(process, child).mode" :disabled="!canEdit" @change="markDirty"><option value="">—</option><option v-for="value in deliveryModes" :key="value">{{ value }}</option></select></td>
-                      <td><input v-model="l4Entry(process, child).trainer" placeholder="Name" :disabled="!canEdit" @input="markDirty" /></td>
-                      <td><input v-model="l4Entry(process, child).remarks" :disabled="!canEdit" @input="markDirty" /></td>
+                      <td><select v-model="l4Entry(process, child).deliveredBy" :disabled="!canEditCohort('area', selectedCohort)" @change="markDirty"><option value="">—</option><option v-for="value in deliveredByOptions" :key="value">{{ value }}</option></select></td>
+                      <td><select v-model="l4Entry(process, child).material" :disabled="!canEditCohort('area', selectedCohort)" @change="markDirty"><option value="">—</option><option v-for="value in materialOptions" :key="value">{{ value }}</option></select></td>
+                      <td><input v-model="l4Entry(process, child).days" type="number" min="0" step="0.5" placeholder="0" :disabled="!canEditCohort('area', selectedCohort)" @input="markDirty" /></td>
+                      <td><select v-model="l4Entry(process, child).mode" :disabled="!canEditCohort('area', selectedCohort)" @change="markDirty"><option value="">—</option><option v-for="value in deliveryModes" :key="value">{{ value }}</option></select></td>
+                      <td><input v-model="l4Entry(process, child).trainer" placeholder="Name" :disabled="!canEditCohort('area', selectedCohort)" @input="markDirty" /></td>
+                      <td><input v-model="l4Entry(process, child).remarks" :disabled="!canEditCohort('area', selectedCohort)" @input="markDirty" /></td>
                     </tr>
                   </template>
                   <tr v-if="!visibleProcesses.length"><td class="empty-state" colspan="9">No L3 processes match these filters.</td></tr>
@@ -136,13 +171,25 @@
         </section>
 
         <section v-else class="kt-section">
-          <p class="note">Enter one row per FTE in each cohort. Pass mark: 80%. Foundational scores are N/A when the cohort goes straight to KT. Attach one evidence file for the whole project.</p>
+          <p class="note">Enter one row per FTE in each cohort. Pass mark: 80%. Foundational scores are N/A when the cohort goes straight to KT. Attach one evidence file for the whole project. Save, then complete GSC (Foundational) and Area (KT) scores separately for each cohort to record their Gantt Actual dates.</p>
           <div v-if="cohorts.length" class="cohort-tabs">
             <button v-for="cohort in cohorts" :key="cohort.name" type="button" :class="{ active: selectedScoreCohort === cohort.name }" @click="selectedScoreCohort = cohort.name">
               {{ cohort.name }}<small>{{ scoreRows(cohort).length }} FTE · {{ scoreCompletion(cohort) }} scored</small>
             </button>
           </div>
           <template v-if="selectedScoreCohort">
+            <div class="score-completion">
+              <div v-for="item in scoreCompletionTabs" :key="item.tab" class="completion-bar">
+                <template v-if="ktCompletion(item.tab, selectedScoreCohort)">
+                  <span class="completion-badge" :title="`Completed by ${ktCompletion(item.tab, selectedScoreCohort).by || '—'}`">{{ selectedScoreCohort }} {{ item.label }} complete · {{ formatDateTime(ktCompletion(item.tab, selectedScoreCohort).at) }}</span>
+                  <button v-if="learningAccess.edit" type="button" class="kt-button" :disabled="!canEdit || saving || dirty" @click="reopenCohort(item.tab, selectedScoreCohort)">Reopen</button>
+                </template>
+                <template v-else>
+                  <span>{{ scoreFieldStatus(item.tab, selectedScoreCohort) }} Complete to record the Gantt Actual for {{ item.label }}.</span>
+                  <button v-if="learningAccess.edit" type="button" class="kt-button kt-button--primary" :disabled="!canEdit || saving || dirty || !scoreFieldReady(item.tab, selectedScoreCohort)" :title="dirty ? 'Save changes before completing this cohort' : ''" @click="completeCohort(item.tab, selectedScoreCohort)">Complete {{ item.short }}</button>
+                </template>
+              </div>
+            </div>
             <section class="score-summary" aria-label="Training score summary">
               <article><b>{{ averageScore(selectedScoreCohort, 'foundation') }}</b><span>Avg Foundational score</span></article>
               <article><b>{{ averageScore(selectedScoreCohort, 'kt') }}</b><span>Avg KT score</span></article>
@@ -151,7 +198,7 @@
             <div class="toolbar score-toolbar">
               <label>Result<select v-model="scoreFilter"><option value="">All</option><option>Pass</option><option>Fail</option><option>Pending</option></select></label>
               <span class="toolbar-spacer" />
-              <button v-if="evidence?.url && !pendingEvidenceFile" type="button" class="evidence-link" @click="downloadEvidence">{{ evidence.name }}</button>
+              <button v-if="evidence?.url && !pendingEvidenceFile" type="button" class="evidence-link" @click="downloadFile(evidence)">{{ evidence.name }}</button>
               <span v-else-if="evidence" class="evidence-link">{{ evidence.name }} · pending upload</span>
               <button type="button" class="kt-button" :disabled="!canEdit" @click="evidenceInput?.click()">{{ evidence ? 'Replace evidence' : 'Attach evidence' }}</button>
               <button v-if="evidence" type="button" class="kt-button kt-button--danger" :disabled="!canEdit" @click="removeEvidence">Remove</button>
@@ -165,8 +212,8 @@
                 <tbody>
                   <tr v-for="(row, index) in visibleScoreRows" :key="index">
                     <td class="read-only">{{ index + 1 }}</td><td><input v-model="row.name" :placeholder="`FTE ${index + 1} name`" :disabled="!canEdit" @input="markDirty" /></td><td><input v-model="row.apmm" placeholder="APMM ID" :disabled="!canEdit" @input="markDirty" /></td>
-                    <td><span v-if="isStraightToKt(selectedScoreCohort)" class="na-label">N/A — straight to KT</span><input v-else v-model="row.foundation" type="number" min="0" max="100" placeholder="—" :disabled="!canEdit" @change="clampScore(row, 'foundation')" /></td>
-                    <td><input v-model="row.kt" type="number" min="0" max="100" placeholder="—" :disabled="!canEdit" @change="clampScore(row, 'kt')" /></td>
+                    <td><span v-if="isStraightToKt(selectedScoreCohort)" class="na-label">N/A — straight to KT</span><input v-else v-model="row.foundation" type="number" min="0" max="100" placeholder="—" :disabled="!canEditCohort('gsc-scores', selectedScoreCohort)" @change="clampScore(row, 'foundation')" /></td>
+                    <td><input v-model="row.kt" type="number" min="0" max="100" placeholder="—" :disabled="!canEditCohort('area-scores', selectedScoreCohort)" @change="clampScore(row, 'kt')" /></td>
                     <td><span class="result-pill" :class="`result-pill--${scoreResult(selectedScoreCohort, row).toLowerCase()}`">{{ scoreResult(selectedScoreCohort, row) }}</span></td>
                   </tr>
                   <tr v-if="!visibleScoreRows.length"><td class="empty-state" colspan="6">No FTEs match this result filter.</td></tr>
@@ -236,6 +283,29 @@ const legacyDraft = ref(null)
 const legacyDraftAvailable = ref(false)
 const legacyDraftHandled = ref(true)
 const evidenceInput = ref(null)
+const attachmentInput = ref(null)
+const pendingAttachments = ref([])
+const attachmentError = ref('')
+const attachmentTypes = '.xlsx,.xls,.csv,.pdf,.msg,.eml,.docx,.doc,.ppt,.pptx,.png,.jpg,.jpeg'
+
+function addAttachments(event) {
+  const files = Array.from(event.target.files)
+  event.target.value = ''
+  if (!canEdit.value || saving.value || !files.length) return
+  attachmentError.value = ''
+  for (const file of files) {
+    if (!attachmentTypes.split(',').some(ext => file.name.toLowerCase().endsWith(ext))) {
+      attachmentError.value = `Unsupported file: ${file.name}. Choose ${attachmentTypes}.`
+      return
+    }
+    if (!file.size || file.size > 5 * 1024 * 1024) {
+      attachmentError.value = `${file.name} must be non-empty and no larger than 5 MB.`
+      return
+    }
+  }
+  pendingAttachments.value.push(...files)
+  markDirty()
+}
 const scoreImportInput = ref(null)
 const filters = reactive({ l2: '', deliveredBy: '', material: '' })
 const appliedFilters = reactive({ l2: '', deliveredBy: '', material: '' })
@@ -301,6 +371,71 @@ useTopbarNotice(computed(() => {
 let noticeTimer
 let hydrating = false
 
+function ktCompletion(tab, name) {
+  return learningRecord.value?.completion?.[tab]?.[name] || null
+}
+function canEditCohort(tab, name) {
+  return canEdit.value && !ktCompletion(tab, name)
+}
+function formatDateTime(value) {
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value || '' : parsed.toLocaleString('en-GB')
+}
+const KT_TAB_LABELS = {
+  foundation: 'GSC L&D foundational training plan',
+  area: 'Area knowledge transfer plan',
+  'gsc-scores': 'GSC training scores',
+  'area-scores': 'Area training scores',
+}
+const scoreCompletionTabs = [
+  { tab: 'gsc-scores', label: 'GSC training scores', short: 'GSC scores', field: 'foundation' },
+  { tab: 'area-scores', label: 'Area training scores', short: 'Area scores', field: 'kt' },
+]
+function scoreFieldCounts(tab, name) {
+  const cohort = cohorts.value.find(item => item.name === name)
+  const rows = cohort ? scoreRows(cohort) : []
+  const field = scoreCompletionTabs.find(item => item.tab === tab).field
+  const scored = rows.filter(row => row[field] !== '' && row[field] != null && Number(row[field]) >= 0 && Number(row[field]) <= 100).length
+  return { scored, total: rows.length }
+}
+function scoreFieldReady(tab, name) {
+  if (tab === 'gsc-scores' && isStraightToKt(name)) return true
+  const { scored, total } = scoreFieldCounts(tab, name)
+  return total > 0 && scored === total
+}
+function scoreFieldStatus(tab, name) {
+  if (tab === 'gsc-scores' && isStraightToKt(name)) return 'Foundational scores are N/A (straight to KT).'
+  const { scored, total } = scoreFieldCounts(tab, name)
+  return `${scored} / ${total} ${tab === 'gsc-scores' ? 'Foundational' : 'KT'} scores entered.`
+}
+async function cohortCompletionAction(action, tab, name, reason = '') {
+  if (!canEdit.value || saving.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    const { data } = await axios.put(learningCapabilityUrl.value, { action, tab, cohort: name, reason, editToken: leaseToken.value })
+    learningRecord.value = { ...learningRecord.value, completion: data.completion, completionHistory: data.completionHistory, revision: data.revision, updatedAt: data.updatedAt, updatedBy: data.updatedBy }
+    const label = KT_TAB_LABELS[tab]
+    success.value = action === 'complete_cohort' ? `${name}: ${label} completed. Gantt Actual updated.` : `${name}: ${label} reopened. Gantt Actual cleared.`
+    showNotice(action === 'complete_cohort' ? 'Completed' : 'Reopened')
+  } catch (caught) {
+    error.value = caught.response?.data?.error || 'Unable to update cohort completion.'
+    if (caught.response?.data?.code === 'edit_lease_lost') await invalidateLease(error.value)
+  } finally {
+    saving.value = false
+  }
+}
+function completeCohort(tab, name) {
+  if (dirty.value) { error.value = 'Save changes before completing this cohort.'; return }
+  const label = KT_TAB_LABELS[tab]
+  if (!window.confirm(`Complete the ${label} for ${name}? Its inputs will be locked and the Gantt Actual date is recorded now.`)) return
+  cohortCompletionAction('complete_cohort', tab, name)
+}
+function reopenCohort(tab, name) {
+  const reason = window.prompt(`Reason to reopen ${name}:`)
+  if (!reason || !reason.trim()) return
+  cohortCompletionAction('reopen_cohort', tab, name, reason.trim())
+}
 function cohortPlan(name) {
   training.value.plans[name] ||= { start: '', fdays: '', trainer: '', details: '', status: 'Planned' }
   return training.value.plans[name]
@@ -537,6 +672,8 @@ async function loadProject() {
     project.value = data
     record.value = data
     learningRecord.value = learningData
+    pendingAttachments.value = []
+    attachmentError.value = ''
     learningAccess.value = learningData.permissions || { edit: false }
     hydrating = true
     training.value = parseSavedState(learningData.state)
@@ -606,9 +743,12 @@ async function saveProject() {
     payload.append('revision', String(learningRecord.value.revision || 0))
     payload.append('editToken', leaseToken.value)
     if (pendingEvidenceFile.value) payload.append('evidence', pendingEvidenceFile.value)
+    for (const file of pendingAttachments.value) payload.append('attachments', file)
     if (removeEvidencePending.value) payload.append('removeEvidence', 'true')
     const { data } = await axios.put(learningCapabilityUrl.value, payload)
     learningRecord.value = data
+    pendingAttachments.value = []
+    attachmentError.value = ''
     learningAccess.value = data.permissions || learningAccess.value
     evidence.value = data.evidence || null
     pendingEvidenceFile.value = null
@@ -724,18 +864,18 @@ function removeEvidence() {
   evidence.value = null
   markDirty()
 }
-async function downloadEvidence() {
-  if (!evidence.value?.url) return
+async function downloadFile(file) {
+  if (!file?.url) return
   try {
-    const { data } = await axios.get(evidence.value.url, { responseType: 'blob' })
+    const { data } = await axios.get(file.url, { responseType: 'blob' })
     const url = URL.createObjectURL(data)
     const link = document.createElement('a')
     link.href = url
-    link.download = evidence.value.name
+    link.download = file.name
     link.click()
     URL.revokeObjectURL(url)
   } catch (caught) {
-    error.value = caught.response?.data?.error || 'Unable to download the evidence file.'
+    error.value = caught.response?.data?.error || `Unable to download ${file.name}.`
   }
 }
 function beforeUnload(event) {
@@ -769,6 +909,10 @@ onBeforeUnmount(() => {
 .kt-heading { align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
 .kt-heading__details { min-width: 0; }
 .kt-session { align-items: center; background: #f7fafc; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 16px 24px; justify-content: space-between; margin-bottom: 20px; padding: 16px 18px; }
+.kt-attachments { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; padding: 6px 14px; font-size: 12px; }
+.attachment-row { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
+.attachment-row + .attachment-row { border-top: 1px solid var(--line); }
+.attachment-row span { flex: 1; overflow-wrap: anywhere; color: var(--muted); }
 .kt-session__status { flex: 1 1 320px; min-width: 0; }
 .kt-session__status strong { color: #17324d; font-size: 14px; overflow-wrap: anywhere; }
 .kt-session__message { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 4px 0 0; }
@@ -809,4 +953,9 @@ onBeforeUnmount(() => {
 .kt-table input, .kt-table select, .toolbar select { min-height: 34px; }
 .kt-button { font-size: 12px; min-height: 36px; padding: 0 14px; }
 @media (max-width: 700px) { .kt-content { padding: 12px 10px; }.kt-heading { align-items: flex-end; }.title-row { align-items: flex-start; flex-wrap: wrap; }.title-row h1 { font-size: 17px; }.allocation { grid-template-columns: auto auto; }.allocation-track { grid-column: 1 / -1; grid-row: 2; }.summary-tiles { grid-template-columns: 1fr 1fr; }.score-summary { grid-template-columns: 1fr; }.toolbar-spacer { display: none; } }
-</style>
+.completion-cell { min-width: 150px; white-space: nowrap; }
+.completion-cell > * + * { margin-left: 6px; }
+.completion-badge { background: #e6f4ea; border-radius: 4px; color: #1e6b35; display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 8px; }
+.completion-bar { align-items: center; background: #f5f8fa; border: 1px solid #dbe4ea; border-radius: 6px; display: flex; gap: 12px; justify-content: space-between; margin-bottom: 12px; padding: 8px 12px; }
+.score-completion { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
+.score-completion .completion-bar { margin-bottom: 0; }</style>

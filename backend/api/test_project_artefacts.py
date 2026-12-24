@@ -68,7 +68,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
     def resource(self, efficiency=False):
         return {
             "id": "position-1", "cohort": "", "site": "Pune", "hiringType": "Efficiency" if efficiency else "External",
-            "language": "English", "pidCreationDate": "2026-01-01", "gscPid": "G101",
+            "language": "English", "pidCreationDate": "2026-01-01", "gscPid": "P60068789",
             "deletedPid": "D201" if efficiency else "", "jobLevel": "", "region": "EUR", "area": "EME", "country": "Egypt",
             "areaPid": "A401", "areaApmmId": "ABC123", "releaseDate": "2027-01-01",
             "requisitionId": "R301", "hiringStatus": "Onboarded", "remarks": "Ready",
@@ -193,7 +193,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         unlock_event = next(event for event in reversed(response.data["auditLog"]) if event["action"] == "reopen")
         self.assertEqual(unlock_event["reason"], "Change plan")
         self.assertEqual(unlock_event["unlockChanges"][-1]["changes"], [{
-            "type": "field_updated", "positionId": "position-1", "position": "G101",
+            "type": "field_updated", "positionId": "position-1", "position": "P60068789",
             "field": "Remarks", "from": "Ready", "to": "Updated after unlock",
         }])
         record = ProjectResources.objects.get(project=self.project)
@@ -232,12 +232,77 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         row = response.data["rows"][0]
         self.assertEqual(self.post("resources", rows=[{**row, "areaPid": "A999"}]).status_code, 400)
-        self.assertEqual(self.post("resources", rows=[{**row, "gscPid": "G999"}]).status_code, 403)
+        self.assertEqual(self.post("resources", rows=[{**row, "gscPid": "P60068799"}]).status_code, 403)
         self.assertEqual(self.post("resources", rows=[]).status_code, 403)
         response = self.post("resources", "reopen_area", reason="Correct area")
         self.assertEqual(response.status_code, 200)
         row = response.data["rows"][0]
         self.assertEqual(self.post("resources", rows=[{**row, "areaPid": "A999"}]).status_code, 200)
+
+    def test_cohort_complete_per_tab_locks_fields_and_area_submits_per_cohort(self):
+        first = {**self.resource(), "cohort": "Cohort 1", "jobLevel": "JL2", "pidCreationDate": ""}
+        second = {**self.resource(), "id": "position-2", "cohort": "Cohort 2", "jobLevel": "JL2", "gscPid": "P60068788"}
+        self.assertEqual(self.post("resources", rows=[first, second]).status_code, 200)
+        response = self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("PID Creation Date", response.data["error"])
+        rows = [{**first, "pidCreationDate": "2026-01-01"}, second]
+        self.assertEqual(self.post("resources", rows=rows).status_code, 200)
+        response = self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["cohortCompletion"]["execution"]["Cohort 1"]["by"], "owner@example.com")
+        self.assertEqual(response.data["cohortCompletion"]["hr"], {})
+        locked = self.post("resources", rows=[{**rows[0], "language": "French"}, second])
+        self.assertEqual(locked.status_code, 400)
+        self.assertIn("Reopen", locked.data["error"])
+        self.assertEqual(self.post("resources", rows=[{**rows[0], "remarks": "HR note"}, second]).status_code, 200)
+        self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1", reason="Fix").status_code, 403)
+
+        response = self.post("resources", "submit_area", cohort="Cohort 2")
+        self.assertEqual(response.status_code, 200, response.data)
+        locks = {row["cohort"]: bool(row["areaLockedAt"]) for row in response.data["rows"]}
+        self.assertEqual(locks, {"Cohort 1": False, "Cohort 2": True})
+
+    def test_cohort_tabs_feed_their_own_gantt_milestones_and_reopen_clears_only_that_cohort(self):
+        from api.services.gantt_derived import derived_states
+
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        self.registry.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.id}"]}
+        self.registry.save(update_fields=["assignments"])
+        cohorts = ["Cohort 1", "Cohort 2"]
+        rows = [
+            {**self.resource(), "cohort": "Cohort 1", "jobLevel": "JL2"},
+            {**self.resource(), "id": "position-2", "cohort": "Cohort 2", "jobLevel": "JL2", "gscPid": "P60068788"},
+        ]
+        self.assertEqual(self.post("resources", rows=rows).status_code, 200)
+
+        def gantt():
+            states = derived_states(self.project, cohorts)
+            return {
+                milestone: [states[f"{milestone}::{cohort}"]["complete"] for cohort in cohorts]
+                for milestone in ("resources-execution-complete", "resources-hr-joined", "resources-area-pid-release")
+            }
+
+        self.assertEqual(self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1").status_code, 200)
+        self.assertEqual(self.post("resources", "complete_cohort", tab="hr", cohort="Cohort 2").status_code, 200)
+        self.assertEqual(self.post("resources", "submit_area", cohort="Cohort 1").status_code, 200)
+        self.assertEqual(gantt(), {
+            "resources-execution-complete": [True, False],
+            "resources-hr-joined": [False, True],
+            "resources-area-pid-release": [True, False],
+        })
+        self.assertEqual(derived_states(self.project, cohorts)["resources-execution-complete::Cohort 1"]["completedBy"], "owner@example.com")
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1").status_code, 400)
+        self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1", reason="Fix PID").status_code, 200)
+        self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
+        self.assertEqual(self.post("resources", "reopen_area", cohort="Cohort 1", reason="Correct area").status_code, 200)
+        self.assertEqual(gantt(), {
+            "resources-execution-complete": [False, False],
+            "resources-hr-joined": [False, True],
+            "resources-area-pid-release": [False, False],
+        })
 
     def test_efficiency_does_not_require_recruitment_and_preserves_actual_doj(self):
         response = self.post("resources", rows=[self.resource(True)])
@@ -312,9 +377,12 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
     def test_resource_identifier_format_validation(self):
         valid = self.resource()
         self.assertEqual(self.post("resources", rows=[valid]).status_code, 200)
+        self.assertEqual(self.post("resources", rows=[{**valid, "gscPid": "g12345678"}]).status_code, 200)
+        for value in ("GSC-001", "12G", "G101", "P6006878", "P600687890", "PP0068789"):
+            response = self.post("resources", rows=[{**valid, "gscPid": value}])
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("exactly 8 numbers", response.data["error"])
         for field, value in (
-            ("gscPid", "GSC-001"),
-            ("gscPid", "12G"),
             ("deletedPid", "DEMO"),
             ("requisitionId", "R-301"),
         ):
@@ -324,6 +392,21 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
             response = self.post("resources", rows=[row])
             self.assertEqual(response.status_code, 400)
             self.assertIn("one alphabet followed only by numbers", response.data["error"])
+
+    def test_unchanged_legacy_gsc_pid_does_not_block_saving_other_rows(self):
+        from api.models import ProjectResources
+
+        legacy = {**self.resource(), "id": "legacy", "gscPid": "G103"}
+        self.assertEqual(self.post("resources", rows=[self.resource()]).status_code, 200)
+        record = ProjectResources.objects.get(project=self.project)
+        record.rows = [*record.rows, legacy]
+        record.save()
+        rows = ProjectResources.objects.get(project=self.project).rows
+        edited = [{**rows[0], "gscPid": "P60068781"}, rows[1]]
+        self.assertEqual(self.post("resources", rows=edited).status_code, 200, "legacy PID must not block saving")
+        changed = self.post("resources", rows=[edited[0], {**rows[1], "gscPid": "G104"}])
+        self.assertEqual(changed.status_code, 400)
+        self.assertIn("exactly 8 numbers", changed.data["error"])
 
     def test_apmm_id_format_validation(self):
         valid = self.resource()
@@ -409,6 +492,24 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         response = self.post("access-enablement", "reopen", reason="Update equipment")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["itConfirmation"], {})
+
+    def test_access_gantt_completion_uses_confirm_action_time_and_user(self):
+        from datetime import timedelta
+        from django.utils.dateparse import parse_datetime
+        from api.models import AccessEnablement
+        from api.views.project_gantt import _phase_tracker_states
+
+        self.ready_access()
+        self.assertEqual(self.post("access-enablement", "submit").status_code, 200)
+        record = AccessEnablement.objects.get(project=self.project)
+        confirmed = [entry for entry in record.audit_log if entry["action"] == "submit"][-1]
+        AccessEnablement.objects.filter(pk=record.pk).update(
+            updated_at=timezone.now() + timedelta(days=3), updated_by="later@example.com"
+        )
+        state = _phase_tracker_states(self.project)["phase-access-enablement"]
+        self.assertEqual(state["status"], "secured")
+        self.assertEqual(state["completedBy"], "owner@example.com")
+        self.assertEqual(state["completedAt"], parse_datetime(confirmed["at"]))
 
     def test_it_quantity_edit_reopens_confirmation(self):
         self.ready_access()

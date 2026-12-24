@@ -1,22 +1,54 @@
 import json
 import os
 import re
+from contextlib import ExitStack
+from uuid import uuid4
 
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.http import FileResponse
+from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import LearningCapabilityRecord, MigrationIntakeSubmission, MigrationTeam, ProjectPageEditLease, StakeholderRegistration
+from api.models import (
+    LearningCapabilityRecord, MigrationIntakeSubmission, MigrationTeam, ProjectMilestoneCompletion,
+    ProjectPageEditLease, ProjectResources, StakeholderRegistration,
+)
 from api.permissions.attributes_access import build_access_snapshot, get_request_email, normalize_email
 from api.services.learning_capability import validate_learning_state
 from api.services.project_artefacts import project_permissions
 from api.services import project_page_edit_lease as edit_leases
+from api.services.gantt_derived import KT_SCORE_FIELDS, KT_TAB_MILESTONES, cohort_rows, kt_completion_blockers, resource_tab_completions
 
 
 MAX_EVIDENCE_SIZE = 5 * 1024 * 1024
 ALLOWED_EVIDENCE_EXTENSIONS = {".xlsx", ".xls", ".csv", ".pdf", ".msg", ".eml", ".docx"}
+ATTACHMENT_EXTENSIONS = ALLOWED_EVIDENCE_EXTENSIONS | {".pptx", ".ppt", ".doc", ".png", ".jpg", ".jpeg"}
+# Server-managed keys kept in record.state but never accepted from the client.
+PRIVATE_STATE_KEYS = ("_attachments", "_completionHistory")
+KT_TAB_STATE_KEYS = {"foundation": "plans", "area": "kt"}
+KT_TAB_LABELS = {
+    "foundation": "GSC L&D Foundational Training", "area": "Area Knowledge Transfer",
+    "gsc-scores": "GSC training scores", "area-scores": "Area training scores",
+}
+
+
+def _cohort_names(project):
+    resources = ProjectResources.objects.filter(project=project).only("rows").first()
+    names = []
+    for row in (resources.rows if resources and isinstance(resources.rows, list) else []):
+        name = str(row.get("cohort") or "").strip() if isinstance(row, dict) else ""
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _completion_payload(project):
+    payload = {tab: {} for tab in KT_TAB_MILESTONES}
+    for (tab, cohort), record in resource_tab_completions(project, KT_TAB_MILESTONES).items():
+        payload[tab][cohort] = {"at": record.completed_at.isoformat(), "by": record.completed_by}
+    return payload
 
 
 def _record_permissions(project, email):
@@ -47,15 +79,27 @@ def _evidence_data(project, record):
 
 
 def _response_data(project, record, permissions):
+    state = dict(record.state) if record else {}
+    attachments = state.pop("_attachments", [])
+    history = state.pop("_completionHistory", [])
     return {
         "projectId": project.pk,
-        "state": record.state if record else {},
+        "state": state,
+        "attachments": [
+            {
+                "id": item["id"], "name": item["name"], "size": item["size"],
+                "url": f"/api/migration-dashboard/projects/{project.pk}/learning-capability/attachments/{item['id']}/",
+            }
+            for item in attachments
+        ],
         "saved": record is not None,
         "revision": record.revision if record else 0,
         "updatedAt": record.updated_at.isoformat() if record else "",
         "updatedBy": record.updated_by if record else "",
         "evidence": _evidence_data(project, record),
         "permissions": permissions,
+        "completion": _completion_payload(project),
+        "completionHistory": history if isinstance(history, list) else [],
     }
 
 
@@ -86,6 +130,8 @@ def learning_capability(request, project_id):
         return Response({"error": "Only the assigned Project Migration Manager or a Platform Super Admin can save L&D data."}, status=403)
 
     payload = request.data
+    if hasattr(payload, "get") and payload.get("action") in ("complete_cohort", "reopen_cohort"):
+        return _cohort_completion(request, project_id, email, payload)
     raw_state = payload.get("state") if hasattr(payload, "get") else None
     if isinstance(raw_state, str):
         try:
@@ -112,7 +158,13 @@ def learning_capability(request, project_id):
         if not file_name or len(file_name) > 255:
             return Response({"error": "Evidence file name must be 255 characters or fewer."}, status=400)
 
-    old_file_name = ""
+    attachments = request.FILES.getlist("attachments")
+    for file in attachments:
+        if os.path.splitext(file.name)[1].lower() not in ATTACHMENT_EXTENSIONS:
+            return Response({"error": f"Unsupported attachment: {file.name}"}, status=400)
+        if not 0 < file.size <= MAX_EVIDENCE_SIZE:
+            return Response({"error": f"{file.name} must be non-empty and no larger than 5 MB."}, status=400)
+
     with transaction.atomic():
         project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
         if not project:
@@ -133,7 +185,22 @@ def learning_capability(request, project_id):
         if record is None:
             record = LearningCapabilityRecord(project=project)
         old_file_name = record.evidence.name if record.evidence else ""
+        files = list(record.state.get("_attachments", []))
+        history = list(record.state.get("_completionHistory", []))
+        # Completed cohort plans and score columns stay as they were completed until reopened.
+        for tab, cohort in resource_tab_completions(project, KT_TAB_MILESTONES):
+            if tab in KT_SCORE_FIELDS:
+                _keep_score_field(record.state, state, cohort, KT_SCORE_FIELDS[tab])
+                continue
+            key = KT_TAB_STATE_KEYS[tab]
+            previous = (record.state.get(key) or {}) if isinstance(record.state.get(key), dict) else {}
+            if cohort in previous:
+                state[key][cohort] = previous[cohort]
+            else:
+                state[key].pop(cohort, None)
         record.state = state
+        if history:
+            record.state["_completionHistory"] = history
         record.revision += 1
         record.updated_by = email
         if upload:
@@ -146,15 +213,97 @@ def learning_capability(request, project_id):
             record.evidence_name = ""
             record.evidence_size = None
             record.evidence_type = ""
-        record.save()
+        # Only the locked record supplies existing storage keys, never client state.
+        with ExitStack() as cleanup:
+            for file in attachments:
+                uid = str(uuid4())
+                path = default_storage.save(f"learning_attachments/{project.pk}/{uid}", file)
+                cleanup.callback(default_storage.delete, path)
+                files.append({"id": uid, "path": path, "name": file.name, "size": file.size})
+            if files:
+                record.state["_attachments"] = files
+            record.save()
+            cleanup.pop_all()
         if old_file_name and old_file_name != (record.evidence.name if record.evidence else ""):
             transaction.on_commit(lambda name=old_file_name: default_storage.delete(name))
 
     return Response(_response_data(project, record, permissions))
 
 
+def _keep_score_field(previous_state, state, cohort, field):
+    previous = (previous_state.get("scores") or {}).get(cohort) if isinstance(previous_state.get("scores"), dict) else None
+    previous = previous if isinstance(previous, list) else []
+    rows = state["scores"].get(cohort)
+    if not isinstance(rows, list):
+        rows = state["scores"][cohort] = [dict(row) for row in previous if isinstance(row, dict)]
+    for index, row in enumerate(rows):
+        if isinstance(row, dict):
+            old = previous[index] if index < len(previous) and isinstance(previous[index], dict) else {}
+            row[field] = old.get(field, "")
+
+
+def _cohort_fte(project, cohort):
+    resources = ProjectResources.objects.filter(project=project).only("rows").first()
+    return len(cohort_rows(resources.rows if resources and isinstance(resources.rows, list) else [], cohort))
+
+
+def _cohort_completion(request, project_id, email, payload):
+    action = payload.get("action")
+    tab = payload.get("tab")
+    cohort = str(payload.get("cohort") or "").strip()
+    reason = str(payload.get("reason") or "").strip()
+    if tab not in KT_TAB_MILESTONES:
+        return Response({"error": "Choose the GSC L&D, Area or Training Scores tab."}, status=400)
+    if action == "reopen_cohort" and not reason:
+        return Response({"error": "Enter a reason to reopen this cohort."}, status=400)
+    if len(reason) > 2000:
+        return Response({"error": "Reason must be 2000 characters or fewer."}, status=400)
+    with transaction.atomic():
+        project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+        if not project:
+            return Response({"error": "Project not found."}, status=404)
+        permissions = _record_permissions(project, email)
+        if not permissions["edit"]:
+            return Response({"error": "Only the assigned Project Migration Manager or a Platform Super Admin can complete L&D plans."}, status=403)
+        lease = ProjectPageEditLease.objects.filter(project=project, page="learning-capability").first()
+        if not edit_leases.verify(lease, email, payload.get("editToken")):
+            return Response({"error": "Your edit session is not active. Reload and start editing again.", "code": "edit_lease_lost"}, status=409)
+        if cohort not in _cohort_names(project):
+            return Response({"error": "Select a current Resource Cohort."}, status=400)
+        record = LearningCapabilityRecord.objects.select_for_update().filter(project=project).first()
+        milestone = KT_TAB_MILESTONES[tab]
+        existing = ProjectMilestoneCompletion.objects.filter(project=project, milestone_id=milestone, cohort=cohort)
+        if action == "complete_cohort":
+            if existing.exists():
+                return Response({"error": f"{cohort} is already complete."}, status=400)
+            blockers = kt_completion_blockers(
+                record.state if record and isinstance(record.state, dict) else {}, tab, cohort, _cohort_fte(project, cohort)
+            )
+            if blockers:
+                return Response({"error": " ".join(blockers)}, status=400)
+            ProjectMilestoneCompletion.objects.create(
+                project=project, milestone_id=milestone, cohort=cohort, completed_at=timezone.now(), completed_by=email,
+            )
+        else:
+            if not existing.exists():
+                return Response({"error": f"{cohort} is not complete."}, status=400)
+            existing.delete()
+        if record:
+            state = dict(record.state) if isinstance(record.state, dict) else {}
+            history = list(state.get("_completionHistory", []))[-199:]
+            history.append({
+                "action": action, "tab": tab, "cohort": cohort, "by": email,
+                "at": timezone.now().isoformat(), "reason": reason,
+            })
+            state["_completionHistory"] = history
+            record.state = state
+            record.updated_by = email
+            record.save(update_fields=["state", "updated_by", "updated_at"])
+    return Response(_response_data(project, record, permissions))
+
+
 @api_view(["GET"])
-def download_learning_evidence(request, project_id):
+def download_learning_evidence(request, project_id, attachment_id=None):
     email = normalize_email(get_request_email(request))
     if not email:
         return Response({"error": "Sign in required. Missing SSO email."}, status=401)
@@ -164,6 +313,13 @@ def download_learning_evidence(request, project_id):
     if not _record_permissions(project, email)["view"]:
         return Response({"error": "You do not have permission to view this evidence."}, status=403)
     record = LearningCapabilityRecord.objects.filter(project=project).first()
+    if attachment_id is not None:
+        files = record.state.get("_attachments", []) if record else []
+        item = next((f for f in files if f["id"] == str(attachment_id)), None)
+        if not item or not default_storage.exists(item["path"]):
+            return Response({"error": "Attachment not found."}, status=404)
+        return FileResponse(default_storage.open(item["path"], "rb"), as_attachment=True,
+                            filename=item["name"], content_type="application/octet-stream")
     if not record or not record.evidence:
         return Response({"error": "Evidence file not found."}, status=404)
     return FileResponse(

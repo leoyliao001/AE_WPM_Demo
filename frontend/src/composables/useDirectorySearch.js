@@ -1,7 +1,7 @@
 import { onBeforeUnmount, ref, unref } from 'vue'
 import axios from 'axios'
 
-export function useDirectorySearch(endpoint) {
+export function useDirectorySearch(endpoint, { headers } = {}) {
   const results = ref([])
   const searched = ref(false)
   const loading = ref(false)
@@ -29,7 +29,7 @@ export function useDirectorySearch(endpoint) {
     timer = setTimeout(async () => {
       searched.value = true
       try {
-        const { data } = await axios.get(url, { params: { q: query } })
+        const { data } = await axios.get(url, { params: { q: query }, headers: headers ? headers() : undefined })
         if (current !== requestId) return
         results.value = data.rows || []
         if (data.hasMore) error.value = `Showing the first ${results.value.length} matches. Refine your search for more specific results.`

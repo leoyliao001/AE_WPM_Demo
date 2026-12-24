@@ -15,6 +15,29 @@ body {
   font-family: 'Maersk Text', sans-serif;
   overflow: hidden;
 }
+
+/* Compact page-header toolbar shared with the inline edit-session control. */
+.compact-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; }
+.compact-actions:has(> .session-inline) { gap: 6px; }
+.compact-actions > mc-button::part(button),
+.compact-actions > mc-menu > mc-button[slot="trigger"]::part(button) {
+  font-size: 12px;
+  height: 26px;
+  line-height: 1;
+  min-height: 26px;
+  padding: 0 10px;
+}
+.compact-actions > mc-button::part(text-and-icon),
+.compact-actions > mc-menu > mc-button[slot="trigger"]::part(text-and-icon) { gap: 4px; }
+.compact-actions > mc-button::part(text-and-icon-labels),
+.compact-actions > mc-menu > mc-button[slot="trigger"]::part(text-and-icon-labels) { font-size: 12px; }
+.compact-actions > mc-button.icon-only::part(button),
+.compact-actions > mc-menu > mc-button.icon-only[slot="trigger"]::part(button) { padding: 0; width: 26px; }
+.compact-actions > mc-button::part(icon),
+.compact-actions > mc-menu > mc-button[slot="trigger"]::part(icon) { height: 14px; width: 14px; }
+.compact-actions > a[href] { font-size: 12px; }
+.editor-title-row { align-items: center; display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; }
+.oa-session-row { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 </style>
 
 <template>

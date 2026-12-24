@@ -12,8 +12,7 @@
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="success" role="status">{{ success }}</p>
     <form v-if="editor" class="charter-editor" aria-labelledby="record-editor-title" @submit.prevent="saveRecord">
-      <ProjectEditSessionBar :session="session" />
-      <h2 id="record-editor-title">{{ editor.saved ? 'Edit' : 'Create' }} Project Charter record</h2>
+      <div class="editor-title-row"><h2 id="record-editor-title">{{ editor.saved ? 'Edit' : 'Create' }} Project Charter record</h2><ProjectEditSessionBar :session="session" inline /></div>
       <p><strong>{{ editor.migrationRequestId }} · {{ editor.projectName }}</strong> · Revision {{ editor.revision }} · {{ editor.locked ? 'Locked' : 'Draft' }}</p>
       <p>Only charter-owned database fields are maintained here. Project, leadership, scope, FTE and other source data must be updated in their source tables.</p>
       <p v-if="editor.sourceUpdated" class="source-warning">{{ editor.locked ? 'Source data has changed; the locked snapshot needs review.' : 'Source data has changed since this record was saved. Review it before saving.' }}</p>

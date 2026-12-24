@@ -5,11 +5,11 @@
       <div v-if="error" class="pa-feedback pa-feedback--error" role="alert">{{ error }} <button v-if="!record" class="pa-text-button" @click="load">Retry</button></div>
       <div v-if="success" class="pa-feedback pa-feedback--success" role="status">{{ success }}</div>
       <template v-if="record && !loading">
-        <ProjectEditSessionBar :session="session" />
         <header class="pa-hero">
           <div class="pa-heading">
             <div><p class="pa-eyebrow">Initiate / People &amp; capacity</p><h1>Resources</h1><span class="pa-status" :class="`pa-status--${record.status}`">{{ record.status.replaceAll('_', ' ') }}</span></div>
-            <div class="pa-actions">
+            <div class="pa-actions compact-actions">
+              <ProjectEditSessionBar :session="session" inline />
               <router-link class="pa-link" to="/resources">All resource projects</router-link>
               <mc-button v-if="record.frozen && record.permissions.reopen" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="openUnlockDialog" />
               <mc-button v-if="!record.frozen && (record.permissions.edit || record.permissions.area)" appearance="neutral" variant="outlined" label="Save draft" :disabled="!editable || cohortMode" @click="save()" />
@@ -58,7 +58,7 @@
                 </span>
               </div>
             </div>
-            <button type="button" class="pa-text-button" :disabled="cohortMode || !unassignedRows.length || !!busy" @click="startCohortCreation">+ Create Cohort</button>
+            <mc-button class="pa-cohort-start" type="button" appearance="primary" icon="plus" label="Create Cohort" :disabled="cohortMode || !!busy" @click="startCohortCreation" />
           </div>
           <div v-if="cohorts.length" class="pa-cohort-list">
             <div v-for="(cohort, index) in cohorts" :key="cohort.name" class="pa-cohort-chip" :style="{ '--cohort-accent': cohortColor(index) }">
@@ -73,9 +73,12 @@
             <span>Select resource positions in the Execution table below.</span>
             <strong>{{ cohortSelection.length }} position{{ cohortSelection.length === 1 ? '' : 's' }} selected</strong>
             <div>
-              <button type="button" class="pa-text-button" :disabled="!!busy" @click="cancelCohortCreation">Cancel</button>
-              <button type="button" class="pa-cohort-create" :disabled="!!busy || !cohortDraftName.trim() || !cohortSelection.length" @click="createCohort">Create Cohort</button>
+              <mc-button type="button" appearance="neutral" variant="outlined" fit="small" label="Cancel" :disabled="!!busy" @click="cancelCohortCreation" />
+              <mc-button type="button" appearance="primary" fit="small" label="Create Cohort" :disabled="!!busy" @click="createCohort" />
             </div>
+            <ul v-if="cohortBlockers.length" class="pa-cohort-warnings" role="alert">
+              <li v-for="message in cohortBlockers" :key="message">{{ message }}</li>
+            </ul>
           </div>
         </section>
         <section class="pa-panel">
@@ -93,6 +96,10 @@
               <strong>Note</strong>
               <p>For Backfill and Efficiency, Actual DOJ should be the date the FTE was associated to the new PID or onboarded onto the project.</p>
             </div>
+            <div class="pa-execution-guidance__note" role="note">
+              <strong>Complete Execution</strong>
+              <p>Complete each cohort separately with <b>Complete Execution</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution complete</b> for that cohort. Confirming the whole Resources page does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
+            </div>
           </div>
           <div v-if="tab === 'execution' && record.gscSiteRequests?.length" class="pa-gsc-requests" aria-label="GSC Site requests">
             <span v-for="request in record.gscSiteRequests" :key="request.id" class="pa-gsc-request" :class="`pa-gsc-request--${request.status}`">
@@ -104,7 +111,7 @@
           <p v-if="tab === 'execution' && generatedRowsPending && dirty" class="pa-feedback" role="status">
             {{ generatedRowsPending }} blank resource position{{ generatedRowsPending === 1 ? '' : 's' }} prepared to match Scope FTE. Save draft to keep them.
           </p>
-          <p v-if="tab === 'area'">Intake location is prefilled for new positions. Enter Area PID, Area APMM ID and release date, then submit to secure the sending-area details.</p>
+          <p v-if="tab === 'area'">Positions follow the cohorts assigned in Execution. Intake location is prefilled for new positions. Enter Area PID, Area APMM ID and release date for each position, then submit to secure the sending-area details.</p>
           <p v-else-if="tab === 'hr'">HR / TAA updates are saved to the same positions and reflected in Execution. External, IJP, Intern and Temporary positions require recruitment. Efficiency and Backfill positions do not require recruitment; their Actual DOJ and APMM ID are maintained in Execution.</p>
               <p v-if="tab !== 'execution'" class="pa-note">Execution and HR / TAA editing: Requestor, locked WPM Focal or Resources administrator. Area editing: the same users or a locked Area POC. Other Project Team members have read-only access. Reminder links open an email draft to the project Requestor.</p>
           <div class="pa-toolbar">
@@ -124,6 +131,17 @@
                     <strong v-else class="pa-cohort-tag" :style="{ '--cohort-accent': cohortColor(group.index) }">{{ group.name }}</strong>
                     <b>{{ group.rows.length }} position{{ group.rows.length === 1 ? '' : 's' }}</b>
                     <span v-if="!group.unassigned" class="pa-cohort-group__summary">{{ cohortSummary(group.rows) }}</span>
+                    <span v-if="!group.unassigned && ['execution', 'hr'].includes(tab)" class="pa-cohort-complete" @click.stop>
+                      <template v-if="cohortCompletion(tab, group.name)">
+                        <span class="pa-status pa-status--confirmed" :title="`Completed by ${cohortCompletion(tab, group.name).by || '—'}`">{{ tab === 'execution' ? 'Execution' : 'HR / TAA' }} complete · {{ dateTime(cohortCompletion(tab, group.name).at) }}</span>
+                        <mc-button v-if="record.permissions.reopen" class="pa-cohort-complete__button" appearance="neutral" variant="outlined" fit="small" label="Reopen" :disabled="!leaseCanEdit || !!busy || dirty" @click="reopenCohort(group.name)" />
+                      </template>
+                      <mc-button v-else-if="record.permissions.edit" class="pa-cohort-complete__button" appearance="primary" fit="small" :label="`Complete ${tab === 'execution' ? 'Execution' : 'HR / TAA'}`" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save draft before completing this cohort' : ''" @click="completeCohort(group.name)" />
+                    </span>
+                    <span v-else-if="!group.unassigned && tab === 'area'" class="pa-cohort-complete" @click.stop>
+                      <span v-if="group.rows.length && group.rows.every(row => row.areaLockedAt)" class="pa-status pa-status--confirmed">Area submitted</span>
+                      <mc-button v-else-if="canEditArea" appearance="primary" fit="small" label="Submit Area" :disabled="!!busy || dirty" :title="dirty ? 'Save draft before submitting this cohort' : ''" @click="save('submit_area', { cohort: group.name })" />
+                    </span>
                     <span class="pa-cohort-group__toggle">{{ group.collapsed ? 'Expand' : 'Collapse' }}</span>
                   </td>
                 </tr>
@@ -141,7 +159,7 @@
                     'pa-status--in_progress': row.hiringStatus === 'In Progress',
                     'pa-status--pending': row.hiringStatus === 'Pending',
                     'pa-status--not_applicable': row.hiringStatus === 'Not Applicable',
-                  }" :disabled="!canEdit || !requiresRecruitment(row.hiringType)" @click="editHiringStatus(row)">{{ row.hiringStatus }}</button>
+                  }" :disabled="!canEdit || !requiresRecruitment(row.hiringType) || cohortFieldLocked(row, 'hiringStatus')" @click="editHiringStatus(row)">{{ row.hiringStatus }}</button>
                 </template>
                 <mc-select v-else-if="column.options && cellEditable(row, column.key)" :key="column.key === 'hiringType' ? `hiring-type-${row.id}-${row.hiringType}-${hiringTypeSelectRevision}` : `${column.key}-${row.id}`" :class="{ 'pa-compact-select': ['site', 'hiringType', 'language'].includes(column.key), 'pa-job-level-select': column.key === 'jobLevel', 'pa-status-select': column.key === 'hiringStatus' }" :label="column.label" hiddenlabel fit="small" width="full-width" :listsearch="column.key !== 'hiringType'" optionsheight="260px" :value.prop="row[column.key]" :aria-label="column.label" @optionselected="selectCellOption(row, column.key, $event)">
                   <mc-option :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" value="">Select</mc-option><mc-option v-for="option in (column.key === 'hiringType' ? hiringTypeOptionsForRow(row) : column.options)" :key="option" :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" :value="option" :disabled="column.key === 'jobLevel' && option === 'JL4' && !jl4Available">{{ option }}</mc-option><mc-option v-if="column.key === 'site'" class="gsc-apply-option" :value="GSC_SITE_REQUEST_OPTION" divider>Apply new</mc-option>
@@ -157,8 +175,9 @@
                 <input v-else-if="cellEditable(row, column.key) && ['gscPid', 'deletedPid', 'requisitionId'].includes(column.key)"
                   v-model="row[column.key]"
                   type="text"
-                  pattern="[A-Za-z][0-9]+"
-                  title="Start with one alphabet followed only by numbers, for example G101"
+                  :pattern="column.key === 'gscPid' ? '[A-Za-z][0-9]{8}' : '[A-Za-z][0-9]+'"
+                  :title="column.key === 'gscPid' ? GSC_PID_MESSAGE : 'Start with one alphabet followed only by numbers, for example G101'"
+                  :placeholder="column.key === 'gscPid' ? 'P60068789' : ''"
                   :aria-label="column.label"
                   maxlength="128"
                   @input="validateResourceIdentifier(row, column.key, $event)" />
@@ -189,7 +208,7 @@
                 <input v-else-if="cellEditable(row, column.key)" v-model="row[column.key]" :type="column.date ? 'date' : 'text'" :aria-label="column.label" maxlength="500" />
                 <span v-else>{{ row[column.key] || '—' }}</span>
               </td>
-              <td class="pa-column--action"><span v-if="tab === 'area'" class="pa-status">{{ row.areaLockedAt ? 'Submitted' : 'Draft' }}</span><button v-else-if="tab === 'execution'" class="pa-text-button" :disabled="!canEdit || !!row.areaLockedAt" @click="removeRow(row)">Remove</button><span v-else>Synced to Execution</span></td>
+              <td class="pa-column--action"><span v-if="tab === 'area'" class="pa-status">{{ row.areaLockedAt ? 'Submitted' : 'Draft' }}</span><button v-else-if="tab === 'execution'" class="pa-text-button" :disabled="!canEdit || !!row.areaLockedAt || rowCohortCompleted(row)" @click="removeRow(row)">Remove</button><span v-else>Synced to Execution</span></td>
                   </tr>
                 </template>
               </template>
@@ -230,6 +249,41 @@
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeUnlockDialog" />
           <mc-button type="button" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="confirmUnlock" />
+        </div>
+      </mc-dialog>
+      <mc-dialog :open="!!cohortDialog" :heading="cohortDialog ? `${cohortDialog.action === 'complete' ? 'Complete' : 'Reopen'} ${cohortDialog.label}` : ''" dimension="small" showclosebutton @closing="closeCohortDialog">
+        <template v-if="cohortDialog?.action === 'complete'">
+          <p>Complete <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>?</p>
+          <p>The {{ cohortDialog.label }} fields of this cohort will be locked, and today's date will be recorded as the Actual of the Gantt milestone <b>{{ cohortDialog.label === 'Execution' ? 'Execution complete' : 'HR/TAA: resources joined' }}</b> for this cohort.</p>
+        </template>
+        <template v-else-if="cohortDialog">
+          <p>Reopen <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>? Its fields become editable again and the Gantt Actual for this cohort is cleared.</p>
+          <label class="unlock-dialog__field">
+            <span>Reason for reopening <span aria-hidden="true">*</span></span>
+            <textarea v-model="cohortDialogReason" rows="4" maxlength="2000" required :disabled="!!busy" />
+          </label>
+          <p v-if="cohortDialogError" class="unlock-dialog__error" role="alert">{{ cohortDialogError }}</p>
+        </template>
+        <div class="unlock-dialog__actions gsc-request-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeCohortDialog" />
+          <mc-button type="button" appearance="primary" :label="cohortDialog?.action === 'reopen' ? 'Reopen' : `Complete ${cohortDialog?.label || ''}`" :disabled="!leaseCanEdit || !!busy" @click="confirmCohortDialog" />
+        </div>
+      </mc-dialog>
+      <mc-dialog :open="createCohortDialogOpen" heading="Create Cohort" dimension="small" showclosebutton @closing="closeCreateCohortDialog">
+        <p>There are currently <strong>{{ cohorts.length }}</strong> Resource cohort{{ cohorts.length === 1 ? '' : 's' }}. Creating this cohort will bring the total to <strong>{{ cohorts.length + 1 }}</strong>.</p>
+        <p>Once Resources is confirmed and locked, each cohort creates one row in Plan, Execute, Monitor &amp; Control, and Close &amp; Realize Value; Initiate is unchanged.</p>
+        <p>After continuing, enter a cohort name, select positions in the Execution table, then select <b>Create Cohort</b>.</p>
+        <div class="unlock-dialog__actions gsc-request-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" @click="closeCreateCohortDialog" />
+          <mc-button type="button" appearance="primary" label="Continue" :disabled="!canEdit || !unassignedRows.length || !!busy" @click="confirmCohortCreation" />
+        </div>
+      </mc-dialog>
+      <mc-dialog :open="!!pendingDeleteCohort" heading="Delete Cohort" dimension="small" showclosebutton @closing="closeDeleteCohortDialog">
+        <p v-if="pendingDeleteCohort">Delete <strong>{{ pendingDeleteCohort.name }}</strong>? Its {{ pendingDeleteCohort.rows.length }} position{{ pendingDeleteCohort.rows.length === 1 ? '' : 's' }} will become unassigned; the resource positions will not be deleted.</p>
+        <p>After Resources is confirmed again, its Gantt rows and Plans will be removed and the cohort structure rebuilt.</p>
+        <div class="unlock-dialog__actions gsc-request-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeDeleteCohortDialog" />
+          <mc-button type="button" appearance="error" label="Delete Cohort" :disabled="!canEdit || !!busy" @click="confirmDeleteCohort" />
         </div>
       </mc-dialog>
       <mc-dialog :open="renameDialogOpen" heading="Rename Cohort" dimension="small" showclosebutton @closing="closeRenameDialog">
@@ -309,6 +363,8 @@ import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-dialog'
 import '../styles/projectArtefacts.css'
 
+const GSC_PID_PATTERN = /^[A-Za-z][0-9]{8}$/
+const GSC_PID_MESSAGE = 'GSC PID must be one alphabet followed by exactly 8 numbers (for example P60068789).'
 const generatedRowsPending = ref(0)
 const MAX_RESOURCE_ROWS = 1000
 const tab = ref('execution')
@@ -325,6 +381,8 @@ const areaReason = ref('')
 const unlockDialogOpen = ref(false)
 const unlockReason = ref('')
 const unlockReasonError = ref('')
+const createCohortDialogOpen = ref(false)
+const pendingDeleteCohort = ref(null)
 const renameDialogOpen = ref(false)
 const renameSource = ref('')
 const renameDraftName = ref('')
@@ -503,24 +561,45 @@ const cohorts = computed(() => {
 const unassignedRows = computed(() => resourceRows.value.filter(row => !String(row.cohort || '').trim()))
 const assignedRowCount = computed(() => resourceRows.value.length - unassignedRows.value.length)
 const cohortSelectableRows = computed(() => visibleRows.value.filter(row => !String(row.cohort || '').trim()))
+// GSC PIDs as last saved; unchanged pre-rule PIDs are accepted by the server.
+const savedGscPids = ref(new Map())
+watch(() => (dirty.value ? null : record.value?.rows), rows => {
+  if (rows) savedGscPids.value = new Map(rows.map(row => [row.id, String(row.gscPid || '').trim()]))
+}, { immediate: true })
+const invalidGscPidRows = computed(() => resourceRows.value.filter(row => {
+  const value = String(row.gscPid || '').trim()
+  return !GSC_PID_PATTERN.test(value) && !(value && savedGscPids.value.get(row.id) === value)
+}))
+const cohortBlockers = computed(() => {
+  const blockers = []
+  const name = cohortDraftName.value.trim()
+  if (!name) blockers.push('Enter a cohort name.')
+  else if (cohorts.value.some(cohort => cohort.name.toLocaleLowerCase() === name.toLocaleLowerCase())) blockers.push(`A cohort named "${name}" already exists.`)
+  if (!cohortSelection.value.length) blockers.push('Select at least one unassigned position in the Execution table.')
+  if (invalidGscPidRows.value.length) {
+    blockers.push(`${invalidGscPidRows.value.length} of ${resourceRows.value.length} position${resourceRows.value.length === 1 ? '' : 's'} need a valid GSC PID (for example P60068789). Creating a cohort saves the whole Resources table, so every row must pass.`)
+  }
+  return blockers
+})
 const allVisibleRowsSelected = computed(() => {
   const rows = cohortMode.value ? cohortSelectableRows.value : visibleRows.value
   const selection = cohortMode.value ? cohortSelection.value : selected.value
   return rows.length > 0 && rows.every(row => selection.includes(row.id))
 })
 const tableGroups = computed(() => {
-  if (tab.value !== 'execution' || cohortMode.value || !cohorts.value.length) {
+  const view = tab.value
+  if (!['execution', 'area', 'hr'].includes(view) || cohortMode.value || !cohorts.value.length) {
     return [{ key: 'all', rows: visibleRows.value, showHeader: false, collapsed: false }]
   }
   const groups = cohorts.value.flatMap((cohort, index) => {
     const rows = visibleRows.value.filter(row => String(row.cohort || '').trim() === cohort.name)
     if (!rows.length) return []
-    const key = `cohort:${cohort.name}`
+    const key = `${view}:cohort:${cohort.name}`
     return [{ key, name: cohort.name, rows, index, showHeader: true, collapsed: collapsedCohortGroups.value.has(key) }]
   })
   const unassigned = visibleRows.value.filter(row => !String(row.cohort || '').trim())
   if (unassigned.length) {
-    const key = 'cohort:unassigned'
+    const key = `${view}:unassigned`
     groups.push({ key, name: 'Not in a cohort', rows: unassigned, unassigned: true, showHeader: true, collapsed: collapsedCohortGroups.value.has(key) })
   }
   return groups
@@ -621,6 +700,8 @@ const auditActionLabel = action => ({
   reopen: 'Unlock Resources',
   submit_area: 'Submit Area details',
   reopen_area: 'Unlock Area details',
+  complete_cohort: 'Complete cohort',
+  reopen_cohort: 'Reopen cohort',
 }[action] || action)
 function auditChangeText(change) {
   if (change.type === 'status') return `${change.label}: ${change.from || '—'} → ${change.to || '—'}`
@@ -630,8 +711,9 @@ function auditChangeText(change) {
 }
 function validateResourceIdentifier(row, key, event) {
   const value = String(row[key] || '').trim()
-  const valid = !value || /^[A-Za-z][0-9]+$/.test(value)
-  event.target.setCustomValidity(valid ? '' : 'Start with one alphabet followed only by numbers, for example G101.')
+  const isGscPid = key === 'gscPid'
+  const valid = !value || (isGscPid ? GSC_PID_PATTERN : /^[A-Za-z][0-9]+$/).test(value)
+  event.target.setCustomValidity(valid ? '' : isGscPid ? GSC_PID_MESSAGE : 'Start with one alphabet followed only by numbers, for example G101.')
   if (!valid) event.target.reportValidity()
 }
 function validateApmmId(row, key, event) {
@@ -660,7 +742,7 @@ function updateResourceDate(row, key, event) {
   }
   const [, day, month, year] = match
   const iso = `${year}-${month}-${day}`
-  const parsed = new Date(`${iso}T00:00:00`)
+  const parsed = new Date(`${iso}T00:00:00Z`)
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== iso) {
     event.target.setCustomValidity('Enter a valid date.')
     event.target.reportValidity()
@@ -675,7 +757,7 @@ function formatIsoFromDisplay(value) {
   if (!match) return ''
   const [, day, month, year] = match
   const iso = `${year}-${month}-${day}`
-  const parsed = new Date(`${iso}T00:00:00`)
+  const parsed = new Date(`${iso}T00:00:00Z`)
   return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== iso ? '' : iso
 }
 function selectCellOption(row, key, event) {
@@ -733,8 +815,57 @@ function confirmHiringTypeChange() {
     pending.control.value = pending.value
   })
 }
+const EXECUTION_LOCK_FIELDS = ['site', 'hiringType', 'language', 'pidCreationDate', 'gscPid', 'deletedPid', 'jobLevel']
+const HR_LOCK_FIELDS = ['requisitionId', 'hiringStatus', 'remarks', 'tentativeDoj', 'actualDoj', 'apmmId']
+function cohortCompletion(tabName, cohort) {
+  return record.value?.cohortCompletion?.[tabName]?.[String(cohort || '').trim()] || null
+}
+function cohortFieldLocked(row, key) {
+  return (EXECUTION_LOCK_FIELDS.includes(key) && Boolean(cohortCompletion('execution', row.cohort))) ||
+    (HR_LOCK_FIELDS.includes(key) && Boolean(cohortCompletion('hr', row.cohort)))
+}
+function rowCohortCompleted(row) {
+  return Boolean(cohortCompletion('execution', row.cohort) || cohortCompletion('hr', row.cohort))
+}
+const cohortDialog = ref(null)
+const cohortDialogReason = ref('')
+const cohortDialogError = ref('')
+function openCohortDialog(action, cohort) {
+  cohortDialog.value = { action, cohort, tab: tab.value, label: tab.value === 'execution' ? 'Execution' : 'HR / TAA' }
+  cohortDialogReason.value = ''
+  cohortDialogError.value = ''
+}
+function closeCohortDialog() {
+  if (busy.value) return
+  cohortDialog.value = null
+}
+function completeCohort(cohort) {
+  openCohortDialog('complete', cohort)
+}
+function reopenCohort(cohort) {
+  openCohortDialog('reopen', cohort)
+}
+async function confirmCohortDialog() {
+  const dialog = cohortDialog.value
+  if (!dialog) return
+  if (dialog.action === 'complete') {
+    const done = await save('complete_cohort', { tab: dialog.tab, cohort: dialog.cohort })
+    cohortDialog.value = null
+    if (done) success.value = `${dialog.label} completed for ${dialog.cohort}. Gantt Actual updated.`
+    return
+  }
+  const reason = cohortDialogReason.value.trim()
+  if (!reason) {
+    cohortDialogError.value = 'Enter a reason for reopening.'
+    return
+  }
+  const done = await save('reopen_cohort', { tab: dialog.tab, cohort: dialog.cohort, reason })
+  cohortDialog.value = null
+  if (done) success.value = `${dialog.cohort} reopened. Gantt Actual cleared.`
+}
 function cellEditable(row, key) {
   if (key === 'cohort') return false
+  if (tab.value !== 'area' && cohortFieldLocked(row, key)) return false
   if (tab.value === 'area') return canEditArea.value && !row.areaLockedAt
   if (!canEdit.value) return false
   if (tab.value === 'hr') return hrColumns.value.some(column => column.key === key)
@@ -830,12 +961,25 @@ function nextCohortName() {
   return `Cohort ${suffix}`
 }
 function startCohortCreation() {
+  if (!canEdit.value) return
+  success.value = ''
+  if (!resourceRows.value.length) {
+    error.value = 'Add resource positions before creating a cohort.'
+    return
+  }
+  if (!unassignedRows.value.length) {
+    error.value = 'All positions are already in a cohort. Delete a cohort or add positions before creating another.'
+    return
+  }
+  error.value = ''
+  createCohortDialogOpen.value = true
+}
+function closeCreateCohortDialog() {
+  createCohortDialogOpen.value = false
+}
+function confirmCohortCreation() {
+  createCohortDialogOpen.value = false
   if (!canEdit.value || !unassignedRows.value.length) return
-  const currentCount = cohorts.value.length
-  const nextCount = currentCount + 1
-  if (!window.confirm(
-    `There are currently ${currentCount} Resource cohort${currentCount === 1 ? '' : 's'}. Creating this cohort will bring the total to ${nextCount}. Once Resources is confirmed and locked, each cohort creates one row in Plan, Execute, Monitor & Control, and Close & Realize Value; Initiate is unchanged. Continue?`
-  )) return
   tab.value = 'execution'
   selected.value = []
   cohortSelection.value = []
@@ -855,6 +999,9 @@ function cohortColor(index) {
   return cohortPalette[index % cohortPalette.length]
 }
 function cohortSummary(rows) {
+  if (tab.value === 'area') {
+    return `Submitted ${rows.filter(row => row.areaLockedAt).length} / ${rows.length}`
+  }
   const recruitmentRows = rows.filter(row => HR_HIRING_TYPES.includes(row.hiringType))
   const onboarded = recruitmentRows.filter(row => row.hiringStatus === 'Onboarded').length
   return `Onboarded ${onboarded} / ${recruitmentRows.length} · Efficiency / Backfill ${rows.length - recruitmentRows.length}`
@@ -865,6 +1012,10 @@ function toggleCohortGroup(key) {
   collapsedCohortGroups.value = collapsed
 }
 async function createCohort() {
+  if (cohortBlockers.value.length) {
+    error.value = `Cannot create cohort yet: ${cohortBlockers.value.join(' ')}`
+    return
+  }
   const name = cohortDraftName.value.trim()
   if (!name) {
     error.value = 'Enter a cohort name.'
@@ -935,14 +1086,22 @@ async function submitRenameCohort() {
   closeRenameDialog()
   success.value = `${cohortName} renamed to ${nextName}.`
 }
-async function deleteCohort(cohort) {
-  if (!window.confirm(
-    `Delete "${cohort.name}"? Its ${cohort.rows.length} position${cohort.rows.length === 1 ? '' : 's'} will become unassigned; the resource positions will not be deleted. After Resources is confirmed again, its Gantt rows and Plans will be removed and the cohort structure rebuilt. Continue?`
-  )) return
+function deleteCohort(cohort) {
+  pendingDeleteCohort.value = cohort
+}
+function closeDeleteCohortDialog() {
+  if (busy.value) return
+  pendingDeleteCohort.value = null
+}
+async function confirmDeleteCohort() {
+  const cohort = pendingDeleteCohort.value
+  if (!cohort || !canEdit.value) return
   error.value = ''
   success.value = ''
   cohort.rows.forEach(row => { row.cohort = '' })
-  if (!await save()) {
+  const saved = await save()
+  pendingDeleteCohort.value = null
+  if (!saved) {
     cohort.rows.forEach(row => { row.cohort = cohort.name })
     return
   }
@@ -1137,14 +1296,15 @@ async function downloadImportTemplate() {
       worksheet.getColumn(columnNumber).numFmt = '@'
       const cell = `${letter}2`
       const digitCount = `SUMPRODUCT(--ISNUMBER(SEARCH(MID(${cell},ROW(INDIRECT("2:"&MAX(2,LEN(${cell})))),1),"0123456789")))`
+      const lengthRule = key === 'gscPid' ? `LEN(${cell})=9` : `LEN(${cell})>=2,LEN(${cell})<=128`
       worksheet.dataValidations.add(`${letter}2:${letter}1001`, {
         type: 'custom',
         allowBlank: true,
-        formulae: [`=IF(${cell}="",TRUE,AND(LEN(${cell})>=2,LEN(${cell})<=128,CODE(UPPER(LEFT(${cell},1)))>=65,CODE(UPPER(LEFT(${cell},1)))<=90,${digitCount}=LEN(${cell})-1))`],
+        formulae: [`=IF(${cell}="",TRUE,AND(${lengthRule},CODE(UPPER(LEFT(${cell},1)))>=65,CODE(UPPER(LEFT(${cell},1)))<=90,${digitCount}=LEN(${cell})-1))`],
         showErrorMessage: true,
         errorStyle: 'stop',
         errorTitle: 'Invalid Position ID',
-        error: 'Start with one alphabet followed only by numbers, for example G101 (maximum 128 characters).',
+        error: key === 'gscPid' ? GSC_PID_MESSAGE : 'Start with one alphabet followed only by numbers, for example G101 (maximum 128 characters).',
       })
     }
     const buffer = await workbook.xlsx.writeBuffer()
@@ -1206,7 +1366,8 @@ async function importData(event) {
         throw new Error('Temporary is unavailable for Mumbai, Chennai and Pune.')
       }
       if (row.language && !record.value.languages.includes(row.language)) throw new Error('Invalid language in workbook.')
-      for (const [key, label] of [['gscPid', 'GSC PID'], ['deletedPid', 'Deleted PID for Efficiency'], ['requisitionId', 'Requisition ID']]) {
+      if (row.gscPid && !GSC_PID_PATTERN.test(row.gscPid)) throw new Error(GSC_PID_MESSAGE)
+      for (const [key, label] of [['deletedPid', 'Deleted PID for Efficiency'], ['requisitionId', 'Requisition ID']]) {
         if (row[key] && !/^[A-Za-z][0-9]+$/.test(row[key])) {
           throw new Error(`${label} must start with one alphabet followed only by numbers (for example G101).`)
         }
@@ -1298,8 +1459,9 @@ async function importData(event) {
 .pa-cohort-builder input { border: 1px solid #c8d1d9; border-radius: 5px; font: inherit; height: 30px; min-width: 190px; padding: 0 8px; }
 .pa-cohort-builder > span,.pa-cohort-builder > strong { color: var(--muted); font-size: 10px; }
 .pa-cohort-builder > div { display: flex; gap: 8px; margin-left: auto; }
-.pa-cohort-create { background: #0073ab; border: 1px solid #0073ab; border-radius: 5px; color: white; cursor: pointer; font-size: 10px; font-weight: 700; padding: 7px 12px; }
-.pa-cohort-create:disabled { cursor: not-allowed; opacity: .5; }
+.pa-cohort-start { flex: 0 0 auto; }
+.pa-cohort-warnings { background: #fff8e6; border: 1px solid #f5c26b; border-radius: 6px; color: #7a4b00; flex-basis: 100%; font-size: 11px; margin: 0; padding: 8px 12px 8px 26px; }
+.pa-cohort-warnings li + li { margin-top: 3px; }
 .pa-cohort-group { background: #f4f7fa; cursor: pointer; }
 .pa-cohort-group:hover { background: #edf4f8; }
 .pa-cohort-group td { color: #344054; font-size: 12px; }
@@ -1308,8 +1470,11 @@ async function importData(event) {
 .pa-cohort-tag { background: #e8f4fa; border-radius: 10px; color: var(--cohort-accent); padding: 3px 8px; }
 .pa-cohort-group__summary,.pa-cohort-group__toggle { color: var(--muted); margin-left: 12px; }
 .pa-cohort-group__toggle { float: right; }
+.pa-cohort-complete { display: inline-flex; align-items: center; gap: 8px; margin-left: 16px; vertical-align: middle; cursor: default; }
+.pa-cohort-complete__button::part(button) { height: 24px; min-height: 24px; padding: 0 10px; font-size: 12px; line-height: 1; }
+.pa-execution-guidance { display: grid; gap: 8px; }
 @media (max-width: 700px) {
   .pa-cohort-builder > div { margin-left: 0; width: 100%; }
-  .pa-cohort-builder > div button:last-child { margin-left: auto; }
+  .pa-cohort-builder > div mc-button:last-child { margin-left: auto; }
 }
 </style>

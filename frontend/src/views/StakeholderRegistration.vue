@@ -8,7 +8,6 @@
       </div>
 
       <template v-else-if="registration">
-        <ProjectEditSessionBar :session="session" />
         <header class="project-header">
           <div class="project-heading">
             <div class="title-line">
@@ -22,56 +21,79 @@
               <span>{{ registration.updatedAt ? `Last saved ${formatDate(registration.updatedAt)}` : 'Not yet saved' }}</span>
             </div>
           </div>
-          <div class="header-actions">
+          <div class="header-actions compact-actions">
             <PermissionsRulesHelp title="Stakeholder Registration">
               <section>
                 <h3>Who can view and edit?</h3>
                 <ul>
                   <li>Signed-in users can view the registration.</li>
-                  <li>Assigned Migration Managers, assigned WPM Focals and Super Admins can edit this registration.</li>
-                  <li><strong>Migration Managers</strong> and <strong>Super Admins</strong> may assign all stakeholder roles. The manager assignment must be saved but need not be locked.</li>
-                </ul>
-              </section>
-              <section>
-                <h3>Project Team defaults and manual assignment</h3>
-                <ol>
-                  <li>Migration Team Managers and Members are Project Team defaults. Select a Project Team member or search the directory directly in a role; selected directory people are added to the team when saved.</li>
-                  <li><strong>Migration Manager</strong> defaults to Migration Team records with Role=Manager. Editors can also search the people directory to assign someone to this project.</li>
-                  <li><strong>WPM Focals</strong> are automatically locked at project creation when Migration Team supplies a default focal. Unlock the role before changing the selection.</li>
-                  <li>Select <strong>Save draft</strong> to persist changes. Adding people or changing selections locally is not a database save.</li>
-                </ol>
-                <p>A project supports up to 100 Project Team members. Unlock a person's assigned roles before removing them from the roster.</p>
-              </section>
-              <section>
-                <h3>Who may change restricted assignments?</h3>
-                <p>For editors who are neither assigned Migration Managers nor Super Admins, these additional rules apply to assigned people, notes and applicability:</p>
-                <ul>
-                  <li v-for="role in allRoles.filter((item) => item.assignmentRule)" :key="role.code">
-                    <strong>{{ role.label }}</strong>: assigned by <strong>{{ role.assignmentRule }}</strong>.
-                    Your current permission: <strong>{{ registration.assignmentPermissions?.[role.code] ? 'Allowed' : 'Not allowed' }}</strong>.
-                  </li>
-                  <li>The assigning person's signed-in email must match a Project Team member already assigned and <strong>locked</strong> in the designated assigner role. Save and lock that role first.</li>
+                  <li>Assigned <strong>Migration Managers</strong>, assigned <strong>WPM Focals</strong> and <strong>Super Admins</strong> can edit it.</li>
+                  <li>Migration Managers and Super Admins may assign every role. Other editors follow the restricted-assignment rules below.</li>
                   <li>Being the original Requestor alone does not grant edit access.</li>
                 </ul>
               </section>
               <section>
-                <h3>Lock, unlock and complete</h3>
+                <h3>Edit session</h3>
                 <ul>
-                  <li>Use <strong>Save and lock</strong> to save a role and confirm it. Once locked, its people, notes and applicability cannot change until <strong>Unlock</strong> is selected.</li>
+                  <li>Select <strong>Edit</strong> to start an edit session. Only one person can edit this page at a time; others see who is editing and the page refreshes automatically.</li>
+                  <li>A session lasts up to 10 minutes. Save before it ends; closing the page releases the session shortly afterwards. Select <strong>Finish editing</strong> to release it immediately.</li>
+                  <li><strong>Save draft</strong> and <strong>Lock Page</strong> appear only while you hold the session.</li>
+                  <li>A Super Admin can <strong>Override</strong> another user's session with a reason; the override is recorded in the audit log.</li>
+                </ul>
+              </section>
+              <section>
+                <h3>Assigning people</h3>
+                <ol>
+                  <li>Open a role card, then select a Project Team member or search the people directory (at least 2 characters). Directory selections are added to the Project Team when saved; a project supports up to 100 Project Team members.</li>
+                  <li>Migration Team Managers and Members are Project Team defaults.</li>
+                  <li><strong>Migration Manager</strong> is optional and defaults to Migration Team records with Role=Manager. Assigned WPM Focals, Migration Managers and Super Admins can change it here; WPM Focals and Super Admins can also change it from Migration Portfolio, which keeps existing locks.</li>
+                  <li><strong>WPM Focals</strong> default to Migration Team records with Role=Wpm_Focal and are locked automatically at project creation. Unlock the role before changing it.</li>
+                  <li>Select <strong>Save draft</strong> to persist changes. Selections in the role panel are not saved until then. Changes here never modify the Migration Team table.</li>
+                </ol>
+              </section>
+              <section>
+                <h3>Restricted assignments</h3>
+                <p>For editors who are neither assigned Migration Managers nor Super Admins, these roles (people, notes and applicability) can only be changed by:</p>
+                <ul>
+                  <li v-for="role in allRoles.filter((item) => item.assignmentRule)" :key="role.code">
+                    <strong>{{ role.label }}</strong>: <strong>{{ role.assignmentRule }}</strong>.
+                    Your current permission: <strong>{{ registration.assignmentPermissions?.[role.code] ? 'Allowed' : 'Not allowed' }}</strong>.
+                  </li>
+                  <li>Your signed-in email must match a person already assigned and <strong>locked</strong> in that assigner role. Save and lock the assigner role first.</li>
+                </ul>
+              </section>
+              <section>
+                <h3>Role locks</h3>
+                <ul>
+                  <li><strong>Save and lock</strong> saves a role and confirms it. A locked role's people, notes and applicability cannot change until it is <strong>Unlocked</strong>.</li>
                   <li>Unlocking a role does not grant permission to change a restricted assignment.</li>
-                  <li>All required roles must contain at least one person; required roles cannot be marked <strong>Not applicable</strong>. Optional roles may be marked Not applicable.</li>
-                  <li>At least one MSP is required. Enter a unique MSP name and select exactly one Project Team focal for each MSP.</li>
-                  <li>After every required role is filled and individually locked, select <strong>Lock Page</strong>. Optional roles need not be locked.</li>
-                  <li>Only a manually locked page shows <strong>Secured</strong> on Project Phases and Gantt. Unlocking a required role clears page completion; use <strong>Unlock Page</strong> before changing optional roles or the Project Team.</li>
-                  <li>This register has no separate submit or revision-reason step. Existing registrations also require a manual Lock Page.</li>
-                  <li>Save, lock and unlock actions record who acted and when in the audit log. Stakeholder registration is not itself a Business Case approval; formal approval permissions and stages remain separate.</li>
+                  <li>Required roles need at least one person and cannot be marked <strong>Not applicable</strong>. Optional roles (Migration Manager, Business Resilience) may be marked Not applicable and need not be locked.</li>
+                  <li><strong>MSP Focals</strong>: add at least one MSP with a unique name and exactly one focal person each.</li>
+                </ul>
+              </section>
+              <section>
+                <h3>Lock Page and completion</h3>
+                <ul>
+                  <li>When every required role is filled and locked, select <strong>Lock Page</strong>. Status changes to <strong>Secured</strong> on Project Phases.</li>
+                  <li>The Gantt milestone <strong>Registration complete</strong> takes its Actual date from the time the page was locked.</li>
+                  <li>While the page is locked, only <strong>Unlock Page</strong> or unlocking a required role is allowed. Unlocking a required role also unlocks the page and clears its completion.</li>
+                  <li>There is no separate submit or approval step. Stakeholder registration is not a Business Case approval.</li>
+                  <li>Save, lock and unlock actions are recorded with who acted and when in the Change Log. Use <strong>⋯ &gt; Export</strong> to download the registration.</li>
                 </ul>
               </section>
             </PermissionsRulesHelp>
             <span v-if="error" class="feedback feedback--error" role="alert">{{ error }}</span>
             <span v-if="success" class="feedback feedback--success" role="status">{{ success }}</span>
-            <mc-button appearance="neutral" variant="outlined" fit="small" :label="busy === 'export' ? 'Exporting…' : 'Export'" :disabled="Boolean(busy)" @click="exportRegistry" />
-            <mc-button appearance="primary" fit="small" :label="busy === 'save' ? 'Saving…' : 'Save draft'" :disabled="Boolean(busy) || !canEditPage" @click="saveDraft" />
+            <ProjectEditSessionBar :session="session" inline />
+            <mc-button v-if="leaseToken && registration.permissions?.edit" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock Page' : 'Lock Page'" :icon="pageLocked ? 'lock-unlocked' : 'lock'" :disabled="!leaseCanEdit || Boolean(busy) || (!pageLocked && !canLockPage)" :title="!pageLocked && !canLockPage ? 'Fill and lock every required role first.' : ''" @click="togglePageLock" />
+            <mc-button v-if="leaseToken" appearance="primary" fit="small" :label="busy === 'save' ? 'Saving…' : 'Save draft'" :disabled="Boolean(busy) || !canEditPage" @click="saveDraft" />
+            <mc-menu position="bottom-right" class="more-menu">
+              <mc-button slot="trigger" class="icon-only" appearance="neutral" variant="plain" fit="small" icon="ellipsis-vertical" hiddenlabel label="More actions" title="More actions" />
+              <mc-list>
+                <mc-list-item :label="busy === 'export' ? 'Exporting…' : 'Export'" icon="tray-arrow-down" :disabled="Boolean(busy)" @click="exportRegistry" />
+
+              </mc-list>
+            </mc-menu>
           </div>
         </header>
 
@@ -86,8 +108,6 @@
               <strong>{{ assignedRoleCount }} of {{ allRoles.length }} roles filled</strong>
               <span v-if="unassignedCount" class="summary-badge summary-badge--red">{{ unassignedCount }} required to assign</span>
               <span v-if="unlockedCount" class="summary-badge summary-badge--amber">{{ unlockedCount }} required to lock</span>
-              <mc-button appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock Page' : 'Lock Page'" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (!pageLocked && !canLockPage)" @click="togglePageLock" />
-              <mc-button appearance="primary" fit="small" label="+ Add person" :disabled="Boolean(busy) || !canEditPage" @click="teamPanelOpen = true" />
             </div>
           </div>
 
@@ -260,50 +280,6 @@
           </footer>
         </aside>
       </div>
-
-      <div v-if="teamPanelOpen" class="drawer-backdrop drawer-backdrop--top" @click.self="teamPanelOpen = false">
-        <aside class="drawer drawer--team" aria-labelledby="team-editor-title">
-          <header class="drawer-header"><div><p class="eyebrow">Project roster</p><h2 id="team-editor-title">Project Team</h2><span class="drawer-source">{{ teamMembers.length }} people · {{ registration.migrationTeamMemberCount }} Migration Team defaults</span></div><button class="close-button" type="button" aria-label="Close Project Team" @click="teamPanelOpen = false">×</button></header>
-          <div class="drawer-content">
-            <p class="role-description">Migration Team Managers and Members are included as defaults. You can also add people manually or select them from a role's directory search.</p>
-            <p v-if="registration.migrationTeamDefaultsPending && registration.migrationTeamMemberCount" class="directory-message">These defaults are not saved yet. Select Save Project Team or Save draft to keep them.</p>
-            <form v-if="canEditPage" class="team-form" @submit.prevent="addTeamMember">
-              <div class="directory-lookup">
-                <label class="field-label">Search directory by name or email<input v-model="directoryQuery" type="search" autocomplete="off" placeholder="Enter a full name or email" /></label>
-                <button class="button button--outline" type="button" :disabled="directoryLoading" @click="searchDirectory">
-                  {{ directoryLoading ? 'Searching…' : 'Search' }}
-                </button>
-              </div>
-              <p v-if="directoryError" class="directory-message directory-message--error" role="alert">{{ directoryError }}</p>
-              <div v-if="directorySearched" class="directory-results" aria-live="polite">
-                <button
-                  v-for="person in directoryResults"
-                  :key="person.id"
-                  class="directory-result"
-                  type="button"
-                  :disabled="person.alreadyInTeam || !person.mail"
-                  @click="selectDirectoryPerson(person)"
-                >
-                  <span><strong>{{ person.displayName }}</strong><small>{{ person.mail || 'No email address' }}</small></span>
-                  <span class="directory-result__action">{{ person.alreadyInTeam ? 'Already added' : 'Select' }}</span>
-                </button>
-                <p v-if="!directoryResults.length" class="directory-message">No directory matches found.</p>
-              </div>
-              <label class="field-label">Full name<input v-model="newMember.fullName" required type="text" autocomplete="name" /></label>
-              <label class="field-label">Email<input v-model="newMember.email" required type="email" autocomplete="email" /></label>
-              <label class="field-label">Title<input v-model="newMember.title" type="text" /></label>
-              <div class="form-pair"><label class="field-label">Organization<input v-model="newMember.organization" type="text" /></label><label class="field-label">Location<input v-model="newMember.location" type="text" /></label></div>
-              <button class="button button--primary" type="submit">Add to Project Team</button>
-            </form>
-            <h3 class="roster-heading">Current Project Team</h3>
-            <div v-if="teamMembers.length" class="team-roster">
-              <div v-for="person in teamMembers" :key="person.id" class="roster-person"><span class="avatar" :style="avatarStyle(person)">{{ initials(person.fullName) }}</span><span class="member-copy"><strong>{{ person.fullName }}</strong><small>{{ person.email }}<template v-if="person.title"> · {{ person.title }}</template></small></span><button v-if="canEditPage" class="remove-link" type="button" :disabled="isMemberLocked(person.id)" :title="isMemberLocked(person.id) ? 'Unlock assigned roles before removing this person.' : 'Remove from Project Team'" @click="removeTeamMember(person.id)">Remove</button></div>
-            </div>
-            <p v-else class="empty-picker">No Project Team members yet.</p>
-          </div>
-          <footer class="drawer-footer"><button class="button button--outline" type="button" @click="teamPanelOpen = false">Close</button><button v-if="canEditPage" class="button button--primary" type="button" :disabled="Boolean(busy)" @click="saveDraft">Save Project Team</button></footer>
-        </aside>
-      </div>
       </Teleport>
     </div>
   </PageShell>
@@ -323,6 +299,9 @@ import PermissionsRulesHelp from '../components/PermissionsRulesHelp.vue'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { useDirectorySearch } from '../composables/useDirectorySearch.js'
 import '@maersk-global/mds-components-core/mc-button'
+import '@maersk-global/mds-components-core/mc-menu'
+import '@maersk-global/mds-components-core/mc-list'
+import '@maersk-global/mds-components-core/mc-list-item'
 import '@maersk-global/mds-components-core/mc-icon'
 
 const route = useRoute()
@@ -336,15 +315,8 @@ const success = ref('')
 const activeRole = ref(null)
 const roleDraft = ref(null)
 const managerCandidateScope = ref('migration_team')
-const teamPanelOpen = ref(false)
 const auditExpanded = ref(false)
 const memberQuery = ref('')
-const newMember = ref(emptyMember())
-const directoryQuery = ref('')
-const directoryResults = ref([])
-const directorySearched = ref(false)
-const directoryLoading = ref(false)
-const directoryError = ref('')
 const {
   results: roleDirectoryResults, searched: roleDirectorySearched,
   loading: roleDirectoryLoading, error: roleDirectoryError,
@@ -605,87 +577,17 @@ function commitRoleDraft() {
   registration.value.assignments[activeRole.value.code] = clone(roleDraft.value)
 }
 
-function isMemberLocked(personId) {
-  return Object.entries(registration.value?.assignments || {}).some(([roleCode, assignment]) => {
-    if (!assignment.lockedAt) return false
-    if (roleCode === 'msp_focals') return assignment.mspRows.some((row) => row.personIds.includes(personId))
-    return assignment.personIds.includes(personId)
-  })
-}
-
-function removeTeamMember(personId) {
-  if (isMemberLocked(personId)) return
-  registration.value.teamMembers = teamMembers.value.filter((person) => person.id !== personId)
-  for (const assignment of Object.values(registration.value.assignments)) {
-    assignment.personIds = (assignment.personIds || []).filter((id) => id !== personId)
-    for (const row of assignment.mspRows || []) row.personIds = row.personIds.filter((id) => id !== personId)
-  }
-  if (roleDraft.value) {
-    roleDraft.value.personIds = roleDraft.value.personIds.filter((id) => id !== personId)
-    for (const row of roleDraft.value.mspRows || []) row.personIds = row.personIds.filter((id) => id !== personId)
-  }
-}
-
-function addTeamMember() {
-  const fullName = newMember.value.fullName.trim()
-  const email = newMember.value.email.trim().toLowerCase()
-  if (!fullName || !email) return
-  if (teamMembers.value.some((person) => person.email.toLowerCase() === email)) {
-    error.value = `${email} is already in the Project Team.`
-    return
-  }
-  registration.value.teamMembers.push({ ...newMember.value, id: crypto.randomUUID(), fullName, email })
-  newMember.value = emptyMember()
-  error.value = ''
-  success.value = 'Person added to the Project Team draft.'
-}
-
-async function searchDirectory() {
-  const query = directoryQuery.value.trim()
-  directoryError.value = ''
-  directorySearched.value = true
-  directoryResults.value = []
-  if (query.length < 2) {
-    directoryError.value = 'Enter at least 2 characters to search.'
-    return
-  }
-
-  directoryLoading.value = true
-  try {
-    const { data } = await axios.get(
-      `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/people/`,
-      { params: { q: query } }
-    )
-    directoryResults.value = data.rows || []
-    if (data.hasMore) directoryError.value = `Showing the first ${directoryResults.value.length} matches. Refine your search for more specific results.`
-  } catch (caught) {
-    directoryError.value = caught?.response?.data?.error || caught?.response?.data?.detail || caught.message || 'Unable to search the directory.'
-  } finally {
-    directoryLoading.value = false
-  }
-}
-
-function selectDirectoryPerson(person) {
-  if (person.alreadyInTeam || !person.mail) return
-  newMember.value.fullName = person.displayName
-  newMember.value.email = person.mail
-  directoryResults.value = []
-  directorySearched.value = false
-  directoryError.value = ''
-  success.value = `${person.displayName} selected. Complete any optional details, then add them to the Project Team.`
-}
-
 const savedRegistration = ref('')
 const registrationDraft = () => JSON.stringify([teamMembers.value, registration.value?.assignments])
 const registrationDirty = computed(() => Boolean(registration.value) && (
   savedRegistration.value !== registrationDraft() ||
-  Object.values(newMember.value).some(value => value.trim()) ||
   (roleDraft.value && activeRole.value && JSON.stringify(roleDraft.value) !== JSON.stringify(assignmentFor(activeRole.value.code)))
 ))
 const sessionPending = computed(() => loading.value || Boolean(busy.value))
 useUnsavedChanges(registrationDirty, sessionPending)
 const session = useArtefactEditSession('stakeholder-registration', { reload: loadData, dirty: registrationDirty, pending: sessionPending })
 const leaseCanEdit = session.canEdit
+const leaseToken = session.token
 
 function applyRegistration(data) {
   registration.value = {
@@ -708,8 +610,6 @@ async function loadData() {
     applyRegistration(data)
     activeRole.value = null
     roleDraft.value = null
-    teamPanelOpen.value = false
-    newMember.value = emptyMember()
     return true
   } catch (caught) {
     registration.value = null
@@ -769,10 +669,6 @@ function unlockRole() {
 
 function togglePageLock() {
   return runRoleAction(pageLocked.value ? 'unlock_page' : 'lock_page')
-}
-
-async function saveTeam() {
-  if (await saveDraft()) teamPanelOpen.value = false
 }
 
 function exportRegistry() {
@@ -869,7 +765,8 @@ watch(projectId, () => {
 .status-chip--locked { background: #e6f5ec; color: #187a4b; }
 .project-meta { color: var(--muted); flex-wrap: wrap; font-size: 11px; gap: 8px; margin-top: 8px; }
 .project-meta span + span::before { color: #a7b2bb; content: '|'; margin-right: 8px; }
-.header-actions,.registry-actions { flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.header-actions,.registry-actions { flex-wrap: wrap; justify-content: flex-end; }
+.registry-actions { gap: 8px; }
 .button { align-items: center; background: #fff; border: 1px solid #cbd6df; border-radius: 5px; color: #253947; cursor: pointer; display: inline-flex; font: inherit; font-size: 11px; font-weight: 650; gap: 7px; justify-content: center; min-height: 35px; padding: 7px 12px; }
 .button:disabled,.remove-link:disabled { cursor: not-allowed; opacity: .5; }
 .button--primary { background: #0869c7; border-color: #0869c7; color: #fff; }
@@ -1524,10 +1421,6 @@ watch(projectId, () => {
   font-weight: 700;
 }
 
-.header-actions {
-  gap: 9px;
-}
-
 .button {
   border-color: #ced9e5;
   border-radius: 6px;
@@ -2024,4 +1917,5 @@ watch(projectId, () => {
     padding-right: 16px;
   }
 }
+
 </style>
