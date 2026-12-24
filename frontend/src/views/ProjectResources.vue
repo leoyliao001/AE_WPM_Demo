@@ -561,7 +561,15 @@ const cohorts = computed(() => {
 const unassignedRows = computed(() => resourceRows.value.filter(row => !String(row.cohort || '').trim()))
 const assignedRowCount = computed(() => resourceRows.value.length - unassignedRows.value.length)
 const cohortSelectableRows = computed(() => visibleRows.value.filter(row => !String(row.cohort || '').trim()))
-const invalidGscPidRows = computed(() => resourceRows.value.filter(row => !GSC_PID_PATTERN.test(String(row.gscPid || '').trim())))
+// GSC PIDs as last saved; unchanged pre-rule PIDs are accepted by the server.
+const savedGscPids = ref(new Map())
+watch(() => (dirty.value ? null : record.value?.rows), rows => {
+  if (rows) savedGscPids.value = new Map(rows.map(row => [row.id, String(row.gscPid || '').trim()]))
+}, { immediate: true })
+const invalidGscPidRows = computed(() => resourceRows.value.filter(row => {
+  const value = String(row.gscPid || '').trim()
+  return !GSC_PID_PATTERN.test(value) && !(value && savedGscPids.value.get(row.id) === value)
+}))
 const cohortBlockers = computed(() => {
   const blockers = []
   const name = cohortDraftName.value.trim()

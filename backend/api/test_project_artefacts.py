@@ -393,6 +393,21 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertIn("one alphabet followed only by numbers", response.data["error"])
 
+    def test_unchanged_legacy_gsc_pid_does_not_block_saving_other_rows(self):
+        from api.models import ProjectResources
+
+        legacy = {**self.resource(), "id": "legacy", "gscPid": "G103"}
+        self.assertEqual(self.post("resources", rows=[self.resource()]).status_code, 200)
+        record = ProjectResources.objects.get(project=self.project)
+        record.rows = [*record.rows, legacy]
+        record.save()
+        rows = ProjectResources.objects.get(project=self.project).rows
+        edited = [{**rows[0], "gscPid": "P60068781"}, rows[1]]
+        self.assertEqual(self.post("resources", rows=edited).status_code, 200, "legacy PID must not block saving")
+        changed = self.post("resources", rows=[edited[0], {**rows[1], "gscPid": "G104"}])
+        self.assertEqual(changed.status_code, 400)
+        self.assertIn("exactly 8 numbers", changed.data["error"])
+
     def test_apmm_id_format_validation(self):
         valid = self.resource()
         self.assertEqual(self.post("resources", rows=[valid]).status_code, 200)

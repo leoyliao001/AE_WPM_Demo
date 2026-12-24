@@ -208,7 +208,9 @@ def _resource_rows(payload, record, permissions, action, email, source, complete
         for field in EXECUTION_FIELDS + AREA_FIELDS + HR_FIELDS:
             value = row.get(field, "")
             normalized[field] = date_value(value, field) if field.endswith("Date") or field.endswith("Doj") else text(value, field)
-        _validate_gsc_pid(normalized["gscPid"])
+        # Unchanged PIDs saved before the 8-digit rule are kept so locked cohorts never block a save.
+        if not (old and normalized["gscPid"] and normalized["gscPid"] == old.get("gscPid")):
+            _validate_gsc_pid(normalized["gscPid"])
         _validate_resource_identifier("Deleted PID for Efficiency", normalized["deletedPid"])
         _validate_resource_identifier("Requisition ID", normalized["requisitionId"])
         _validate_resource_identifier("Area PID", normalized["areaPid"])

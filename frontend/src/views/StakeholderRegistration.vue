@@ -87,7 +87,6 @@
               <span v-if="unassignedCount" class="summary-badge summary-badge--red">{{ unassignedCount }} required to assign</span>
               <span v-if="unlockedCount" class="summary-badge summary-badge--amber">{{ unlockedCount }} required to lock</span>
               <mc-button appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock Page' : 'Lock Page'" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (!pageLocked && !canLockPage)" @click="togglePageLock" />
-              <mc-button appearance="primary" fit="small" label="+ Add person" :disabled="Boolean(busy) || !canEditPage" @click="teamPanelOpen = true" />
             </div>
           </div>
 
@@ -260,50 +259,6 @@
           </footer>
         </aside>
       </div>
-
-      <div v-if="teamPanelOpen" class="drawer-backdrop drawer-backdrop--top" @click.self="teamPanelOpen = false">
-        <aside class="drawer drawer--team" aria-labelledby="team-editor-title">
-          <header class="drawer-header"><div><p class="eyebrow">Project roster</p><h2 id="team-editor-title">Project Team</h2><span class="drawer-source">{{ teamMembers.length }} people · {{ registration.migrationTeamMemberCount }} Migration Team defaults</span></div><button class="close-button" type="button" aria-label="Close Project Team" @click="teamPanelOpen = false">×</button></header>
-          <div class="drawer-content">
-            <p class="role-description">Migration Team Managers and Members are included as defaults. You can also add people manually or select them from a role's directory search.</p>
-            <p v-if="registration.migrationTeamDefaultsPending && registration.migrationTeamMemberCount" class="directory-message">These defaults are not saved yet. Select Save Project Team or Save draft to keep them.</p>
-            <form v-if="canEditPage" class="team-form" @submit.prevent="addTeamMember">
-              <div class="directory-lookup">
-                <label class="field-label">Search directory by name or email<input v-model="directoryQuery" type="search" autocomplete="off" placeholder="Enter a full name or email" /></label>
-                <button class="button button--outline" type="button" :disabled="directoryLoading" @click="searchDirectory">
-                  {{ directoryLoading ? 'Searching…' : 'Search' }}
-                </button>
-              </div>
-              <p v-if="directoryError" class="directory-message directory-message--error" role="alert">{{ directoryError }}</p>
-              <div v-if="directorySearched" class="directory-results" aria-live="polite">
-                <button
-                  v-for="person in directoryResults"
-                  :key="person.id"
-                  class="directory-result"
-                  type="button"
-                  :disabled="person.alreadyInTeam || !person.mail"
-                  @click="selectDirectoryPerson(person)"
-                >
-                  <span><strong>{{ person.displayName }}</strong><small>{{ person.mail || 'No email address' }}</small></span>
-                  <span class="directory-result__action">{{ person.alreadyInTeam ? 'Already added' : 'Select' }}</span>
-                </button>
-                <p v-if="!directoryResults.length" class="directory-message">No directory matches found.</p>
-              </div>
-              <label class="field-label">Full name<input v-model="newMember.fullName" required type="text" autocomplete="name" /></label>
-              <label class="field-label">Email<input v-model="newMember.email" required type="email" autocomplete="email" /></label>
-              <label class="field-label">Title<input v-model="newMember.title" type="text" /></label>
-              <div class="form-pair"><label class="field-label">Organization<input v-model="newMember.organization" type="text" /></label><label class="field-label">Location<input v-model="newMember.location" type="text" /></label></div>
-              <button class="button button--primary" type="submit">Add to Project Team</button>
-            </form>
-            <h3 class="roster-heading">Current Project Team</h3>
-            <div v-if="teamMembers.length" class="team-roster">
-              <div v-for="person in teamMembers" :key="person.id" class="roster-person"><span class="avatar" :style="avatarStyle(person)">{{ initials(person.fullName) }}</span><span class="member-copy"><strong>{{ person.fullName }}</strong><small>{{ person.email }}<template v-if="person.title"> · {{ person.title }}</template></small></span><button v-if="canEditPage" class="remove-link" type="button" :disabled="isMemberLocked(person.id)" :title="isMemberLocked(person.id) ? 'Unlock assigned roles before removing this person.' : 'Remove from Project Team'" @click="removeTeamMember(person.id)">Remove</button></div>
-            </div>
-            <p v-else class="empty-picker">No Project Team members yet.</p>
-          </div>
-          <footer class="drawer-footer"><button class="button button--outline" type="button" @click="teamPanelOpen = false">Close</button><button v-if="canEditPage" class="button button--primary" type="button" :disabled="Boolean(busy)" @click="saveDraft">Save Project Team</button></footer>
-        </aside>
-      </div>
       </Teleport>
     </div>
   </PageShell>
@@ -336,15 +291,8 @@ const success = ref('')
 const activeRole = ref(null)
 const roleDraft = ref(null)
 const managerCandidateScope = ref('migration_team')
-const teamPanelOpen = ref(false)
 const auditExpanded = ref(false)
 const memberQuery = ref('')
-const newMember = ref(emptyMember())
-const directoryQuery = ref('')
-const directoryResults = ref([])
-const directorySearched = ref(false)
-const directoryLoading = ref(false)
-const directoryError = ref('')
 const {
   results: roleDirectoryResults, searched: roleDirectorySearched,
   loading: roleDirectoryLoading, error: roleDirectoryError,
@@ -605,81 +553,10 @@ function commitRoleDraft() {
   registration.value.assignments[activeRole.value.code] = clone(roleDraft.value)
 }
 
-function isMemberLocked(personId) {
-  return Object.entries(registration.value?.assignments || {}).some(([roleCode, assignment]) => {
-    if (!assignment.lockedAt) return false
-    if (roleCode === 'msp_focals') return assignment.mspRows.some((row) => row.personIds.includes(personId))
-    return assignment.personIds.includes(personId)
-  })
-}
-
-function removeTeamMember(personId) {
-  if (isMemberLocked(personId)) return
-  registration.value.teamMembers = teamMembers.value.filter((person) => person.id !== personId)
-  for (const assignment of Object.values(registration.value.assignments)) {
-    assignment.personIds = (assignment.personIds || []).filter((id) => id !== personId)
-    for (const row of assignment.mspRows || []) row.personIds = row.personIds.filter((id) => id !== personId)
-  }
-  if (roleDraft.value) {
-    roleDraft.value.personIds = roleDraft.value.personIds.filter((id) => id !== personId)
-    for (const row of roleDraft.value.mspRows || []) row.personIds = row.personIds.filter((id) => id !== personId)
-  }
-}
-
-function addTeamMember() {
-  const fullName = newMember.value.fullName.trim()
-  const email = newMember.value.email.trim().toLowerCase()
-  if (!fullName || !email) return
-  if (teamMembers.value.some((person) => person.email.toLowerCase() === email)) {
-    error.value = `${email} is already in the Project Team.`
-    return
-  }
-  registration.value.teamMembers.push({ ...newMember.value, id: crypto.randomUUID(), fullName, email })
-  newMember.value = emptyMember()
-  error.value = ''
-  success.value = 'Person added to the Project Team draft.'
-}
-
-async function searchDirectory() {
-  const query = directoryQuery.value.trim()
-  directoryError.value = ''
-  directorySearched.value = true
-  directoryResults.value = []
-  if (query.length < 2) {
-    directoryError.value = 'Enter at least 2 characters to search.'
-    return
-  }
-
-  directoryLoading.value = true
-  try {
-    const { data } = await axios.get(
-      `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/people/`,
-      { params: { q: query } }
-    )
-    directoryResults.value = data.rows || []
-    if (data.hasMore) directoryError.value = `Showing the first ${directoryResults.value.length} matches. Refine your search for more specific results.`
-  } catch (caught) {
-    directoryError.value = caught?.response?.data?.error || caught?.response?.data?.detail || caught.message || 'Unable to search the directory.'
-  } finally {
-    directoryLoading.value = false
-  }
-}
-
-function selectDirectoryPerson(person) {
-  if (person.alreadyInTeam || !person.mail) return
-  newMember.value.fullName = person.displayName
-  newMember.value.email = person.mail
-  directoryResults.value = []
-  directorySearched.value = false
-  directoryError.value = ''
-  success.value = `${person.displayName} selected. Complete any optional details, then add them to the Project Team.`
-}
-
 const savedRegistration = ref('')
 const registrationDraft = () => JSON.stringify([teamMembers.value, registration.value?.assignments])
 const registrationDirty = computed(() => Boolean(registration.value) && (
   savedRegistration.value !== registrationDraft() ||
-  Object.values(newMember.value).some(value => value.trim()) ||
   (roleDraft.value && activeRole.value && JSON.stringify(roleDraft.value) !== JSON.stringify(assignmentFor(activeRole.value.code)))
 ))
 const sessionPending = computed(() => loading.value || Boolean(busy.value))
@@ -708,8 +585,6 @@ async function loadData() {
     applyRegistration(data)
     activeRole.value = null
     roleDraft.value = null
-    teamPanelOpen.value = false
-    newMember.value = emptyMember()
     return true
   } catch (caught) {
     registration.value = null
@@ -769,10 +644,6 @@ function unlockRole() {
 
 function togglePageLock() {
   return runRoleAction(pageLocked.value ? 'unlock_page' : 'lock_page')
-}
-
-async function saveTeam() {
-  if (await saveDraft()) teamPanelOpen.value = false
 }
 
 function exportRegistry() {
