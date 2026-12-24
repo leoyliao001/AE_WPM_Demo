@@ -5,7 +5,7 @@
       fit="medium"
       icon="mi-info-circle"
       heading="How the Gantt works"
-      body="The Gantt is organised as Stage → Artefact → Milestone → Cohort. Each milestone has a Planned Start / End, a Responsible Owner, an Actual Completion Date and a Completion Status. Planned dates and Owners are maintained here by the Migration Manager. Actual dates and Status are never typed in the Gantt – they come automatically from the artefact pages."
+      body="The Gantt is organised as Stage → Artefact → Milestone → Cohort. Each milestone has a Planned Start / End, a Responsible Owner, an Actual Completion Date and a Completion Status. Planned dates and Owners are maintained here in an edit session. Actual dates and Status are never typed in the Gantt – they come automatically from the artefact pages."
     />
 
     <div class="rules-cards">
@@ -112,25 +112,27 @@
       <mc-accordion-item id="gantt-rules-planning" heading="Planning, Owner and editing" icon="mi-calendar" fit="medium" expanded>
         <ul slot="body" class="rules-list">
           <li>The Gantt can be edited only after Resources is completed and locked, because cohort milestones are created from Resources cohorts.</li>
-          <li>Click <strong>Edit</strong> to take the edit session; only one person can edit the Gantt at a time (<strong>Finish editing</strong> releases it). Changes are kept locally until <strong>Save</strong>; <strong>Discard changes</strong> reloads the saved plan.</li>
-          <li>Click a milestone name or its Gantt bar to open the side panel. Planned Start / End can be picked as exact dates or as ISO weeks (Monday to Sunday of the selected weeks). Planned End must be on or after Planned Start.</li>
-          <li>In Edit mode, drag a blue Planned bar to move both dates by whole weeks without changing the duration, or drag its left / right edge to change only the Planned Start / End week. Then use Save; updates to an already saved plan still require a comment. Actual and summary bars cannot be dragged.</li>
+          <li>Any signed-in user can edit Plans and Owners; the Gantt has no project-role restriction.</li>
+          <li>Click <strong>Edit</strong> to take the edit session; only one person can edit the Gantt at a time. A session lasts up to 10 minutes and <strong>Finish editing</strong> releases it; a Super Admin can <strong>Override</strong> another user's session with a reason. Changes are kept locally until <strong>Save</strong>; <strong>Discard changes</strong> reloads the saved plan.</li>
+          <li>Click a milestone name or its Gantt bar to open the side panel. Planned Start / End can be picked as exact dates or as ISO weeks (Monday to Sunday of the selected weeks). Planned End must be on or after Planned Start. <strong>Apply</strong> keeps the change in the page; <strong>Clear Plan</strong> removes it.</li>
+          <li>In Edit mode, drag a blue Planned bar to move both dates by whole weeks without changing the duration, or drag its left / right edge to change only the Planned Start / End week. Actual and summary bars cannot be dragged.</li>
           <li>The first save of a Plan is free. Changing an already saved Plan requires a comment on Save; every change is kept in the comment history (From → To, who, when) and can be viewed from the milestone.</li>
           <li>Responsible Owner: type a name or email. Stakeholder Registration members are suggested first, then the people directory (at least 2 characters). A valid email can also be entered directly. Each milestone and each cohort can have a different Owner.</li>
-          <li>Actual date, Completed By and Status cannot be edited in the Gantt; use the source page action described above.</li>
+          <li>Actual date, Completed By and Status cannot be edited in the Gantt; use the source page action described above. <strong>Refresh status</strong> reloads them from the artefact pages.</li>
         </ul>
       </mc-accordion-item>
 
       <mc-accordion-item id="gantt-rules-rollup" heading="Roll-up, statistics and display" icon="mi-chart-bars-vertical" fit="medium" expanded>
         <ul slot="body" class="rules-list">
-          <li><strong>Collapse / Expand:</strong> expand a Stage to see its Artefacts, an Artefact to see its Milestones, a Milestone to see its Cohorts. A collapsed row shows a summary bar: the earliest Planned Start to the latest Planned End of everything inside it, plus its Actual points.</li>
+          <li><strong>Collapse / Expand:</strong> expand a Stage to see its Artefacts, an Artefact to see its Milestones, a Milestone to see its Cohorts. By default Stages and Artefacts are expanded and cohort milestones are collapsed. <em>Expand all</em> opens every level; <em>Collapse all</em> keeps Stages open and collapses Artefacts and Milestones. A collapsed row shows a summary bar: the earliest Planned Start to the latest Planned End of everything inside it, plus its Actual points.</li>
           <li><strong>Roll-up status</strong> (cohort milestone, artefact, stage): Completed when every row inside is Completed; In Progress when any row is In Progress or Completed; otherwise Not Started.</li>
           <li><strong>Roll-up Actual:</strong> the range from the first to the last Actual date inside the group.</li>
           <li><strong>Week display:</strong> the timeline shows Calendar weeks (ISO, Monday to Sunday) above Timeline weeks (relative to the project, starting at <code>wk01</code> in the week after intake). Long field labels wrap so the week columns can use the remaining space. Scroll horizontally if not all weeks fit. Planned and Actual show Timeline weeks; dates before <code>wk01</code> show their ISO week instead. Hover over a value to see the exact dates.</li>
           <li><strong>Total Milestones</strong> counts every milestone row (each cohort row counts once). <strong>Planned Milestones</strong> counts rows with a Planned Start. <strong>Completed Milestones</strong> counts rows with Status Completed.</li>
           <li><strong>Stage navigation:</strong> click a stage card to show only that stage; <em>All stages</em> shows everything. Each card shows completed / total for that stage.</li>
           <li><strong>Project Phase filter:</strong> select one or more cohorts to show only their cohort rows; project-level milestones are always shown.</li>
-          <li><strong>Timeline rows:</strong> the upper Planned row shows the weeks covered by the dates set by the Migration Manager. The lower Actual row is read-only: the completion date from the source page is automatically matched to its project week. The Actual bar fills the completion week and is green when completion is on or before Planned End, and pink when late. Hover over the Actual bar for the exact date. The current week is highlighted in the timeline header.</li>
+          <li><strong>Timeline rows:</strong> the upper Planned row shows the weeks covered by the Planned dates. The lower Actual row is read-only: the completion date from the source page is automatically matched to its project week. The Actual bar fills the completion week and is green when completion is on or before Planned End (or no Plan is set), and red when after Planned End. Hover over the Actual bar for the exact date. The current week is highlighted and marked by the Today line.</li>
+          <li><strong>Overdue:</strong> a milestone whose Planned End has passed without completion shows an <em>Overdue</em> flag next to its Status.</li>
           <li><strong>Milestone and cohort detail:</strong> when a milestone is tracked per cohort, each cohort has its own Planned and Actual rows. Cohort rows are collapsed by default; expand the milestone (▸) or use Expand all to see them. A project-level milestone has its own pair of rows directly. Parent rows are read-only summaries; editing a cohort's plan or completing it doesn't change any other cohort.</li>
           <li>Stage Planned dates, Actual dates and Completion Status are stored per milestone and cohort so they can be reused by the Dashboard.</li>
         </ul>
@@ -164,7 +166,10 @@ const STAGES = [
     color: '#2563eb',
     note: 'Access & Enablement is not shown in Initiate; it belongs to Execute.',
     rows: [
-      pageLock('Stakeholder Registration', 'Registration complete', 'Stakeholder Registration'),
+      {
+        ...pageLock('Stakeholder Registration', 'Registration complete', 'Stakeholder Registration'),
+        notes: ['Lock Page is available only after every required role is filled and individually locked. Unlocking a required role also unlocks the page.'],
+      },
       pageLock('Opportunity Assessment', 'OA finalized', 'Opportunity Assessment'),
       pageLock('Scope Statement', 'Scope finalized', 'Scope Statement'),
       pageLock('Business Case', 'Business Case submitted', 'Business Case'),
@@ -336,7 +341,7 @@ const STAGES = [
         cohort: false,
         type: 'derived',
         source: 'Lessons Learnt page',
-        started: 'The lesson has been submitted.',
+        started: 'No In Progress state – Not Started until the lesson is submitted.',
         complete: 'The project lesson is submitted on Lessons Learnt. The submission time and submitter are the Actual date and Completed By.',
       },
       pageLock('Decisions & Agreements', 'BAU Control Agreement finalized', 'Decisions & Agreements'),

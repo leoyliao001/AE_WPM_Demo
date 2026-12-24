@@ -6,7 +6,8 @@
         <h1 id="ac-detail-title">Approvals</h1>
         <p><strong>{{ row.title }}</strong> · {{ row.id }} · {{ row.type }}</p>
       </div>
-      <div class="actions">
+      <div class="actions compact-actions">
+        <ProjectEditSessionBar :session="session" inline />
         <mc-button appearance="neutral" variant="plain" label="Reload latest" :disabled="session.busy.value || !!mode" @click="canLeave() && reload()" />
         <router-link :to="`/migration-dashboard/${row.projectId}/business-case`">View Business Case</router-link>
       </div>
@@ -26,7 +27,6 @@
   </header>
 
   <p v-if="syncError" role="alert">{{ syncError }}</p>
-  <ProjectEditSessionBar :session="session" />
   <section class="work" aria-labelledby="next-action">
     <div class="toolbar">
       <div>
@@ -512,7 +512,7 @@ async function save(action, requestFields) {
 .approach .actions:first-child label:has(:checked) { background:#e6f5fb; border-color:#0073ab }
 .approach .actions:first-child label:has(:disabled) { cursor:not-allowed }
 .approach .actions:first-child label:has(:disabled):not(:has(:checked)) { color:#545454; background:#f2f4f5; border-color:#dce1e5 }
-.toolbar, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
+.toolbar, .actions:not(.compact-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
 .toolbar { justify-content: space-between; }
 h1, h2 { font-family: 'Maersk Headline', Arial, sans-serif; }
 h1 { font-size: 40px; line-height: 46px; margin: 12px 0 8px; }

@@ -12,7 +12,10 @@
       <header class="bau-heading">
         <div>
           <mc-tag appearance="info" fit="small" label="BAU CONTROL AGREEMENT" />
-          <h1>Business as usual, agreed.</h1>
+          <div class="bau-title">
+            <h1>Business as usual, agreed.</h1>
+            <mc-tag :appearance="agreementStatus === 'confirmed' ? 'success' : 'info'" fit="small" :label="statusLabel" />
+          </div>
           <p>
             A simple record of how the Area and GSC will operate after hypercare exit.
             This documents the agreement. It does not create a new governance process.
@@ -21,7 +24,7 @@
             {{ project.migrationRequestId }} · {{ project.projectName }}
           </p>
         </div>
-        <mc-tag :appearance="agreementStatus === 'confirmed' ? 'success' : 'info'" fit="small" :label="statusLabel" />
+        <ProjectEditSessionBar v-if="!loading && !loadError" :session="session" inline />
       </header>
 
       <div v-if="loading" class="page-state" role="status">
@@ -40,7 +43,6 @@
       </div>
 
       <form v-else class="bau-form" @submit.prevent>
-        <ProjectEditSessionBar :session="session" />
         <section class="agreement-meta">
           <mc-input :disabled="!canEditForm"
             label="Migration"
@@ -570,17 +572,25 @@ watch(projectId, loadAgreement, { immediate: true })
 }
 
 .bau-heading {
-  align-items: flex-start;
+  align-items: center;
   display: flex;
   gap: 24px;
   justify-content: space-between;
   margin: 0 0 22px;
 }
 
-.bau-heading h1 {
+.bau-title {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 12px 0 8px;
+}
+
+.bau-title h1 {
   color: #00243d;
   font-size: clamp(26px, 3vw, 34px);
-  margin: 12px 0 8px;
+  margin: 0;
 }
 
 .bau-heading p {
@@ -756,6 +766,7 @@ watch(projectId, loadAgreement, { immediate: true })
 
 @media (max-width: 680px) {
   .bau-heading {
+    align-items: flex-start;
     flex-direction: column;
     gap: 12px;
   }

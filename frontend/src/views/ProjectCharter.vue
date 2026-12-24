@@ -5,7 +5,6 @@
     <p v-if="error" class="charter-error" role="alert">{{ error }}</p>
     <p v-if="success" class="charter-success" role="status">{{ success }}</p>
     <template v-if="charter && !loading">
-      <ProjectEditSessionBar :session="session" />
       <header class="charter-toolbar">
         <div>
           <strong>{{ charter.projectName }}</strong>
@@ -13,11 +12,12 @@
           <span v-if="charter.locked && charter.sourceUpdated" class="charter-review">Needs review</span>
           <p>{{ charter.migrationRequestId }} · Phase: Initiate · {{ charter.updatedAt ? `Last saved ${formatDate(charter.updatedAt)}` : 'Not yet saved' }}</p>
         </div>
-        <div class="charter-toolbar-actions">
-          <button type="button" :disabled="busy" @click="reload">Reload latest</button>
-          <button v-if="charter.canEdit" type="button" :disabled="busy || !leaseCanEdit" @click="save('save')">Save draft</button>
-          <button v-if="charter.canSubmit" type="button" class="charter-primary" :disabled="busy || !leaseCanEdit" @click="submit">Submit</button>
-          <button v-if="charter.canUnlock" type="button" :disabled="busy || !leaseCanEdit" @click="showUnlock = !showUnlock">Unlock</button>
+        <div class="compact-actions">
+          <ProjectEditSessionBar :session="session" inline />
+          <mc-button appearance="neutral" variant="outlined" fit="small" label="Reload latest" :disabled="busy" @click="reload" />
+          <mc-button v-if="charter.canEdit" appearance="neutral" variant="outlined" fit="small" label="Save draft" :disabled="busy || !leaseCanEdit" @click="save('save')" />
+          <mc-button v-if="charter.canSubmit" appearance="primary" fit="small" label="Submit" :disabled="busy || !leaseCanEdit" @click="submit" />
+          <mc-button v-if="charter.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="busy || !leaseCanEdit" @click="showUnlock = !showUnlock" />
         </div>
       </header>
       <form v-if="charter.canUnlock && showUnlock" class="charter-panel" @submit.prevent="unlock">
@@ -146,6 +146,7 @@ import PageShell from '../components/PageShell.vue'
 import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
+import '@maersk-global/mds-components-core/mc-button'
 
 const route = useRoute()
 const charter = ref(null)
@@ -345,7 +346,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 <style scoped>
 .charter-toolbar { align-items: center; display: flex; gap: 16px; justify-content: space-between; margin-bottom: 14px; }
-.charter-toolbar-actions { display: flex; gap: 8px; }
 .charter-review { color: #805b00; font-size: 12px; font-weight: 600; margin-left: 8px; }
 .charter-toolbar p, .charter-muted, small { color: #718096; font-size: 12px; }
 .charter-badge { background: #fff3df; border-radius: 20px; color: #9c6100; font-size: 11px; margin-left: 12px; padding: 5px 12px; }
@@ -368,7 +368,6 @@ p, li { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .charter-actions { display: flex; gap: 8px; margin-left: auto; }
 button { background: #fff; border: 1px solid #c9d8e6; border-radius: 4px; color: #006fba; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600; padding: 8px 14px; }
 button:disabled { cursor: not-allowed; opacity: .6; }
-.charter-primary { background: #1263d8; color: #fff; }
 textarea, input { border: 1px solid #cbd9e7; border-radius: 4px; box-sizing: border-box; color: #243a50; font: inherit; padding: 8px; width: 100%; }
 textarea { resize: vertical; }
 .charter-vision, .charter-preserve { white-space: pre-wrap; }

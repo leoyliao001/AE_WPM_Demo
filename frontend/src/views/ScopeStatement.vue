@@ -14,7 +14,6 @@
       </div>
 
       <template v-else>
-        <ProjectEditSessionBar :session="session" />
         <header class="scope-hero">
           <div class="scope-hero__top">
             <div class="scope-heading">
@@ -32,45 +31,52 @@
                 <span v-if="dirty" class="unsaved-dot" />
                 {{ busy ? 'Saving changes...' : dirty ? 'Unsaved changes' : statement.saved ? 'All changes saved' : 'Not yet saved' }}
               </span>
-              <div class="hero-actions__buttons">
+              <div class="hero-actions__buttons compact-actions">
+                <ProjectEditSessionBar :session="session" inline />
                 <mc-button v-if="canManage" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock' : 'Lock'" :disabled="isBusy || !leaseCanEdit" @click="pageLocked ? openUnlockDialog() : saveData('lock')" />
                 <PermissionsRulesHelp title="Scope Statement">
                   <section>
                     <h3>Who can view and edit?</h3>
                     <ul>
-                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> access, and assigned Stakeholder Registration members may view this page.</li>
-                      <li>Only the locked <strong>GSC Leaders</strong> and <strong>Area POC (Migration Owner)</strong> assignments in Stakeholder Registration can edit the Scope details.</li>
-                      <li>For now, a system-wide <strong>Super Admin</strong> is treated as the <strong>Migration Manager</strong> and may enter and confirm the top-level Migratable FTE only. Super Admin status does not grant permission to edit other Scope details.</li>
-                      <li>Being named in the Project Team without one of these locked role assignments does not grant editing permission.</li>
+                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> table access, and the locked GSC Leaders / Area POC may view this page.</li>
+                      <li>Only people assigned <strong>and locked</strong> as <strong>GSC Leaders</strong> or <strong>Area POC (Migration Owner)</strong> in Stakeholder Registration can edit assumptions and job-level FTE, upload attachments and Lock / Unlock the page.</li>
+                      <li>A <strong>Super Admin</strong> is temporarily treated as the Migration Manager and may enter and confirm the top-level <strong>Migratable FTE</strong> only. Super Admin does not grant permission to edit other Scope details or to lock the page.</li>
+                      <li>Being in the Project Team, or assigned but not locked, does not grant editing permission.</li>
+                    </ul>
+                  </section>
+                  <section>
+                    <h3>Edit session</h3>
+                    <ul>
+                      <li>Select <strong>Edit</strong> to start an edit session. Only one person can edit at a time; others see who is editing.</li>
+                      <li>A session lasts up to 10 minutes. Save before it ends, or select <strong>Finish editing</strong> to release it. A Super Admin can <strong>Override</strong> another user's session with a reason.</li>
                     </ul>
                   </section>
                   <section>
                     <h3>Draft, locked and review-required states</h3>
                     <p>Current state: <strong>{{ pageLocked ? 'Locked - read-only' : 'Open for editing' }}</strong><template v-if="statement.reviewRequired">; <strong>Scope review required</strong></template>.</p>
                     <ul>
-                      <li>In a draft, assigned GSC Leaders and the Area POC can update assumptions and job-level FTE, then select <strong>Save draft</strong>.</li>
+                      <li>In a draft, editors update assumptions and job-level FTE, then select <strong>Save draft</strong>.</li>
                       <li>A locked statement is read-only for everyone, including Super Admins. Select <strong>Unlock</strong> and enter a reason (maximum 2,000 characters) to edit it.</li>
                       <li>Unlocking preserves all values and attachments. Lock again after completing the changes.</li>
                     </ul>
                   </section>
                   <section>
-                    <h3>FTE agreement and evidence rules</h3>
+                    <h3>FTE agreement and attachment rules</h3>
                     <ol>
-                      <li>For each of <strong>JL1, JL2, JL3 and JL4</strong>, enter agreed FTE and final FTE. Exception FTE and exception reasons are summarized automatically from Opportunity Assessment tasks marked No.</li>
-                      <li>The system-wide Super Admin (temporarily treated as Migration Manager) enters and explicitly confirms the independent top-level <strong>Migratable FTE</strong> as a whole number. It is initially suggested from the agreed JL total; changing its value clears confirmation.</li>
-                      <li>Optionally upload shared files in <strong>Attachement</strong>. Accepted formats: <strong>PDF, DOCX, MSG, XLSX</strong>; each file must be non-empty and no larger than <strong>20 MB</strong>.</li>
-                      <li>Only assigned GSC Leaders and the Area POC can upload evidence or use the page-level <strong>Lock / Unlock</strong> control. The whole page, including FTE, assumptions and uploads, is locked together; downloads remain available while locked.</li>
+                      <li>For each of <strong>JL1, JL2, JL3 and JL4</strong>, enter Migratable FTE and Final agreement as whole numbers. Exception FTE and reasons are summarized automatically from Opportunity Assessment tasks marked No.</li>
+                      <li>The total job-level Migratable FTE cannot exceed the Intake ambition.</li>
+                      <li>The top-level <strong>Migratable FTE</strong> is a whole number, suggested from the Final agreement total until confirmed. The Super Admin must tick <strong>I confirm this Migratable FTE</strong>; changing the value clears the confirmation.</li>
+                      <li>Optionally upload shared files in <strong>Attachement</strong>: <strong>PDF, DOCX, MSG, XLSX</strong>, non-empty and up to <strong>20 MB</strong> each. Uploads are only possible while the page is unlocked; downloads remain available while locked.</li>
                     </ol>
                   </section>
                   <section>
                     <h3>Lock and downstream effects</h3>
                     <ul>
-                      <li>Lock validates and saves the current values, including manually confirmed Migratable FTE and all four job levels.</li>
-                      <li>Business Case and Charter read the manual Migratable FTE total. Financial calculations and final delivery commitments continue to use Final FTE by job level.</li>
-                      <li>Final project FTE is the sum of the four final FTE values; Intake ambition is retained as the baseline, not a required matching total.</li>
-                      <li>Assigned GSC Leaders and the Area POC can lock or unlock Scope. A fully locked page is shown as <strong>Secured</strong>.</li>
-                      <li>Changes to relevant Intake sources can require Scope review. Unlock, review and lock again. Unlocking or changing Scope can mark an existing submitted Business Case for review.</li>
-                      <li>Save, lock, unlock and evidence upload are recorded in the audit history; unlocking also records the reason.</li>
+                      <li><strong>Lock</strong> requires a confirmed whole-number Migratable FTE and both values for all four job levels. It saves the current values and locks the whole page, including uploads.</li>
+                      <li>A locked page shows <strong>Secured</strong> on Project Phases, and the Gantt milestone <strong>Scope finalized</strong> takes its Actual date from the lock time. Unlocking returns it to In Progress.</li>
+                      <li>Business Case and Charter read the confirmed Migratable FTE. Financial calculations and delivery commitments use Final agreement by job level; Final project FTE is their sum. Intake ambition is kept as the baseline.</li>
+                      <li>Changes to relevant Intake sources can mark Scope as review required: unlock, review and lock again. Unlocking or changing Scope can mark a submitted Business Case for review.</li>
+                      <li>Save, lock, unlock and uploads are recorded in the audit history; unlocking also records the reason.</li>
                     </ul>
                   </section>
                 </PermissionsRulesHelp>
@@ -747,7 +753,6 @@ watch(projectId, loadData, { immediate: true })
 h1 { font-family: 'Maersk Headline', 'Maersk Text', sans-serif; font-size: clamp(30px, 3vw, 44px); font-weight: 700; letter-spacing: -.045em; line-height: 1.1; margin: 0; }
 .scope-description { margin: 12px 0 0; font-size: 13px; line-height: 1.7; color: var(--scope-muted); }
 .hero-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 13px; padding-top: 8px; flex-shrink: 0; }
-.hero-actions__buttons { display: flex; gap: 10px; }
 .save-indicator { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--scope-muted); }
 .unsaved-dot { background: #d39a36; border-radius: 50%; width: 5px; height: 5px; }
 .status-badge { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 6px; font-size: 11px; font-weight: 600; white-space: nowrap; }

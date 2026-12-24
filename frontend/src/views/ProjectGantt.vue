@@ -31,7 +31,6 @@
     />
 
     <template v-if="!loadError">
-      <ProjectEditSessionBar :session="session" />
       <mc-tab-bar
         class="gantt-tabs"
         fit="medium"
@@ -87,7 +86,8 @@
               }}
             </p>
           </div>
-          <div class="panel-actions">
+          <div class="panel-actions compact-actions">
+            <ProjectEditSessionBar :session="session" inline />
             <mc-button
               appearance="neutral"
               variant="outlined"
@@ -1256,11 +1256,7 @@ watch(() => route.params.id, loadAll)
 }
 
 .panel-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
 }
 
 .gantt-notes {
