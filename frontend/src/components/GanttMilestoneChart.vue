@@ -26,7 +26,10 @@
       >
         <span class="mgantt-nav__eyebrow">ALL</span>
         <span class="mgantt-nav__name">All stages</span>
-        <span class="mgantt-nav__count">{{ stats.completed }} / {{ stats.total }} completed</span>
+        <span class="mgantt-nav__counts">
+          <span>{{ allStats.completed }} / {{ allStats.total }} completed</span>
+          <span>{{ allStats.planned }} / {{ allStats.total }} planned</span>
+        </span>
       </button>
       <button
         v-for="stage in stageCards"
@@ -40,7 +43,10 @@
       >
         <span class="mgantt-nav__eyebrow">{{ stage.description }}</span>
         <span class="mgantt-nav__name">{{ stage.name }}</span>
-        <span class="mgantt-nav__count">{{ stage.completed }} / {{ stage.total }} completed</span>
+        <span class="mgantt-nav__counts">
+          <span>{{ stage.completed }} / {{ stage.total }} completed</span>
+          <span>{{ stage.planned }} / {{ stage.total }} planned</span>
+        </span>
       </button>
     </div>
 
@@ -58,15 +64,13 @@
       </div>
     </div>
 
-    <div class="mgantt-scroll">
+    <div ref="chartScroll" class="mgantt-scroll" role="region" aria-label="Milestone timeline" tabindex="0">
       <table class="mgantt-table" :style="{ '--week-share': weekPosition(1), '--timeline-min-width': `${weeks.length * MIN_WEEK_WIDTH}px` }">
         <thead>
           <tr>
             <th class="mgantt-col-name mgantt-sticky">Stage / Artefact / Milestone / Cohort</th>
             <th class="mgantt-col-owner">Responsible Owner</th>
             <th class="mgantt-col-status">Status</th>
-            <th class="mgantt-col-date">Planned</th>
-            <th class="mgantt-col-actual">Actual</th>
             <th class="mgantt-col-axis mgantt-axis__labels">
               <span>{{ projectGanttFieldLabels.calendarWeeks }}</span>
               <span>{{ projectGanttFieldLabels.timelineWeeks }}</span>
@@ -136,16 +140,6 @@
               <span class="mgantt-status" :class="`mgantt-status--${row.status}`">{{ STATUS_LABELS[row.status] }}</span>
               <span v-if="row.overdue" class="mgantt-flag" title="Plan end passed without completion">Overdue</span>
             </td>
-            <td class="mgantt-col-date" :title="row.plan ? formatRange(row.plan) : undefined">
-              {{ formatWeekRange(row.plan) }}
-            </td>
-            <td class="mgantt-col-actual">
-              <span v-if="row.completedAt" :title="row.completedBy ? `${formatDate(row.completedAt)} · Completed by ${row.completedBy}` : formatDate(row.completedAt)">
-                {{ formatWeekLabel(row.completedAt) }}
-              </span>
-              <span v-else-if="row.actual" class="mgantt-muted" :title="formatRange(row.actual)">{{ formatWeekRange(row.actual) }}</span>
-              <span v-else class="mgantt-muted">—</span>
-            </td>
             <td class="mgantt-col-axis mgantt-col-lanes">
               <div class="mgantt-lane-label">Planned</div>
               <div class="mgantt-lane-label mgantt-lane-label--actual">Actual</div>
@@ -204,7 +198,7 @@
                     class="mgantt-actual-bar"
                     :class="{ 'mgantt-actual-bar--late': point.late }"
                     :style="{ left: point.left, width: point.width }"
-                    :title="`Actual ${point.week} · ${formatDate(point.date)}`"
+                    :title="`Actual ${point.week} · ${formatDate(point.date)}${point.completedBy ? ` · Completed by ${point.completedBy}` : ''}`"
                   />
                 </div>
               </div>
@@ -238,6 +232,7 @@ const STATUS_LABELS = {
 }
 
 const activeStage = ref('')
+const chartScroll = ref(null)
 const expanded = reactive({})
 const isExpanded = (key, fallback) => (key in expanded ? expanded[key] : fallback)
 const toggle = (target) => {
@@ -394,10 +389,6 @@ const span = (leaves) => {
       }
     : null
 }
-const actualSpan = (leaves) => {
-  const dates = leaves.map((row) => row.completedAt?.slice(0, 10)).filter(Boolean).sort()
-  return dates.length ? { start: dates[0], end: dates[dates.length - 1] } : null
-}
 const rollup = (leaves) => {
   if (leaves.length && leaves.every((row) => row.status === 'completed')) return 'completed'
   if (leaves.some((row) => row.status !== 'not_started')) return 'in_progress'
@@ -409,6 +400,7 @@ const points = (leaves) =>
     if (index === null || index < 0 || index >= props.weeks.length) return []
     return [{
       date: row.completedAt,
+      completedBy: row.completedBy,
       late: row.late,
       week: formatWeekLabel(row.completedAt),
       left: weekPosition(index),
@@ -429,21 +421,23 @@ const stageCards = computed(() =>
       id: stage.id,
       name: stage.name,
       total: leaves.length,
+      planned: leaves.filter((row) => row.plan?.start).length,
       completed: leaves.filter((row) => row.status === 'completed').length
     }
   })
 )
 
-const stats = computed(() => {
-  const leaves = props.stages
-    .filter((stage) => !activeStage.value || stage.id === activeStage.value)
-    .flatMap(stageLeaves)
-  return {
-    total: leaves.length,
-    planned: leaves.filter((row) => row.plan?.start).length,
-    completed: leaves.filter((row) => row.status === 'completed').length
-  }
-})
+const allStats = computed(() =>
+  stageCards.value.reduce((totals, stage) => ({
+    total: totals.total + stage.total,
+    planned: totals.planned + stage.planned,
+    completed: totals.completed + stage.completed
+  }), { total: 0, planned: 0, completed: 0 })
+)
+
+const stats = computed(() =>
+  stageCards.value.find((stage) => stage.id === activeStage.value) ?? allStats.value
+)
 
 const summaryRow = (base, leaves, toggleKey, fallback) => {
   const open = isExpanded(toggleKey, fallback)
@@ -452,7 +446,6 @@ const summaryRow = (base, leaves, toggleKey, fallback) => {
     toggle: { key: toggleKey, fallback },
     expanded: open,
     plan: span(leaves),
-    actual: actualSpan(leaves),
     status: rollup(leaves),
     points: open ? [] : points(leaves)
   }
@@ -467,8 +460,6 @@ const leafRow = (row, level, name, key, tag = '') => ({
   owner: row.owner,
   status: row.status,
   plan: row.plan,
-  completedAt: row.completedAt,
-  completedBy: row.completedBy,
   overdue: row.overdue,
   comments: row.comments?.length || 0,
   points: points([row])
@@ -536,10 +527,10 @@ const collapseAll = () => allToggleKeys().forEach((key) => { expanded[key] = key
 
 const selectStage = async (stageId) => {
   activeStage.value = stageId
-  if (!stageId) return
-  expanded[`stage:${stageId}`] = true
+  if (stageId) expanded[`stage:${stageId}`] = true
   await nextTick()
-  document.getElementById(`mgantt-stage-${stageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  if (chartScroll.value) chartScroll.value.scrollTop = 0
+  if (stageId) document.getElementById(`mgantt-stage-${stageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
 }
 </script>
 
@@ -626,7 +617,8 @@ const selectStage = async (stageId) => {
 }
 
 .mgantt-nav__name { font-size: 14px; font-weight: 700; }
-.mgantt-nav__count { color: var(--muted); font-size: 12px; }
+.mgantt-nav__counts { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: 12px; }
+.mgantt-nav__counts > span { white-space: nowrap; }
 
 .mgantt-toolbar {
   display: flex;
@@ -694,8 +686,8 @@ const selectStage = async (stageId) => {
 .mgantt-scroll {
   box-sizing: border-box;
   width: 100%;
-  overflow-x: auto;
-  overflow-y: visible;
+  max-height: 65vh;
+  overflow: auto;
   border: 1px solid var(--line);
   border-radius: 0;
   background: #fff;
@@ -704,14 +696,12 @@ const selectStage = async (stageId) => {
 
 .mgantt-table {
   --name-width: 320px;
-  --owner-width: 170px;
-  --status-width: 125px;
-  --planned-width: 110px;
-  --actual-width: 110px;
+  --owner-width: 140px;
+  --status-width: 100px;
   --axis-width: 110px;
   --lane-height: 26px;
   width: 100%;
-  min-width: calc(var(--name-width) + var(--owner-width) + var(--status-width) + var(--planned-width) + var(--actual-width) + var(--axis-width) + var(--timeline-min-width));
+  min-width: calc(var(--name-width) + var(--owner-width) + var(--status-width) + var(--axis-width) + var(--timeline-min-width));
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
@@ -751,8 +741,6 @@ const selectStage = async (stageId) => {
 .mgantt-col-name { width: var(--name-width); }
 .mgantt-col-owner { width: var(--owner-width); }
 .mgantt-col-status { width: var(--status-width); }
-.mgantt-col-date { width: var(--planned-width); color: #334155; }
-.mgantt-col-actual { width: var(--actual-width); }
 .mgantt-col-axis { width: var(--axis-width); }
 .mgantt-col-timeline { padding: 0 !important; }
 

@@ -15,7 +15,7 @@ export function useProjectArtefact(endpoint, { extraDirty = () => false, extraPe
   const baseline = ref('')
   const content = data => JSON.stringify(data && {
     rows: data.rows, systems: data.systems, barriers: data.barriers, itItems: data.itItems,
-    questionnaires: data.questionnaires,
+    questionnaires: data.questionnaires, noCohortsRequired: data.noCohortsRequired,
   })
   const dirty = computed(() => Boolean(record.value) && content(record.value) !== baseline.value)
   const pending = computed(() => loading.value || Boolean(busy.value) || extraPending())

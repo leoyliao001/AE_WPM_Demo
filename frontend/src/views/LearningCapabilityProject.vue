@@ -118,11 +118,11 @@
           <template v-if="selectedCohort">
             <div class="completion-bar">
               <template v-if="ktCompletion('area', selectedCohort)">
-                <span class="completion-badge">{{ selectedCohort }} Area knowledge transfer plan complete · {{ formatDateTime(ktCompletion('area', selectedCohort).at) }} · {{ ktCompletion('area', selectedCohort).by }}</span>
+                <span class="completion-badge">{{ selectedCohort }} · {{ KT_TAB_LABELS.area }} · Complete · {{ formatDateTime(ktCompletion('area', selectedCohort).at) }} · {{ ktCompletion('area', selectedCohort).by }}</span>
                 <button v-if="learningAccess.edit" type="button" class="kt-button" :disabled="!canEdit || saving || dirty" @click="reopenCohort('area', selectedCohort)">Reopen</button>
               </template>
               <template v-else>
-                <span>{{ updatedProcessCount(selectedCohort) }} / {{ processes.length }} L3 updated. Complete this cohort to record the Gantt Actual for Area knowledge transfer plan.</span>
+                <span>{{ updatedProcessCount(selectedCohort) }} / {{ processes.length }} L3 updated. Complete this cohort to record the Gantt Actual for {{ KT_TAB_LABELS.area }}.</span>
                 <button v-if="learningAccess.edit" type="button" class="kt-button kt-button--primary" :disabled="!canEdit || saving || dirty || updatedProcessCount(selectedCohort) < processes.length" :title="dirty ? 'Save changes before completing this cohort' : ''" @click="completeCohort('area', selectedCohort)">Complete {{ selectedCohort }}</button>
               </template>
             </div>
@@ -181,7 +181,7 @@
             <div class="score-completion">
               <div v-for="item in scoreCompletionTabs" :key="item.tab" class="completion-bar">
                 <template v-if="ktCompletion(item.tab, selectedScoreCohort)">
-                  <span class="completion-badge" :title="`Completed by ${ktCompletion(item.tab, selectedScoreCohort).by || '—'}`">{{ selectedScoreCohort }} {{ item.label }} complete · {{ formatDateTime(ktCompletion(item.tab, selectedScoreCohort).at) }}</span>
+                  <span class="completion-badge" :title="`Completed by ${ktCompletion(item.tab, selectedScoreCohort).by || '—'}`">{{ selectedScoreCohort }} · {{ item.label }} · Complete · {{ formatDateTime(ktCompletion(item.tab, selectedScoreCohort).at) }}</span>
                   <button v-if="learningAccess.edit" type="button" class="kt-button" :disabled="!canEdit || saving || dirty" @click="reopenCohort(item.tab, selectedScoreCohort)">Reopen</button>
                 </template>
                 <template v-else>
@@ -382,14 +382,14 @@ function formatDateTime(value) {
   return Number.isNaN(parsed.getTime()) ? value || '' : parsed.toLocaleString('en-GB')
 }
 const KT_TAB_LABELS = {
-  foundation: 'GSC L&D foundational training plan',
-  area: 'Area knowledge transfer plan',
-  'gsc-scores': 'GSC training scores',
-  'area-scores': 'Area training scores',
+  foundation: 'GSC foundational training plan ready for delivery',
+  area: 'Area training plan ready for delivery',
+  'gsc-scores': 'GSC training delivered and scores provided',
+  'area-scores': 'Area training delivered and scores provided',
 }
 const scoreCompletionTabs = [
-  { tab: 'gsc-scores', label: 'GSC training scores', short: 'GSC scores', field: 'foundation' },
-  { tab: 'area-scores', label: 'Area training scores', short: 'Area scores', field: 'kt' },
+  { tab: 'gsc-scores', label: KT_TAB_LABELS['gsc-scores'], short: 'GSC scores', field: 'foundation' },
+  { tab: 'area-scores', label: KT_TAB_LABELS['area-scores'], short: 'Area scores', field: 'kt' },
 ]
 function scoreFieldCounts(tab, name) {
   const cohort = cohorts.value.find(item => item.name === name)
@@ -428,7 +428,7 @@ async function cohortCompletionAction(action, tab, name, reason = '') {
 function completeCohort(tab, name) {
   if (dirty.value) { error.value = 'Save changes before completing this cohort.'; return }
   const label = KT_TAB_LABELS[tab]
-  if (!window.confirm(`Complete the ${label} for ${name}? Its inputs will be locked and the Gantt Actual date is recorded now.`)) return
+  if (!window.confirm(`Complete "${label}" for ${name}? Its inputs will be locked and the Gantt Actual date is recorded now.`)) return
   cohortCompletionAction('complete_cohort', tab, name)
 }
 function reopenCohort(tab, name) {

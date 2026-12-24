@@ -142,6 +142,17 @@ def _resource_cohort_names(project):
     return _cohort_names(resources.rows if resources and isinstance(resources.rows, list) else [])
 
 
+def _gantt_cohort_configuration(project, resources_ready):
+    if not resources_ready:
+        return "pending", []
+    names = _resource_cohort_names(project)
+    if names:
+        return "cohorts", names
+    if ProjectResources.objects.filter(project=project, no_cohorts_required=True).exists():
+        return "project", names
+    return "pending", names
+
+
 def _cohort_task_id(stage, cohort_name):
     return f"resource-cohort-{stage}-{quote(cohort_name, safe='')}"
 
@@ -868,7 +879,8 @@ def _serialize_plan(
     resources_ready = (
         phase_states.get("phase-resources", {}).get("status") == "secured"
     )
-    cohort_names = _resource_cohort_names(project) if resources_ready else []
+    cohort_mode, cohort_names = _gantt_cohort_configuration(project, resources_ready)
+    planning_cohorts = [""] if cohort_mode == "project" else cohort_names
     tasks, template_tasks = merge_gantt_tasks_with_template(
         saved_tasks,
         created_at=project.created_at,
@@ -883,10 +895,11 @@ def _serialize_plan(
         "migration_request_id": mid or None,
         "saved": bool(plan),
         "resources_ready": resources_ready,
+        "cohort_mode": cohort_mode,
         "cohort_names": cohort_names,
         "tasks": tasks,
         "template_tasks": template_tasks,
-        "milestoneTree": build_milestone_tree(project, plan, phase_states, cohort_names),
+        "milestoneTree": build_milestone_tree(project, plan, phase_states, planning_cohorts),
         "weeks": weeks,
         "calendar_start_week": start_week,
         "intake_created_at": project.created_at.isoformat() if project.created_at else None,
@@ -925,19 +938,20 @@ def _save_project_gantt(request, project_id):
             )
         if blocked := require_write(request, project, "gantt", email):
             return blocked
-        cohort_names = _resource_cohort_names(project)
+        cohort_mode, cohort_names = _gantt_cohort_configuration(project, True)
+        planning_cohorts = [""] if cohort_mode == "project" else cohort_names
         existing = ProjectGanttPlan.objects.filter(project=project).first()
         milestones = None
         if "milestones" in request.data:
             from api.services import gantt_milestones as gm
             items = gm.normalize_milestone_payload(
                 request.data.get("milestones"),
-                gm.saved_items(existing, cohort_names, project.created_at),
-                cohort_names,
+                gm.saved_items(existing, planning_cohorts, project.created_at),
+                planning_cohorts,
             )
             milestones = {"version": 1, "items": items}
             tasks = gm.legacy_tasks_from_items(
-                items, cohort_names, project.created_at, existing.tasks if existing else None
+                items, planning_cohorts, project.created_at, existing.tasks if existing else None
             )
         else:
             tasks = _normalize_tasks(request.data.get("tasks"), cohort_names=cohort_names)

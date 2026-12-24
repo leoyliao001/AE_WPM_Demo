@@ -22,13 +22,6 @@
       heading="Unable to refresh milestone status"
       :body="refreshError"
     />
-    <mc-notification
-      v-if="!resourcesReady && !loading && !loadError && route.query.from !== 'toll-gates'"
-      appearance="warning"
-      fit="medium"
-      heading="Resources are not complete and locked"
-      body="Complete and confirm Resources to initialize cohort milestones. Until then, only project-level milestones are shown and Gantt editing is disabled."
-    />
 
     <template v-if="!loadError">
       <mc-tab-bar
@@ -44,12 +37,7 @@
       </mc-tab-bar>
       <GanttRulesGuide v-if="activeTab === 'rules'" />
       <div v-show="activeTab === 'gantt'">
-      <div v-if="!resourcesReady && route.query.from !== 'toll-gates'" class="gantt-resource-link">
-        <router-link :to="`/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`">
-          Open Resources
-        </router-link>
-      </div>
-      <div class="gantt-phase-filter">
+      <div v-if="ganttCohortMode !== 'project'" class="gantt-phase-filter">
         <mc-multi-select
           id="gantt-project-phase"
           label="Project Phase"
@@ -570,26 +558,29 @@ const historyDialogComments = ref([])
 const historyDialogCurrentPlan = ref(null)
 const weeks = ref(buildProjectGanttWeeks())
 const resourcesReady = ref(false)
+const ganttCohortMode = ref('pending')
 const tree = ref({ stages: [], ownerOptions: [] })
 /** Editable Plan/Owner per milestone item id; savedItems is the last persisted copy. */
 const items = ref({})
 const savedItems = ref({})
+const cohortNames = ref([])
 
 useTopbarNotice(computed(() => {
-  if (route.query.from !== 'toll-gates' || loading.value || loadError.value || resourcesReady.value) return null
+  if (loading.value || loadError.value || ganttCohortMode.value !== 'pending') return null
   return {
     heading: 'Gantt needs attention',
-    blockersHeading: 'Resources are not complete and locked',
+    blockersHeading: 'Cohorts are not confirmed in Resources',
     blockers: [{
-      key: 'resources',
-      message: 'Complete and confirm Resources to initialize cohort milestones. Until then, only project-level milestones are shown and Gantt editing is disabled.',
+      key: 'resources-cohorts',
+      message: resourcesReady.value
+        ? 'Reopen Resources, add cohorts or select No cohorts required, then confirm Resources again. Until then, the Gantt artefacts in Project Phases cannot be secured.'
+        : 'In Resources, add cohorts or select No cohorts required, then confirm Resources. Gantt editing is disabled until Resources is confirmed.',
       to: `/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`,
       linkLabel: 'Open Resources',
     }],
   }
 }))
 
-const cohortNames = ref([])
 const selectedCohorts = ref(null)
 const selectedCohortValues = computed(() => selectedCohorts.value ?? cohortNames.value)
 const updateCohortOptions = (values) => {
@@ -763,6 +754,7 @@ const applyWeeks = (data, projectData) => {
 
 const applyGanttPayload = (data, projectData = null) => {
   resourcesReady.value = data?.resources_ready === true
+  ganttCohortMode.value = data?.cohort_mode ?? (data?.cohort_names?.length ? 'cohorts' : 'pending')
   updateCohortOptions(data?.cohort_names)
   tree.value = data?.milestoneTree || { stages: [], ownerOptions: [] }
   items.value = itemsFromTree(tree.value.stages)
@@ -1066,6 +1058,7 @@ const loadAll = async () => {
   project.value = null
   isDirty.value = false
   resourcesReady.value = false
+  ganttCohortMode.value = 'pending'
   cohortNames.value = []
   selectedCohorts.value = null
   tree.value = { stages: [], ownerOptions: [] }
@@ -1103,6 +1096,7 @@ const refreshPhaseStatus = async () => {
       // Refresh statuses and Actual dates but keep unsaved Plan/Owner edits.
       const edits = items.value
       resourcesReady.value = data?.resources_ready === true
+      ganttCohortMode.value = data?.cohort_mode ?? (data?.cohort_names?.length ? 'cohorts' : 'pending')
       updateCohortOptions(data?.cohort_names)
       tree.value = data?.milestoneTree || tree.value
       const latest = itemsFromTree(tree.value.stages)
@@ -1217,11 +1211,6 @@ watch(() => route.params.id, loadAll)
 .gantt-phase-filter__count {
   color: #5a6b7c;
   font-size: 0.75rem;
-}
-
-.gantt-resource-link {
-  margin: -4px 0 12px;
-  font-size: 0.9rem;
 }
 
 .gantt-panel {

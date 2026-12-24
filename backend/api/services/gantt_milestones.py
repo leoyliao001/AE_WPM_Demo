@@ -43,20 +43,20 @@ MILESTONES = [
     {"id": "scope-finalized", "stage": "initiate", "artefact": "scope-statement", "name": "Scope finalized", "completion": "page"},
     {"id": "business-case-submitted", "stage": "initiate", "artefact": "business-case", "name": "Business Case submitted", "completion": "page"},
     {"id": "charter-finalized", "stage": "initiate", "artefact": "project-charter", "name": "Charter finalized", "completion": "page"},
-    {"id": "checklist-confirmed", "stage": "initiate", "artefact": "people-consultation", "name": "Checklist confirmed", "completion": "page"},
-    {"id": "resources-execution-complete", "stage": "initiate", "artefact": "resources", "name": "Execution complete", "completion": "derived", "cohort": True},
+    {"id": "checklist-confirmed", "stage": "initiate", "artefact": "people-consultation", "name": "Checklist confirmed and completed", "completion": "page"},
+    {"id": "resources-execution-complete", "stage": "initiate", "artefact": "resources", "name": "Execution hiring details provided & Requisition created", "completion": "derived", "cohort": True},
     {"id": "safety-area-questionnaire", "stage": "initiate", "artefact": "safety-resilience", "name": "Area questionnaire submitted", "completion": "derived"},
     {"id": "approvals-pid-complete", "stage": "initiate", "artefact": "approvals", "name": "Approvals and PID creation complete", "completion": "page"},
-    {"id": "resources-hr-joined", "stage": "plan", "artefact": "resources", "name": "HR/TAA: resources joined", "completion": "derived", "cohort": True},
-    {"id": "kt-gsc-training-plan", "stage": "plan", "artefact": "knowledge-transfer", "name": "GSC L&D foundational training plan", "completion": "derived", "cohort": True},
-    {"id": "kt-area-transfer-plan", "stage": "plan", "artefact": "knowledge-transfer", "name": "Area knowledge transfer plan", "completion": "derived", "cohort": True},
+    {"id": "resources-hr-joined", "stage": "plan", "artefact": "resources", "name": "HR/TAA: Resources mobilization", "completion": "derived", "cohort": True},
+    {"id": "kt-gsc-training-plan", "stage": "plan", "artefact": "knowledge-transfer", "name": "GSC foundational training plan ready for delivery", "completion": "derived", "cohort": True},
+    {"id": "kt-area-transfer-plan", "stage": "plan", "artefact": "knowledge-transfer", "name": "Area training plan ready for delivery", "completion": "derived", "cohort": True},
     {"id": "baseline-kpi-definition", "stage": "plan", "artefact": "baseline-kpis", "name": "KPI and baseline definition", "completion": "derived", "cohort": True},
-    {"id": "access-enablement-completed", "stage": "execute", "artefact": "access-enablement", "name": "Access & Enablement completed", "completion": "page"},
-    {"id": "kt-gsc-training-scores", "stage": "execute", "artefact": "knowledge-transfer",     "name": "GSC training scores", "completion": "derived", "cohort": True},
-        {"id": "kt-area-training-scores", "stage": "execute", "artefact": "knowledge-transfer", "name": "Area training scores", "completion": "derived", "cohort": True},
+    {"id": "access-enablement-completed", "stage": "execute", "artefact": "access-enablement", "name": "Systems access and GSC IT enablement confirmed", "completion": "page"},
+    {"id": "kt-gsc-training-scores", "stage": "execute", "artefact": "knowledge-transfer", "name": "GSC training delivered and scores provided", "completion": "derived", "cohort": True},
+    {"id": "kt-area-training-scores", "stage": "execute", "artefact": "knowledge-transfer", "name": "Area training delivered and scores provided", "completion": "derived", "cohort": True},
     {"id": "hypercare-performance-closed", "stage": "monitor_control", "artefact": "baseline-kpis", "name": "Hypercare performance closed", "completion": "derived", "cohort": True},
     {"id": "safety-bcp-signoff", "stage": "monitor_control", "artefact": "safety-resilience", "name": "BCP review and sign-off", "completion": "derived"},
-    {"id": "resources-area-pid-release", "stage": "close_realize_value", "artefact": "resources", "name": "Area PID release confirmed (1:1 only)", "completion": "derived", "cohort": True},
+    {"id": "resources-area-pid-release", "stage": "close_realize_value", "artefact": "resources", "name": "Area PIDs provided", "completion": "derived", "cohort": True},
     {"id": "lessons-learnt-closed", "stage": "close_realize_value", "artefact": "lessons-learnt", "name": "Lessons Learnt closed", "completion": "derived"},
     {"id": "bau-control-agreement-finalized", "stage": "close_realize_value", "artefact": "decisions-agreements", "name": "BAU Control Agreement finalized", "completion": "page"},
 ]
@@ -309,7 +309,7 @@ def milestone_states(project, phase_states, cohort_names):
     }
     from api.services.gantt_derived import derived_states
 
-    derived = derived_states(project, cohort_names)
+    derived = derived_states(project, [name for name in cohort_names if name])
     states = {}
     for milestone in MILESTONES:
         phase = phase_states.get(ARTEFACTS[milestone["artefact"]][1], {})
@@ -442,7 +442,8 @@ def build_milestone_tree(project, plan_record, phase_states, cohort_names):
                     "milestones": [],
                 }
                 artefacts.append(artefact)
-            if milestone.get("cohort"):
+            # An empty-string scope is the project-level item ID, never a real cohort.
+            if milestone.get("cohort") and cohort_names != [""]:
                 rows = []
                 for cohort in cohort_names:
                     row_id = item_id(milestone["id"], cohort)
@@ -549,7 +550,7 @@ def legacy_tasks_from_items(items, cohort_names, created_at, existing_tasks):
         if isinstance(task, dict)
     }
     tasks = []
-    for task in _normalize_tasks([], cohort_names=cohort_names):
+    for task in _normalize_tasks([], cohort_names=[name for name in cohort_names if name]):
         prior = existing_by_id.get(task["id"], {})
         if task["id"] in by_task:
             plan = date_plan_to_weeks(_span(by_task[task["id"]]), created_at)

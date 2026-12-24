@@ -247,7 +247,8 @@ const loadingProjects = ref(false)
 const selectedProjectId = ref(String(route.query.project || ''))
 const project = ref(null)
 const ganttTasks = ref([])
-const ganttSaved = ref(false)
+const ganttMilestoneStages = ref([])
+const ganttCohortMode = ref('pending')
 const stakeholderRegistrationState = ref('pending')
 const scopeStatementState = ref('pending')
 const resourcesState = ref('pending')
@@ -351,7 +352,6 @@ const milestoneStateById = computed(() => {
       : p.businessCaseCompletionStatus === 'in_progress' ? 'active' : 'pending',
     opportunity: ganttStateById.value['phase-opportunity-assessment'] ?? 'pending',
     approvals: ganttStateById.value['phase-approvals'] ?? 'pending',
-    gantt: ganttSaved.value ? 'complete' : 'pending',
     training: ganttStateById.value['phase-knowledge-transfer'] === 'complete' ? 'complete' : 'pending',
   }
 })
@@ -436,7 +436,7 @@ const ARTEFACT_STAGES = [
       { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Access & Enablement Requirements', source: 'access_enablement' },
       { label: 'Safety & Resilience', source: 'business_impact_analysis' },
-      { label: 'Gantt', source: 'gantt' }
+      { label: 'Gantt', source: 'gantt', ganttStage: 'initiate' }
     ]
   },
   {
@@ -447,9 +447,9 @@ const ARTEFACT_STAGES = [
     icon: 'mi-map',
     color: '#22b8b0',
     items: [
+      { label: 'Gantt', source: 'gantt', ganttStage: 'plan' },
       { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Knowledge Transfer', source: 'knowledge-transfer' },
-      { label: 'Gantt', source: 'gantt' },
       { label: 'Baseline & KPIs', source: 'baseline_kpis' }
     ]
   },
@@ -461,6 +461,7 @@ const ARTEFACT_STAGES = [
     icon: 'mi-play-circle',
     color: '#9566ef',
     items: [
+      { label: 'Gantt', source: 'gantt', ganttStage: 'execute' },
       { label: 'Access and enablement requirements', source: 'access_enablement' },
       { label: 'Knowledge transfer', source: 'knowledge-transfer' },
       { label: 'Baseline & KPIs', source: 'baseline_kpis' }
@@ -474,6 +475,7 @@ const ARTEFACT_STAGES = [
     icon: 'mi-chart-bars-vertical',
     color: '#6dac39',
     items: [
+      { label: 'Gantt', source: 'gantt', ganttStage: 'monitor_control' },
       { label: 'Baseline & KPIs', source: 'baseline_kpis' },
       { label: 'Safety & Resilience', source: 'business_impact_analysis' }
     ]
@@ -486,6 +488,7 @@ const ARTEFACT_STAGES = [
     icon: 'mi-check-circle',
     color: '#2d8cff',
     items: [
+      { label: 'Gantt', source: 'gantt', ganttStage: 'close_realize_value' },
       { label: 'Lessons Learnt', source: 'lessons_learnt' },
       { label: 'Decisions & Agreements', source: 'bau_controls' }
     ]
@@ -511,6 +514,19 @@ const artefactStatus = (source) => {
   return 'not_started'
 }
 
+// Pending Resources can omit cohort rows, so a fully planned visible subset is not enough.
+const ganttStageStatus = (stageId) => {
+  if (!selectedProjectId.value) return 'not_started'
+  const stage = ganttMilestoneStages.value.find((entry) => entry.id === stageId)
+  if (!stage) return 'not_started'
+  const leaves = (stage.artefacts || []).flatMap((artefact) =>
+    (artefact.milestones || []).flatMap((milestone) =>
+      milestone.cohortTracked ? milestone.cohorts || [] : [milestone]))
+  const planned = leaves.filter((row) => row.plan?.start).length
+  if (leaves.length && planned === leaves.length && ganttCohortMode.value !== 'pending') return 'secured'
+  return planned ? 'in_progress' : 'not_started'
+}
+
 const ragFromPct = (pct) => (pct >= 80 ? 'green' : pct >= 40 ? 'amber' : 'red')
 const gateLabelFromRag = (rag) =>
   rag === 'green' ? 'Gate passed' : rag === 'amber' ? 'Gate at risk' : 'Gate not met'
@@ -519,7 +535,7 @@ const artefactStages = computed(() =>
   ARTEFACT_STAGES.map((stage) => {
     const items = stage.items.map((item) => ({
       ...item,
-      status: artefactStatus(item.source),
+      status: item.ganttStage ? ganttStageStatus(item.ganttStage) : artefactStatus(item.source),
       needsReview: (item.source === 'business_case' && !!project.value?.businessCaseNeedsReview)
         || (item.source === 'project_charter' && !!project.value?.projectCharterNeedsReview),
       openItems: item.source === 'people_consultation' ? peopleConsultationOpenItems.value : 0,
@@ -558,7 +574,8 @@ const loadProjects = async () => {
 const loadProjectData = async (id) => {
   project.value = null
   ganttTasks.value = []
-  ganttSaved.value = false
+  ganttMilestoneStages.value = []
+  ganttCohortMode.value = 'pending'
   stakeholderRegistrationState.value = 'pending'
   scopeStatementState.value = 'pending'
   resourcesState.value = 'pending'
@@ -602,9 +619,11 @@ const loadProjectData = async (id) => {
       axios.get(`/api/migration-dashboard/projects/${id}/`),
       axios.get(`/api/migration-dashboard/projects/${id}/gantt/`)
     ])
+    if (String(selectedProjectId.value) !== String(id)) return
     project.value = detailRes.data
     ganttTasks.value = ganttRes.data.tasks || []
-    ganttSaved.value = !!ganttRes.data.saved
+    ganttMilestoneStages.value = ganttRes.data.milestoneTree?.stages || []
+    ganttCohortMode.value = ganttRes.data.cohort_mode ?? (ganttRes.data.cohort_names?.length ? 'cohorts' : 'pending')
   } catch (error) {
     projectError.value = error?.response?.data?.error ?? 'Unable to load progress for this project.'
   } finally {

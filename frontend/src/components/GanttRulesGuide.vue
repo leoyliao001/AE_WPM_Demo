@@ -111,7 +111,7 @@
 
       <mc-accordion-item id="gantt-rules-planning" heading="Planning, Owner and editing" icon="mi-calendar" fit="medium" expanded>
         <ul slot="body" class="rules-list">
-          <li>The Gantt can be edited only after Resources is completed and locked, because cohort milestones are created from Resources cohorts.</li>
+          <li>The Gantt can be edited only after Resources is completed and locked. Add cohorts in Resources, or select <strong>No cohorts required</strong> to plan each milestone once at project level. Until that choice is confirmed, the reminder at the top of the Gantt links to Resources.</li>
           <li>Any signed-in user can edit Plans and Owners; the Gantt has no project-role restriction.</li>
           <li>Click <strong>Edit</strong> to take the edit session; only one person can edit the Gantt at a time. A session lasts up to 10 minutes and <strong>Finish editing</strong> releases it; a Super Admin can <strong>Override</strong> another user's session with a reason. Changes are kept locally until <strong>Save</strong>; <strong>Discard changes</strong> reloads the saved plan.</li>
           <li>Click a milestone name or its Gantt bar to open the side panel. Planned Start / End can be picked as exact dates or as ISO weeks (Monday to Sunday of the selected weeks). Planned End must be on or after Planned Start. <strong>Apply</strong> keeps the change in the page; <strong>Clear Plan</strong> removes it.</li>
@@ -126,10 +126,11 @@
         <ul slot="body" class="rules-list">
           <li><strong>Collapse / Expand:</strong> expand a Stage to see its Artefacts, an Artefact to see its Milestones, a Milestone to see its Cohorts. By default Stages and Artefacts are expanded and cohort milestones are collapsed. <em>Expand all</em> opens every level; <em>Collapse all</em> keeps Stages open and collapses Artefacts and Milestones. A collapsed row shows a summary bar: the earliest Planned Start to the latest Planned End of everything inside it, plus its Actual points.</li>
           <li><strong>Roll-up status</strong> (cohort milestone, artefact, stage): Completed when every row inside is Completed; In Progress when any row is In Progress or Completed; otherwise Not Started.</li>
-          <li><strong>Roll-up Actual:</strong> the range from the first to the last Actual date inside the group.</li>
-          <li><strong>Week display:</strong> the timeline shows Calendar weeks (ISO, Monday to Sunday) above Timeline weeks (relative to the project, starting at <code>wk01</code> in the week after intake). Long field labels wrap so the week columns can use the remaining space. Scroll horizontally if not all weeks fit. Planned and Actual show Timeline weeks; dates before <code>wk01</code> show their ISO week instead. Hover over a value to see the exact dates.</li>
+          <li><strong>Project Phases:</strong> a stage's Gantt artefact is Secured when every applicable milestone has Planned dates, including every cohort when the project uses cohorts. If Resources confirms <strong>No cohorts required</strong>, only the project-level rows count. While cohort planning is unconfirmed, the Gantt artefact cannot be Secured. With at least one milestone planned it is In Progress; otherwise it is Not Started.</li>
+          <li><strong>Scrolling:</strong> scroll inside the Gantt table to move through the data rows while the column headers and week labels stay pinned.</li>
+          <li><strong>Week display:</strong> the timeline shows Calendar weeks (ISO, Monday to Sunday) above Timeline weeks (relative to the project, starting at <code>wk01</code> in the week after intake). Scroll horizontally if not all weeks fit. Hover over a Planned or Actual bar for its exact dates, or open the milestone details to see its dates.</li>
           <li><strong>Total Milestones</strong> counts every milestone row (each cohort row counts once). <strong>Planned Milestones</strong> counts rows with a Planned Start. <strong>Completed Milestones</strong> counts rows with Status Completed.</li>
-          <li><strong>Stage navigation:</strong> click a stage card to show only that stage; <em>All stages</em> shows everything. Each card shows completed / total for that stage.</li>
+          <li><strong>Stage navigation:</strong> click a stage card to show only that stage; <em>All stages</em> shows everything. Each card shows completed / total and planned / total, based on the selected cohorts. The <em>All stages</em> card always shows the combined counts.</li>
           <li><strong>Project Phase filter:</strong> select one or more cohorts to show only their cohort rows; project-level milestones are always shown.</li>
           <li><strong>Timeline rows:</strong> the upper Planned row shows the weeks covered by the Planned dates. The lower Actual row is read-only: the completion date from the source page is automatically matched to its project week. The Actual bar fills the completion week and is green when completion is on or before Planned End (or no Plan is set), and red when after Planned End. Hover over the Actual bar for the exact date. The current week is highlighted and marked by the Today line.</li>
           <li><strong>Overdue:</strong> a milestone whose Planned End has passed without completion shows an <em>Overdue</em> flag next to its Status.</li>
@@ -174,10 +175,10 @@ const STAGES = [
       pageLock('Scope Statement', 'Scope finalized', 'Scope Statement'),
       pageLock('Business Case', 'Business Case submitted', 'Business Case'),
       pageLock('Project Charter', 'Charter finalized', 'Project Charter'),
-      pageLock('People Consultation & Compliance', 'Checklist confirmed', 'People Consultation & Compliance'),
+      pageLock('People Consultation & Compliance', 'Checklist confirmed and completed', 'People Consultation & Compliance'),
       {
         artefact: 'Resources / FTE',
-        milestone: 'Execution complete',
+        milestone: 'Execution hiring details provided & Requisition created',
         cohort: true,
         type: 'derived',
         source: 'Resources › Execution tab',
@@ -211,7 +212,7 @@ const STAGES = [
     rows: [
       {
         artefact: 'Resources / FTE',
-        milestone: 'HR/TAA: resources joined',
+        milestone: 'HR/TAA: Resources mobilization',
         cohort: true,
         type: 'derived',
         source: 'Resources › HR / TAA tab',
@@ -221,7 +222,7 @@ const STAGES = [
       },
       {
         artefact: 'Knowledge Transfer',
-        milestone: 'GSC L&D foundational training plan',
+        milestone: 'GSC foundational training plan ready for delivery',
         cohort: true,
         type: 'derived',
         source: 'Knowledge Transfer › GSC L&D — Foundational Training tab',
@@ -234,7 +235,7 @@ const STAGES = [
       },
       {
         artefact: 'Knowledge Transfer',
-        milestone: 'Area knowledge transfer plan',
+        milestone: 'Area training plan ready for delivery',
         cohort: true,
         type: 'derived',
         source: 'Knowledge Transfer › Area knowledge transfer tab',
@@ -260,7 +261,7 @@ const STAGES = [
     color: '#0891b2',
     rows: [
       {
-        ...pageLock('Access & Enablement', 'Access & Enablement completed', 'Access & Enablement'),
+        ...pageLock('Access & Enablement', 'Systems access and GSC IT enablement confirmed', 'Access & Enablement'),
         notes: [
           'MVP: one project-level milestone (Systems Access and GSC IT Enablement are not split).',
           'Once completed, all cohorts are considered ready.',
@@ -268,7 +269,7 @@ const STAGES = [
       },
       {
         artefact: 'Knowledge Transfer',
-        milestone: 'GSC training scores',
+        milestone: 'GSC training delivered and scores provided',
         cohort: true,
         type: 'derived',
         source: 'Knowledge Transfer › Training Scores tab',
@@ -278,13 +279,13 @@ const STAGES = [
       },
       {
         artefact: 'Knowledge Transfer',
-        milestone: 'Area training scores',
+        milestone: 'Area training delivered and scores provided',
         cohort: true,
         type: 'derived',
         source: 'Knowledge Transfer › Training Scores tab',
         started: 'Any KT score is entered for the cohort.',
         complete: 'The user clicks Complete Area scores for the cohort after every FTE has a KT score. The click time is the Actual date.',
-        notes: ['Completing GSC training scores never completes Area training scores for the same cohort.'],
+        notes: ['Completing the GSC milestone never completes the Area milestone for the same cohort.'],
       },
     ],
   },
@@ -327,13 +328,13 @@ const STAGES = [
     rows: [
       {
         artefact: 'Resources / FTE',
-        milestone: 'Area PID release confirmed (1:1 only)',
+        milestone: 'Area PIDs provided',
         cohort: true,
         type: 'derived',
         source: 'Resources › Area tab',
         started: 'Any position in the cohort has an Area PID entered or submitted.',
         complete: 'Area details of every position in the cohort are submitted (Submit Area). The latest submission time is the Actual date.',
-        notes: ['"(1:1 only)" is the current business qualifier; scope still to be confirmed.'],
+        notes: ['The proposed 1:1-only business scope is still to be confirmed.'],
       },
       {
         artefact: 'Lessons Learnt',

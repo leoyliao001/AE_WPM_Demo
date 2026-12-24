@@ -123,6 +123,7 @@ def _serialize(project, record, kind, email):
                         })
         result.update({
             "rows": rows, "ready": ready, "hiringTypes": HIRING_TYPES,
+            "noCohortsRequired": bool(record and record.no_cohorts_required),
             "cohortCompletion": _cohort_completion_payload(project),
             "hiringStatuses": HIRING_STATUSES, "languages": LANGUAGES,
             "siteOptions": resource_sites(project),
@@ -489,6 +490,8 @@ def project_artefact(request, project_id, kind):
         if record:
             fields = ("rows",) if kind == "resources" else ("systems", "barriers", "it_items", "it_confirmation")
             previous.update({key: deepcopy(getattr(record, key)) for key in fields})
+            if kind == "resources":
+                previous["noCohortsRequired"] = record.no_cohorts_required
         reason = ""
         try:
             if action in {"reopen", "reopen_area"}:
@@ -501,6 +504,14 @@ def project_artefact(request, project_id, kind):
                     record.it_confirmation = {}
             elif kind == "resources":
                 rows = _resource_rows(payload, record, permissions, action, email, source, _completed_cohort_tabs(project))
+                prior_no_cohorts = bool(record and record.no_cohorts_required)
+                no_cohorts = payload.get("noCohortsRequired", prior_no_cohorts)
+                if not isinstance(no_cohorts, bool):
+                    raise ValueError("No cohorts required must be true or false.")
+                if no_cohorts != prior_no_cohorts and not permissions["edit"]:
+                    raise PermissionError("Resources edit access is required to change cohort planning.")
+                if no_cohorts and any(str(row.get("cohort") or "").strip() for row in rows):
+                    raise ValueError("Remove cohort assignments before selecting No cohorts required.")
                 if any(row["site"] and row["site"] not in resource_sites(project) for row in rows):
                     raise ValueError("Choose a GSC site from the project or site catalogue.")
                 if action == "submit" and not resource_ready(rows, source):
@@ -508,6 +519,7 @@ def project_artefact(request, project_id, kind):
                 if record is None:
                     record = model(project=project)
                 record.rows = rows
+                record.no_cohorts_required = no_cohorts
                 record.status = "confirmed" if action == "submit" else "draft"
             else:
                 systems, barriers, items, confirmation = _access_data(payload, record, permissions, source, email)
@@ -532,6 +544,8 @@ def project_artefact(request, project_id, kind):
             "it_items": record.it_items, "it_confirmation": record.it_confirmation,
         }
         current.update({"status": record.status, "sourceVersion": record.source_version})
+        if kind == "resources":
+            current["noCohortsRequired"] = record.no_cohorts_required
         record.audit_log = [*record.audit_log, {
             "action": action, "by": email, "at": timezone.now().isoformat(),
             "revision": record.revision, "reason": reason, "old": previous, "new": current,

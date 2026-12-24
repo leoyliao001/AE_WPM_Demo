@@ -684,10 +684,44 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.data["status"], "confirmed")
         self.assertEqual(response.data["rows"], [])
 
+    def test_no_cohorts_required_enables_project_level_gantt_only_after_confirmation(self):
+        gantt = self.base + "gantt/"
+        draft = self.post("resources", rows=[self.resource()], noCohortsRequired=True)
+        self.assertEqual(draft.status_code, 200, draft.data)
+        self.assertTrue(self.get("resources").data["noCohortsRequired"])
+        self.assertEqual(self.client.get(gantt).data["cohort_mode"], "pending")
+        self.assertEqual(self.post("resources", "submit_area").status_code, 200)
+        self.assertEqual(self.post("resources", "submit").status_code, 200)
+
+        data = self.client.get(gantt).data
+        self.assertEqual(data["cohort_mode"], "project")
+        self.assertEqual(data["cohort_names"], [])
+        plan_stage = next(stage for stage in data["milestoneTree"]["stages"] if stage["id"] == "plan")
+        milestones = [m for artefact in plan_stage["artefacts"] for m in artefact["milestones"]]
+        self.assertEqual(len(milestones), 4)
+        self.assertTrue(all(not m["cohortTracked"] and not m["cohorts"] for m in milestones))
+        dates = {"start": "2027-01-04", "end": "2027-01-08"}
+        result = self.edit_request("put", gantt, {
+            "milestones": {m["id"]: {"plan": dates} for m in milestones},
+        }, page="gantt")
+        self.assertEqual(result.status_code, 200, result.data)
+        plan_stage = next(stage for stage in self.client.get(gantt).data["milestoneTree"]["stages"]
+                          if stage["id"] == "plan")
+        self.assertEqual((plan_stage["planned"], plan_stage["total"]), (4, 4))
+
+    def test_no_cohorts_choice_rejects_named_cohort_assignments(self):
+        result = self.post("resources", rows=[{**self.resource(), "cohort": "Wave 1"}],
+                           noCohortsRequired=True)
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("Remove cohort assignments", result.data["error"])
+
     def test_resources_scope_change_invalidates_secured_status(self):
         self.assertEqual(self.post("resources", rows=[self.resource()]).status_code, 200)
         self.assertEqual(self.post("resources", "submit_area").status_code, 200)
         self.assertEqual(self.post("resources", "submit").status_code, 200)
+        gantt = self.client.get(self.base + "gantt/").data
+        self.assertTrue(gantt["resources_ready"])
+        self.assertEqual(gantt["cohort_mode"], "pending")
         self.scope.review_required = True
         self.scope.save()
         data = self.get("resources").data

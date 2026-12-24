@@ -35,7 +35,7 @@
             </article>
           </div>
         </header>
-        <section v-if="tab === 'execution' && canEdit" class="pa-panel pa-cohort-panel" aria-label="Cohort management">
+        <section v-if="tab === 'execution' && (canEdit || record.noCohortsRequired)" class="pa-panel pa-cohort-panel" aria-label="Cohort management">
           <div class="pa-section-heading">
             <div>
               <p class="pa-eyebrow">Execution grouping</p>
@@ -53,13 +53,18 @@
                       <li>Select <b>Create Cohort</b> again. The cohort is saved to this project automatically.</li>
                     </ol>
                     <strong>Manage cohorts</strong>
-                    <p>Each position can belong to one cohort. Each saved cohort creates one Gantt row in Plan, Execute, Monitor &amp; Control, and Close &amp; Realize Value; Initiate is unchanged. After adding, deleting, or renaming cohorts, confirm Resources again and refresh Gantt to rebuild its cohort rows. Removing or renaming a cohort discards its existing Gantt Plan rows.</p>
+                    <p>Each position can belong to one cohort. After Resources is confirmed, cohort-tracked Gantt milestones get one row per cohort. If the project does not use cohorts, select <b>No cohorts required</b> before confirming Resources to plan each milestone once. After changing the cohort setup, confirm Resources again and refresh Gantt. Removing or renaming a cohort discards its existing Gantt Plan rows.</p>
                   </span>
                 </span>
               </div>
             </div>
-            <mc-button class="pa-cohort-start" type="button" appearance="primary" icon="plus" label="Create Cohort" :disabled="cohortMode || !!busy" @click="startCohortCreation" />
+            <mc-button v-if="canEdit" class="pa-cohort-start" type="button" appearance="primary" icon="plus" label="Create Cohort" :disabled="cohortMode || !!busy || record.noCohortsRequired" @click="startCohortCreation" />
           </div>
+          <label class="pa-note">
+            <input v-model="record.noCohortsRequired" type="checkbox" :disabled="!canEdit || cohortMode || !!busy || !!cohorts.length" />
+            No cohorts required
+          </label>
+          <p v-if="record.noCohortsRequired" class="pa-note">After Resources is confirmed, Gantt milestones are planned once for the project without cohort rows.</p>
           <div v-if="cohorts.length" class="pa-cohort-list">
             <div v-for="(cohort, index) in cohorts" :key="cohort.name" class="pa-cohort-chip" :style="{ '--cohort-accent': cohortColor(index) }">
               <span><strong>{{ cohort.name }}</strong><small>{{ cohort.rows.length }} position{{ cohort.rows.length === 1 ? '' : 's' }}</small></span>
@@ -67,7 +72,7 @@
               <button type="button" :disabled="!!busy" :aria-label="`Delete ${cohort.name}`" @click="deleteCohort(cohort)">Delete</button>
             </div>
           </div>
-          <p class="pa-note">{{ assignedRowCount }} / {{ record.rows.length }} positions assigned · {{ unassignedRows.length }} not yet in a cohort</p>
+          <p v-if="!record.noCohortsRequired" class="pa-note">{{ assignedRowCount }} / {{ record.rows.length }} positions assigned · {{ unassignedRows.length }} not yet in a cohort</p>
           <div v-if="cohortMode" class="pa-cohort-builder">
             <label>Cohort name<input v-model="cohortDraftName" maxlength="120" aria-label="Cohort name" /></label>
             <span>Select resource positions in the Execution table below.</span>
@@ -98,7 +103,7 @@
             </div>
             <div class="pa-execution-guidance__note" role="note">
               <strong>Complete Execution</strong>
-              <p>Complete each cohort separately with <b>Complete Execution</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution complete</b> for that cohort. Confirming the whole Resources page does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
+              <p>Complete each cohort separately with <b>Complete Execution</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution hiring details provided &amp; Requisition created</b> for that cohort. Confirming the whole Resources page does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
             </div>
           </div>
           <div v-if="tab === 'execution' && record.gscSiteRequests?.length" class="pa-gsc-requests" aria-label="GSC Site requests">
@@ -254,7 +259,7 @@
       <mc-dialog :open="!!cohortDialog" :heading="cohortDialog ? `${cohortDialog.action === 'complete' ? 'Complete' : 'Reopen'} ${cohortDialog.label}` : ''" dimension="small" showclosebutton @closing="closeCohortDialog">
         <template v-if="cohortDialog?.action === 'complete'">
           <p>Complete <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>?</p>
-          <p>The {{ cohortDialog.label }} fields of this cohort will be locked, and today's date will be recorded as the Actual of the Gantt milestone <b>{{ cohortDialog.label === 'Execution' ? 'Execution complete' : 'HR/TAA: resources joined' }}</b> for this cohort.</p>
+          <p>The {{ cohortDialog.label }} fields of this cohort will be locked, and today's date will be recorded as the Actual of the Gantt milestone <b>{{ cohortDialog.label === 'Execution' ? 'Execution hiring details provided & Requisition created' : 'HR/TAA: Resources mobilization' }}</b> for this cohort.</p>
         </template>
         <template v-else-if="cohortDialog">
           <p>Reopen <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>? Its fields become editable again and the Gantt Actual for this cohort is cleared.</p>
@@ -428,12 +433,20 @@ const gscSiteRequestOptions = computed(() => {
 const canEdit = computed(() => editable.value && Boolean(record.value?.permissions?.edit))
 const canEditArea = computed(() => editable.value && Boolean(record.value?.permissions?.area))
 async function save(action = 'save', extra = {}) {
-  const saved = await saveArtefact(action, extra)
+  const saved = await saveArtefact(action, {
+    ...(record.value?.permissions?.edit ? { noCohortsRequired: record.value.noCohortsRequired } : {}),
+    ...extra,
+  })
   if (saved) {
     generatedRowsPending.value = 0
     if (action === 'submit') {
       const cohortCount = cohorts.value.length
-      success.value = `${success.value} Gantt initializes cohort rows only after Resources is confirmed and locked. It uses ${cohortCount} saved Resource cohort${cohortCount === 1 ? '' : 's'}: each cohort gets a row in Plan, Execute, Monitor & Control, and Close & Realize Value; Initiate is unchanged. After adding or deleting cohorts, refresh Gantt to update its cohort options and rows. Deleting a cohort rebuilds the cohort structure and removes that cohort's existing Gantt Plan rows.`
+      const ganttMessage = record.value.noCohortsRequired
+        ? 'Gantt milestones can now be planned once at project level.'
+        : cohortCount
+          ? `Refresh Gantt to see the ${cohortCount} confirmed Resource cohort${cohortCount === 1 ? '' : 's'}.`
+          : 'Cohort planning is still unconfirmed. Add cohorts or select No cohorts required.'
+      success.value = `${success.value} ${ganttMessage}`
     }
   }
   return saved
