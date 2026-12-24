@@ -308,9 +308,9 @@ The standalone personal review trays are `/approval-cycle/gsc-head-1` and
 `/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Only the current
 assigned reviewer can act. The next review starts after the first approval.
 Returns require a comment and reopen the previous stage. Manual approvals
-do not enter either tray. On Welcome, Leadership Hub links to Migration Dashboard.
-The dashboard has separate ELT Approval and GSC Head-1 Approval cards below
-the three reports. Both approval pages link back to the dashboard.
+do not enter either tray. On Welcome, Leadership Hub links to Migration Dashboard
+for the three reports and [Approvals](/approvals) for the ELT Approval and
+GSC Head-1 Approval cards. Both approval pages link back to Approvals.
 
 While online final reviews are pending, the visible Approvals detail page
 checks the selected project every 10 seconds and on return to the tab.
@@ -899,7 +899,11 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 
 Migration [0096](./backend/api/migrations/0096_remove_executive_summary_note.py) drops the old Executive Summary notes table and its data when applied. Export any notes that need to be retained before running it on a shared database.
 
-Bowlers reuses the Intake Form's Product and Region/Area options and drills down from Product → Region → Area → Project → Resources Cohort. The read-only `/api/migration-dashboard/bowlers/?year=YYYY` endpoint uses the same visibility as the Resources list, with Planned restricted to projects whose Scope Statement the viewer can access. Each saved Resources position with a Tentative DOJ counts once against locked Scope Final FTE; unmatched FTE stays unscheduled, and over-capacity projects are excluded from Planned. Actual counts saved Resources positions with an Actual DOJ and APMM ID by their Actual DOJ month, regardless of hiring status. **Area PID** has one **Deletion** row: each saved Resources Area row with Region, Area, Country, Area PID, Area APMM ID, and a valid Release Date counts once in its Release Date month. Its Full Year total spans all twelve months, while YTD stops at the selected reporting month. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated. The reporting month controls YTD, visible onboarding actuals, and onboarding RAG. HyperCare Exit is not reported yet.
+Bowlers reuses the Intake Form's Product and Region/Area options and drills down from Product → Region → Area → Project → Resources Cohort. The read-only `/api/migration-dashboard/bowlers/?year=YYYY` endpoint returns platform-wide project and cohort totals to signed-in viewers. The dashboard defaults to the current year and applies its top filters. **Onboarding** counts each Execution position as 1 FTE independently in its Planned DOJ month and Actual DOJ month. Missing or invalid dates contribute nothing to the corresponding metric. Scope access, locked FTE, hiring status and APMM ID do not affect these counts.
+
+**HyperCare Exit** uses Gantt → Monitor & Control → Baseline & KPIs → Hypercare performance closed. Count all Execution positions in the cohort once in the saved Planned End month (Sunday for week selection) and independently in the Gantt Actual month, when the last KPI closes after setup submission. Missing dates do not count.
+
+**Area PID** has one **Deletion** row: each saved Resources Area row with nonblank Area PID and Area APMM ID counts as 1 FTE in its valid Release Date month. Region, Area and Country are not required. Its Full Year total spans all twelve months, while YTD stops at the selected reporting month. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated. The reporting month controls YTD, visible actuals and cell colors for both KPIs. The RAG filter applies to Onboarding.
 
 On Project Health Status, open **How phases are calculated** beside **WPM Lifecycle Phase Distribution** to see the five stage requirements and percentage formula. The Area filter follows the selected Region and clears an Area that does not belong to the new Region.
 
@@ -1020,8 +1024,10 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
 - Resources has shared **Execution**, **Area** and **HR / TAA** views backed by
   `project_resources`. One row represents one FTE. Execution owns site, hiring
   type, language and PID details; HR updates requisition, hiring status, remarks,
-  DOJ and APMM ID in the same record. Efficiency has no requisition or tentative
-  DOJ; Actual DOJ means onboarding onto the project, and the deleted PID is
+  DOJ and APMM ID in the same record. Planned DOJ is read-only for every hiring type:
+  it follows the cohort's saved Gantt Plan → Resources / FTE → HR/TAA: Resources mobilization
+  end date (project plan for No cohorts required), or stays blank without a plan.
+  Efficiency has no requisition; Actual DOJ means onboarding onto the project, and the deleted PID is
   required before final confirmation.
 - Area groups the same FTE rows by their Execution cohorts, with unassigned
   positions still visible. Switching views does not copy or reset Area details.

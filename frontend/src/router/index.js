@@ -118,6 +118,7 @@ const routes = [
   { path: '/final-ci-review', redirect: '/' },
   { path: '/migration-intake', name: 'MigrationIntake', component: MigrationIntake },
   { path: '/migration-dashboard', name: 'MigrationDashboard', component: LeadershipDashboard },
+  { path: '/approvals', name: 'LeadershipApprovals', component: LeadershipDashboard },
   {
     path: '/migration-dashboard/:id/opportunity-assessment',
     name: 'OpportunityAssessment',

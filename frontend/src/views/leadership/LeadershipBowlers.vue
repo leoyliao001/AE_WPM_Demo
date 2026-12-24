@@ -1,5 +1,5 @@
 <template>
-  <header class="leadership-section-heading">
+  <header class="leadership-section-heading bowler-heading">
     <div><h2>WPM Bowler Dashboard</h2><p>Monthly planned and actual KPIs by product, region, area, project and cohort.</p></div>
     <button type="button" class="leadership-button" @click="reset">Reset filters</button>
   </header>
@@ -25,14 +25,14 @@
     </select></label>
   </div>
 
-  <div class="leadership-panel">
+  <div class="leadership-panel bowler-panel">
     <div class="leadership-legend">
       <span class="status-pill good">On Track · Actual ≥ Planned</span>
       <span class="status-pill bad">Delayed · Actual &lt; Planned</span>
       <small aria-live="polite">Reporting through {{ months[filters.month] }} {{ filters.year }}. Actuals and RAG are shown through the reporting month; full-year plans stay visible.</small>
-      <small>Planned uses locked Scope Final FTE and Resources Tentative DOJ. Actual counts Resources positions with Actual DOJ and an APMM ID.</small>
-      <small>Area PID Deletion counts complete Resources Area rows by Release Date. All months are shown; YTD ends at the reporting month. The RAG filter applies to Onboarding.</small>
-      <small v-if="visibleNodes.some(node => node.hasMissingPlan)">Planned totals include only projects with an available plan. Expand to Project for details.</small>
+      <small>Onboarding counts each Execution position as 1 FTE in its Planned DOJ and Actual DOJ months independently. Blank dates are excluded.</small>
+      <small>HyperCare Exit counts each cohort’s Execution FTEs in the Planned End and Actual months of Gantt › Monitor &amp; Control › Baseline &amp; KPIs › Hypercare performance closed.</small>
+      <small>Area PID Deletion counts 1 FTE per Resources Area row with both Area PID and Area APMM ID in its Release Date month. All months are shown; YTD ends at the reporting month. The RAG filter applies to Onboarding.</small>
     </div>
     <div v-if="loadError" class="leadership-feedback" role="alert">
       {{ loadError }} <button type="button" class="leadership-button" @click="retry++">Retry</button>
@@ -47,26 +47,23 @@
         </tr></thead>
         <tbody>
           <template v-for="node in visibleNodes" :key="node.key">
-            <tr v-for="(metric, row) in bowlerMetrics" :key="row" :class="{ 'bowler-group-start': row === 0 }">
-              <th v-if="row === 0" :rowspan="bowlerMetrics.length" :style="{ paddingInlineStart: `${12 + node.depth * 15}px` }">
+            <tr v-for="(metric, row) in bowlerMetrics" :key="metric.key" :class="{ 'bowler-group-start': row === 0, 'bowler-planned': metric.label === 'Planned' }">
+              <th v-if="row === 0" :class="{ 'bowler-product': node.depth === 0 }" :rowspan="bowlerMetrics.length" :style="{ paddingInlineStart: `${12 + node.depth * 15}px` }">
                 <button v-if="node.children.size" class="drill-button" type="button" :aria-expanded="expanded.has(node.key)"
                   :aria-label="`${expanded.has(node.key) ? 'Collapse' : 'Expand'} ${node.label}`" @click="toggle(node.key)">
                   {{ expanded.has(node.key) ? '−' : '+' }}
                 </button> {{ node.label }}
                 <small v-if="node.project" class="bowler-plan-note">
                   {{ node.project.requestId }}
-                  <template v-if="node.project.planStatus === 'overbooked'"> · Planned excluded: {{ node.project.excessScheduled }} over locked Final FTE</template>
-                  <template v-else-if="node.project.planStatus === 'unavailable'"> · Locked Final FTE unavailable</template>
-                  <template v-else-if="node.project.unscheduled"> · {{ node.project.unscheduled }} FTE not scheduled (all years)</template>
                 </small>
               </th>
-              <td>{{ metric.kpi }}</td><td>{{ metric.label }}</td>
-              <td v-for="(value, index) in node.values[row]" :key="index"
+              <td class="bowler-kpi">{{ metric.kpi }}</td><td class="bowler-metric">{{ metric.label }}</td>
+              <td v-for="(value, index) in node.values[metric.key]" :key="index"
                 :class="[cellStatus(node, row, index), { 'report-month': index === filters.month }]">
-                {{ (row === 0 && !node.hasPlan) || (row === 1 && index > filters.month) ? '—' : value }}
+                {{ metric.planKey && index > filters.month ? '—' : value }}
               </td>
-              <td>{{ row === 0 && !node.hasPlan ? '—' : total(node.values[row], filters.month) }}</td>
-              <td>{{ row === 0 && !node.hasPlan ? '—' : total(node.values[row], row === 1 ? filters.month : months.length - 1) }}</td>
+              <td>{{ total(node.values[metric.key], filters.month) }}</td>
+              <td>{{ total(node.values[metric.key], metric.planKey ? filters.month : months.length - 1) }}</td>
             </tr>
           </template>
           <tr v-if="!visibleNodes.length"><td colspan="17" class="leadership-empty">No data matches these filters.</td></tr>
@@ -86,9 +83,11 @@ import { months } from '../../data/leadershipDashboardDemo.js'
 const props = defineProps({ active: Boolean })
 const dimensions = ['product', 'region', 'area']
 const bowlerMetrics = [
-  { kpi: 'Onboarding', label: 'Planned' },
-  { kpi: 'Onboarding', label: 'Actual' },
-  { kpi: 'Area PID', label: 'Deletion' }
+  { kpi: 'Onboarding', label: 'Planned', key: 'planned' },
+  { kpi: 'Onboarding', label: 'Actual', key: 'actual', planKey: 'planned' },
+  { kpi: 'HyperCare Exit', label: 'Planned', key: 'hypercarePlanned' },
+  { kpi: 'HyperCare Exit', label: 'Actual', key: 'hypercareActual', planKey: 'hypercarePlanned' },
+  { kpi: 'Area PID', label: 'Deletion', key: 'areaPidDeletion' }
 ]
 const today = new Date()
 const currentYear = today.getFullYear()
@@ -139,13 +138,14 @@ function toggle(key) {
 }
 
 function cellStatus(node, row, month) {
-  if (row !== 1 || node.hasMissingPlan || month > filters.month || !node.values[0][month]) return ''
-  return node.values[1][month] >= node.values[0][month] ? 'good' : 'bad'
+  const { planKey, key } = bowlerMetrics[row]
+  if (!planKey || month > filters.month || !node.values[planKey][month]) return ''
+  return node.values[key][month] >= node.values[planKey][month] ? 'good' : 'bad'
 }
 
 function matchesRag({ planned, actual }) {
   if (!filters.rag) return true
-  const target = planned ? total(planned, filters.month) : 0
+  const target = total(planned, filters.month)
   if (!target) return false
   return filters.rag === (total(actual, filters.month) < target ? 'Delayed' : 'On Track')
 }
@@ -158,9 +158,8 @@ const tree = computed(() => {
     if (!matchesDimensions(project)) continue
     const cohorts = project.cohorts.filter(matchesRag)
     if (filters.rag && !cohorts.length) continue
-    const hasPlan = project.planStatus === 'ready'
     const path = [...dimensions.map(field => [project[field], project[field]]), [project.id, project.name]]
-    for (const cohort of cohorts.length ? cohorts : [{ planned: hasPlan ? zeros() : null, actual: zeros() }]) {
+    for (const cohort of cohorts.length ? cohorts : [{}]) {
       const levels = cohort.cohort === undefined ? path : [...path, [cohort.cohort, cohort.cohort ?? 'Unassigned cohort']]
       let children = root
       levels.forEach(([id, label], depth) => {
@@ -168,15 +167,13 @@ const tree = computed(() => {
           children.set(id, {
             key: JSON.stringify(levels.slice(0, depth + 1).map(([key]) => key)), label, depth,
             project: depth === 3 ? project : null, children: new Map(),
-            hasPlan: false, hasMissingPlan: false, values: [zeros(), zeros(), zeros()]
+            values: Object.fromEntries(bowlerMetrics.map(({ key }) => [key, zeros()]))
           })
         }
         const node = children.get(id)
-        node.hasPlan ||= hasPlan
-        node.hasMissingPlan ||= !hasPlan
-        cohort.planned?.forEach((value, month) => { node.values[0][month] += value })
-        cohort.actual.forEach((value, month) => { node.values[1][month] += value })
-        cohort.areaPidDeletion?.forEach((value, month) => { node.values[2][month] += value })
+        for (const { key } of bowlerMetrics) {
+          cohort[key]?.forEach((value, month) => { node.values[key][month] += value })
+        }
         children = node.children
       })
     }

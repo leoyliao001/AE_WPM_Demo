@@ -375,6 +375,33 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
             fte_number="1",
         )
 
+    @patch("api.views.project_gantt._phase_tracker_states", return_value={"phase-resources": {"status": "secured"}})
+    def test_mobilization_end_syncs_all_hiring_types_and_clears_only_its_cohort(self, _states):
+        from api.models import ProjectResources
+
+        resources = ProjectResources.objects.create(project=self.project, status="confirmed", rows=[
+            {"id": str(i), "cohort": cohort, "hiringType": kind, "actualDoj": "2026-02-02"}
+            for i, (cohort, kind) in enumerate([
+                ("A", "External"), ("A", "Efficiency"), ("A", "Backfill"), ("B", "IJP"),
+            ])
+        ])
+        self.client = APIClient()
+        self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
+        url = f"/api/migration-dashboard/projects/{self.project.pk}/gantt/"
+        for end, expected in [("2026-01-10", "2026-01-10"), ("2026-01-20", "2026-01-20"), (None, "")]:
+            items = {
+                "resources-hr-joined::A": {
+                    "plan": {"start": "2026-01-01", "end": end} if end else None,
+                    "comments": [{"id": str(end), "text": f"Change to {end}"}],
+                },
+                "resources-hr-joined::B": {"plan": {"start": "2026-02-01", "end": "2026-02-15"}},
+            }
+            response = self.edit_request("put", url, {"milestones": items})
+            self.assertEqual(response.status_code, 200, response.data)
+            resources.refresh_from_db()
+            self.assertEqual([r["plannedDoj"] for r in resources.rows], [expected] * 3 + ["2026-02-15"])
+            self.assertEqual([r["actualDoj"] for r in resources.rows], ["2026-02-02"] * 4)
+
     def test_gantt_cannot_be_saved_before_resources_are_confirmed_and_locked(self):
         self.client = APIClient()
         self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)

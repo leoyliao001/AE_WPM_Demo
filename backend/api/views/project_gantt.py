@@ -968,6 +968,13 @@ def _save_project_gantt(request, project_id):
     if milestones is not None:
         defaults["milestones"] = milestones
     plan, _created = ProjectGanttPlan.objects.update_or_create(project=project, defaults=defaults)
+    from api.services.gantt_milestones import resource_rows_with_planned_doj
+    resources = ProjectResources.objects.select_for_update().filter(project=project).first()
+    if resources:
+        rows = resource_rows_with_planned_doj(resources.rows, plan, resources.no_cohorts_required)
+        if rows != resources.rows:
+            resources.rows = rows
+            resources.save(update_fields=["rows"])
     return Response(_serialize_plan(plan, project))
 
 

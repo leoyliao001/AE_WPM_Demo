@@ -97,7 +97,7 @@ import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-notification'
 
-useTopbarBackLink('/migration-dashboard', 'Back to Dashboard')
+useTopbarBackLink('/approvals', 'Back to Approvals')
 const route = useRoute()
 const labels = { gsc_head: 'GSC Head-1', elt: 'ELT' }
 const role = computed(() => route.params.tray === 'elt' ? 'elt' : 'gsc_head')

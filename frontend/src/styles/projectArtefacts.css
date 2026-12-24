@@ -43,7 +43,7 @@
 .pa-resource-table .pa-column--language { width: 140px; }
 .pa-resource-table .pa-column--pidCreationDate,
 .pa-resource-table .pa-column--releaseDate,
-.pa-resource-table .pa-column--tentativeDoj,
+.pa-resource-table .pa-column--plannedDoj,
 .pa-resource-table .pa-column--actualDoj { width: 148px; }
 .pa-resource-table .pa-column--gscPid,
 .pa-resource-table .pa-column--requisitionId,
@@ -325,7 +325,7 @@
 .pa-resources-page .pa-resource-table .pa-column--jobLevel { width: 72px; }
 .pa-resources-page .pa-resource-table .pa-column--hiringStatus { width: 100px; }
 .pa-resources-page .pa-resource-table .pa-column--remarks { width: 130px; }
-.pa-resources-page .pa-resource-table .pa-column--tentativeDoj,
+.pa-resources-page .pa-resource-table .pa-column--plannedDoj,
 .pa-resources-page .pa-resource-table .pa-column--actualDoj { width: 112px; }
 .pa-resources-page .pa-resource-table .pa-column--region { width: 80px; }
 .pa-resources-page .pa-resource-table .pa-column--area { width: 105px; }

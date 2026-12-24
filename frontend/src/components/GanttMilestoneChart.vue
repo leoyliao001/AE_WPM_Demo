@@ -78,13 +78,15 @@
             <th class="mgantt-col-timeline">
               <div class="mgantt-weeks">
                 <span
-                  v-for="week in weeks"
+                  v-for="(week, i) in weeks"
                   :key="week.index"
                   class="mgantt-week"
                   :class="{ 'mgantt-week--today': week.index === todayWeekIndex }"
-                  :title="`${week.timelineWeek} · ISO ${week.calendarWeek} ${week.calendarYear || ''}`"
+                  :title="`${week.timelineWeek} · ${week.calendarWeek} ${week.calendarYear || ''}`"
                 >
-                  <span>{{ week.calendarWeek }}</span>
+                  <span :class="{ 'mgantt-week--merged': weeks[i + 1]?.calendarWeek === week.calendarWeek }">
+                    {{ weeks[i - 1]?.calendarWeek === week.calendarWeek ? '' : week.calendarWeek }}
+                  </span>
                   <span>{{ week.timelineWeek }}</span>
                 </span>
               </div>
@@ -213,7 +215,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { projectGanttFieldLabels, projectGanttLifecycleStages } from '../data/projectGanttFixture.js'
-import { DAY_MS, isoWeekMonday, isoWeekOf, parseIso } from '../utils/ganttWeeks.js'
+import { DAY_MS, ganttWeekOf, isoWeekMonday, parseIso } from '../utils/ganttWeeks.js'
 
 const props = defineProps({
   stages: { type: Array, default: () => [] },
@@ -365,7 +367,7 @@ const formatRange = (range) =>
   range?.start ? `${formatDate(range.start)} – ${formatDate(range.end)}` : '—'
 const formatWeekLabel = (value) => {
   const index = weekOffset(value)
-  if (index === null || index < 0) return isoWeekOf(value) || '—'
+  if (index === null || index < 0) return ganttWeekOf(value) || '—'
   return props.weeks[index]?.timelineWeek || `wk${String(index + 1).padStart(2, '0')}`
 }
 const formatWeekRange = (range) => {
@@ -745,6 +747,8 @@ const selectStage = async (stageId) => {
 .mgantt-col-timeline { padding: 0 !important; }
 
 .mgantt-weeks { display: flex; }
+.mgantt-week > span:first-child { height: 21px; }
+.mgantt-week--merged { position: relative; width: 200%; z-index: 1; background: inherit; pointer-events: none; }
 
 .mgantt-week {
   box-sizing: border-box;

@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 
 from api.models import (
     AccessEnablement, BusinessCase, MigrationIntakeSubmission, MigrationTeam, ProjectAttributesAccess,
-    ProjectResources, ScopeStatement, ScopeStatementLine, StakeholderRegistration,
+    ProjectGanttPlan, ProjectResources, ScopeStatement, ScopeStatementLine, StakeholderRegistration,
 )
 from api.services.business_case import build_business_case
 from api.services.project_artefacts import IT_ITEMS
@@ -72,7 +72,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
             "deletedPid": "D201" if efficiency else "", "jobLevel": "", "region": "EUR", "area": "EME", "country": "Egypt",
             "areaPid": "A401", "areaApmmId": "ABC123", "releaseDate": "2027-01-01",
             "requisitionId": "R301", "hiringStatus": "Onboarded", "remarks": "Ready",
-            "tentativeDoj": "2027-01-01", "actualDoj": "2027-01-02", "apmmId": "ABC123",
+            "plannedDoj": "2027-01-01", "actualDoj": "2027-01-02", "apmmId": "ABC123",
         }
 
     def system(self, secured=True):
@@ -143,6 +143,25 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
         self.assertTrue(self.get("access-enablement").data["permissions"]["it"])
         self.assertEqual(self.post("resources", rows=[]).status_code, 200)
+
+    def set_mobilization_dates(self, dates):
+        items = {
+            "resources-hr-joined" + (f"::{name}" if name else ""): {"plan": {"start": "2025-01-01", "end": end}}
+            for name, end in dates.items()
+        }
+        ProjectGanttPlan.objects.update_or_create(project=self.project, defaults={"milestones": {"version": 1, "items": items}})
+
+    def test_planned_doj_ignores_manual_dates_and_follows_gantt(self):
+        row = {**self.resource(), "cohort": "Wave 1", "tentativeDoj": "2027-01-02"}
+        response = self.post("resources", rows=[row])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["rows"][0]["plannedDoj"], "")
+        self.assertNotIn("tentativeDoj", response.data["rows"][0])
+        self.set_mobilization_dates({"Wave 1": "2026-11-25"})
+        response = self.post("resources", rows=[row])
+        self.assertEqual(response.data["rows"][0]["plannedDoj"], "2026-11-25")
+        self.set_mobilization_dates({})
+        self.assertEqual(self.get("resources").data["rows"][0]["plannedDoj"], "")
 
     def test_resource_hiring_flow_confirm_freeze_reopen_and_history(self):
         manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
@@ -310,7 +329,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         row = response.data["rows"][0]
         self.assertEqual(row["hiringStatus"], "Not Applicable")
         self.assertEqual(row["requisitionId"], "")
-        self.assertEqual(row["tentativeDoj"], "")
+        self.assertEqual(row["plannedDoj"], "")
         self.assertEqual(row["actualDoj"], "2027-01-02")
         self.assertEqual(self.post("resources", "submit_area").status_code, 200)
         self.assertEqual(self.post("resources", "submit").status_code, 200)
@@ -321,7 +340,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         row = response.data["rows"][0]
         self.assertEqual(row["hiringStatus"], "Not Applicable")
         self.assertEqual(row["requisitionId"], "")
-        self.assertEqual(row["tentativeDoj"], "")
+        self.assertEqual(row["plannedDoj"], "")
 
     def test_empty_hiring_type_is_preserved_in_drafts_but_required_to_submit(self):
         row = {
@@ -329,7 +348,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
             "hiringType": "",
             "hiringStatus": "Pending",
             "requisitionId": "",
-            "tentativeDoj": "",
+            "plannedDoj": "",
             "actualDoj": "",
             "apmmId": "",
         }
@@ -572,75 +591,108 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="outsider@example.com")
         self.assertEqual(self.client.get("/api/migration-dashboard/resources/").data["count"], 0)
 
-    def test_bowler_uses_locked_scope_capacity_and_resource_dates_across_years(self):
-        self.scope.final_project_fte = 3
-        self.scope.save(update_fields=["final_project_fte"])
-        self.scope.lines.filter(job_level="JL2").update(final_fte=3)
+    def test_bowler_counts_execution_dates_independently_across_years(self):
+        self.set_mobilization_dates({"Wave 1": "2025-12-15", "Wave 2": "2026-02-01"})
         ProjectResources.objects.create(project=self.project, rows=[
-            {"cohort": "Wave 1", "tentativeDoj": "2025-12-15", "actualDoj": "2026-01-03", "apmmId": "PRIVATE-ID"},
-            {"cohort": "Wave 2", "tentativeDoj": "2026-02-01", "actualDoj": "2026-03-01", "apmmId": ""},
+            {"cohort": "Wave 1", "plannedDoj": "2025-12-15", "actualDoj": "2026-01-03", "apmmId": "PRIVATE-ID"},
+            {"cohort": "Wave 2", "plannedDoj": "2026-02-01", "actualDoj": "2026-03-01", "apmmId": ""},
+            {"cohort": "Wave 2", "actualDoj": "", "apmmId": "PRIVATE-ID"},
+            {"cohort": "Wave 2", "actualDoj": None},
         ])
         url = "/api/migration-dashboard/bowlers/"
         response = self.client.get(url, {"year": 2026})
         self.assertEqual(response.status_code, 200)
         report, = response.data["projects"]
         self.assertEqual((report["product"], report["region"], report["area"]), ("General Ocean", "EUR", "EME"))
-        self.assertEqual((report["planStatus"], report["unscheduled"]), ("ready", 1))
         wave_one, wave_two = report["cohorts"]
         self.assertEqual((wave_one["cohort"], sum(wave_one["planned"]), wave_one["actual"][0]), ("Wave 1", 0, 1))
-        self.assertEqual((wave_two["cohort"], wave_two["planned"][1], sum(wave_two["actual"])), ("Wave 2", 1, 0))
+        self.assertEqual(wave_two["cohort"], "Wave 2")
+        self.assertEqual(wave_two["planned"], [0, 3] + [0] * 10)
+        self.assertEqual(wave_two["actual"], [0, 0, 1] + [0] * 9)
         self.assertNotContains(response, "PRIVATE-ID")
         previous, = self.client.get(url, {"year": 2025}).data["projects"][0]["cohorts"]
         self.assertEqual((previous["planned"][11], sum(previous["actual"])), (1, 0))
 
-    def test_bowler_counts_only_complete_area_rows_by_release_month_and_year(self):
+    def test_bowler_hypercare_counts_positions_by_end_and_last_completed_kpi(self):
+        from api.models import BaselineKpiRecord
+
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"cohort": "A"}, {"cohort": "A", "hiringType": "Efficiency"}, {"cohort": "B"},
+            {"cohort": "C"}, {"cohort": ""},
+        ])
+        ProjectGanttPlan.objects.create(project=self.project, milestones={"version": 1, "items": {
+            "hypercare-performance-closed::A": {"plan": {"start": "2025-12-22", "end": "2026-01-30"}},
+            "hypercare-performance-closed::B": {"plan": {"start": "2026-01-26", "end": "2026-02-01"}},
+        }})
+        closed = {"hypercareClosedAt": "2026-02-15T12:00:00"}
+        BaselineKpiRecord.objects.create(project=self.project, state={"cohorts": {
+            "A": {"setupSubmitted": True, "kpis": [{"hypercareClosedAt": "2026-03-02T10:00:00"}, closed]},
+            "B": {"setupSubmitted": True, "kpis": [closed, {}]},
+            "C": {"setupSubmitted": True, "kpis": [closed]},
+        }})
+        url = "/api/migration-dashboard/bowlers/"
+        report, = self.client.get(url, {"year": 2026}).data["projects"]
+        a, b, c = report["cohorts"]
+        self.assertEqual(a["hypercarePlanned"], [2] + [0] * 11)
+        self.assertEqual(a["hypercareActual"], [0, 0, 2] + [0] * 9)
+        self.assertEqual(b["hypercarePlanned"], [0, 1] + [0] * 10)
+        self.assertEqual(b["hypercareActual"], [0] * 12)
+        self.assertEqual(c["hypercarePlanned"], [0] * 12)
+        self.assertEqual(c["hypercareActual"], [0, 1] + [0] * 10)
+        self.assertEqual(self.client.get(url, {"year": 2025}).data["projects"][0]["cohorts"], [])
+
+    def test_bowler_deletion_requires_only_both_area_ids_and_valid_release_date(self):
         area = {
-            "region": "EUR", "area": "EME", "country": "Egypt",
             "areaPid": "A401", "areaApmmId": "ABC123",
         }
         ProjectResources.objects.create(project=self.project, rows=[
-            {**area, "cohort": "Wave 1", "releaseDate": "2026-01-31", "tentativeDoj": "2025-12-05"},
+            {**area, "cohort": "Wave 1", "releaseDate": "2026-01-31", "plannedDoj": "2025-12-05"},
             {**area, "cohort": "Wave 1", "releaseDate": "2026-02-01"},
             {**area, "cohort": "Wave 1", "releaseDate": "2026-02-04", "country": " "},
+            {**area, "cohort": "Wave 1", "releaseDate": "2026-02-05", "areaPid": " "},
+            {**area, "cohort": "Wave 1", "releaseDate": "2026-02-06", "areaApmmId": ""},
+            {**area, "cohort": "Wave 1", "releaseDate": ""},
             {**area, "cohort": "Wave 1", "releaseDate": "2026-02-30"},
             {**area, "cohort": "Wave 1", "releaseDate": "2025-12-31"},
         ])
         url = "/api/migration-dashboard/bowlers/"
         response = self.client.get(url, {"year": 2026})
         cohort, = response.data["projects"][0]["cohorts"]
-        self.assertEqual(cohort["areaPidDeletion"], [1, 1] + [0] * 10)
+        self.assertEqual(cohort["areaPidDeletion"], [1, 2] + [0] * 10)
         self.assertEqual(sum(cohort["actual"]), 0)
         self.assertNotContains(response, "ABC123")
         previous, = self.client.get(url, {"year": 2025}).data["projects"][0]["cohorts"]
         self.assertEqual(previous["areaPidDeletion"], [0] * 11 + [1])
 
-    def test_bowler_excludes_over_capacity_plan_but_keeps_actual(self):
-        ProjectResources.objects.create(project=self.project, rows=[
-            {"tentativeDoj": "2026-01-05", "actualDoj": "2026-02-10", "apmmId": "ID-1"},
-            {"tentativeDoj": "2025-12-03"},
+    def test_bowler_counts_all_positions_above_scope_capacity(self):
+        self.set_mobilization_dates({"": "2026-01-05"})
+        ProjectResources.objects.create(project=self.project, no_cohorts_required=True, rows=[
+            {"plannedDoj": "2026-01-05", "actualDoj": "2026-02-10", "apmmId": "ID-1"},
+            {"plannedDoj": "2025-12-03"},
         ])
         report, = self.client.get("/api/migration-dashboard/bowlers/", {"year": 2026}).data["projects"]
-        self.assertEqual((report["planStatus"], report["excessScheduled"]), ("overbooked", 1))
         cohort, = report["cohorts"]
         self.assertIsNone(cohort["cohort"])
-        self.assertIsNone(cohort["planned"])
+        self.assertEqual(cohort["planned"], [2] + [0] * 11)
         self.assertEqual(cohort["actual"][1], 1)
 
-    def test_bowler_does_not_expose_planned_without_scope_access_or_projects_to_outsiders(self):
+    def test_bowler_reports_platform_totals_without_scope_or_project_membership(self):
+        self.scope.delete()
+        self.set_mobilization_dates({"Wave 1": "2026-01-05"})
         ProjectResources.objects.create(project=self.project, rows=[
-            {"cohort": "Wave 1", "tentativeDoj": "2026-01-05", "actualDoj": "2026-01-24", "apmmId": "ID-1"},
+            {"cohort": "Wave 1", "plannedDoj": "2026-01-05", "actualDoj": "2026-01-24", "apmmId": "ID-1"},
         ])
         url = "/api/migration-dashboard/bowlers/"
         self.client.credentials(HTTP_X_USER_EMAIL="viewer@example.com")
         report, = self.client.get(url, {"year": 2026}).data["projects"]
-        self.assertEqual(report["planStatus"], "unavailable")
-        self.assertIsNone(report["cohorts"][0]["planned"])
+        self.assertEqual(report["cohorts"][0]["planned"][0], 1)
         self.assertEqual(report["cohorts"][0]["actual"][0], 1)
         self.client.credentials(HTTP_X_USER_EMAIL="outsider@example.com")
-        self.assertEqual(self.client.get(url, {"year": 2026}).data["projects"], [])
+        self.assertEqual(self.client.get(url, {"year": 2026}).data["projects"], [report])
         self.assertEqual(self.client.get(url, {"year": "2026-01"}).status_code, 400)
 
     def test_resource_landing_returns_safe_project_date_and_hiring_aggregates(self):
+        self.set_mobilization_dates({"Wave 1": "2027-01-01"})
         self.project.target_start_date = "2026-11-01"
         self.project.target_end_date = "2027-02-01"
         self.project.save(update_fields=["target_start_date", "target_end_date"])
@@ -660,7 +712,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(row["resourceSummary"]["requisitionsRaised"], 1)
         self.assertEqual(row["resourceSummary"]["onboarded"], 1)
         self.assertEqual(row["resourceSummary"]["pidCreationMonths"], {"2026-01": 1})
-        self.assertEqual(row["resourceSummary"]["tentativeDojMonths"], {"2027-01": 1})
+        self.assertEqual(row["resourceSummary"]["plannedDojMonths"], {"2027-01": 1})
         self.assertNotIn("apmmId", row["resourceSummary"])
         self.assertNotIn("actualDoj", row["resourceSummary"])
         self.assertNotIn("remarks", row["resourceSummary"])

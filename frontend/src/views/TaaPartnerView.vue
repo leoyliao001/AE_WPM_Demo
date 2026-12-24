@@ -15,16 +15,16 @@
 
       <section class="taa-charts" aria-label="Talent acquisition portfolio charts">
         <article class="taa-panel timeline-panel">
-          <h2>Onboarding Timeline <small>PID creation → tentative joining month</small></h2>
+          <h2>Onboarding Timeline <small>PID creation → planned joining month</small></h2>
           <div class="timeline">
             <div class="timeline-axis"><span></span><span v-for="month in timelineMonths" :key="month.key">{{ month.label }}</span></div>
             <div v-for="project in visibleTimelineProjects" :key="project.id" class="timeline-row">
               <span class="timeline-name" :title="project.name">{{ project.name }}</span>
               <span class="timeline-track"><i v-if="project.hiringStart && project.joinDate" class="timeline-bar timeline-bar--hiring" :style="barStyle(project.hiringStart, project.joinDate)" /><i v-if="project.joinDate" class="timeline-marker" :style="markerStyle(project.joinDate)" /></span>
             </div>
-            <p v-if="!visibleTimelineProjects.length" class="timeline-empty">No saved tentative joining dates.</p>
+            <p v-if="!visibleTimelineProjects.length" class="timeline-empty">No saved planned joining dates.</p>
           </div>
-          <div class="taa-legend"><span><i class="legend-hiring" />PID creation to tentative joining</span><span><i class="legend-marker" />Tentative joining month</span></div>
+          <div class="taa-legend"><span><i class="legend-hiring" />PID creation to planned joining</span><span><i class="legend-marker" />Planned joining month</span></div>
         </article>
 
         <article class="taa-panel progress-panel">
@@ -56,7 +56,7 @@
 
       <div class="taa-table-wrap">
         <table class="taa-table">
-          <thead><tr><th class="check-cell"><input v-model="allSelected" type="checkbox" aria-label="Select all projects" /></th><th>Project Name</th><th>Project ID</th><th>Product</th><th>Region</th><th>Area</th><th>GSC Site</th><th>Approved FTEs</th><th>Pipeline FTEs</th><th>Tentative Joining Month</th><th>Project Status</th><th>Action</th></tr></thead>
+          <thead><tr><th class="check-cell"><input v-model="allSelected" type="checkbox" aria-label="Select all projects" /></th><th>Project Name</th><th>Project ID</th><th>Product</th><th>Region</th><th>Area</th><th>GSC Site</th><th>Approved FTEs</th><th>Pipeline FTEs</th><th>Planned Joining Month</th><th>Project Status</th><th>Action</th></tr></thead>
           <tbody><tr v-for="project in paginatedProjects" :key="project.id" :class="{ 'taa-row--selected': selectedIds.has(project.id) }">
             <td class="check-cell"><input :checked="selectedIds.has(project.id)" type="checkbox" :aria-label="`Select ${project.name}`" @change="toggleProject(project.id)" /></td>
             <td><strong>{{ project.name }}</strong></td><td>{{ project.requestId }}</td><td>{{ project.products.join(', ') }}</td><td>{{ project.region }}</td><td>{{ project.areas.join(', ') }}</td><td>{{ project.sites.join(', ') }}</td><td>{{ project.approved ?? '—' }}</td><td>{{ project.pipeline ?? '—' }}</td><td>{{ project.joinMonth }}</td>
@@ -169,7 +169,7 @@ function showNotice(message) {
 function openProject(project) { showNotice(`${project.name} - project workspace is not available in this demo.`) }
 function openSelected() { if (selectedProject.value) openProject(selectedProject.value) }
 function exportProjects() {
-  const headings = ['Project Name', 'Project ID', 'Product', 'Region', 'Area', 'GSC Site', 'Approved FTEs', 'Pipeline FTEs', 'Tentative Joining Month', 'Project Status']
+  const headings = ['Project Name', 'Project ID', 'Product', 'Region', 'Area', 'GSC Site', 'Approved FTEs', 'Pipeline FTEs', 'Planned Joining Month', 'Project Status']
   const rows = filteredProjects.value.map((project) => [project.name, project.requestId, project.products.join(', '), project.region, project.areas.join(', '), project.sites.join(', '), project.approved ?? '', project.pipeline ?? '', project.joinMonth, project.status])
   const csv = [headings, ...rows].map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n')
   const link = document.createElement('a')
@@ -188,7 +188,7 @@ async function loadProjects() {
     projects.value = response.data.rows.map(row => {
       const summary = row.resourceSummary || {}
       const startMonth = firstMonth(summary.pidCreationMonths)
-      const joinMonth = firstMonth(summary.tentativeDojMonths)
+      const joinMonth = firstMonth(summary.plannedDojMonths)
       return {
         id: row.projectId,
         requestId: row.migrationRequestId || row.projectId,

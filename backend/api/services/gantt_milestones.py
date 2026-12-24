@@ -296,6 +296,44 @@ def saved_items(plan_record, cohort_names, created_at):
     return convert_legacy_tasks(getattr(plan_record, "tasks", None), cohort_names, created_at)
 
 
+def hypercare_exit_dates(project, cohorts):
+    from api.services.gantt_derived import hypercare_state
+
+    record = getattr(project, "gantt_plan", None)
+    items = saved_items(record, cohorts, project.created_at) if record else {}
+    baseline = getattr(project, "baseline_kpis", None)
+    state = baseline.state if baseline and isinstance(baseline.state, dict) else {}
+    data = state.get("cohorts") if isinstance(state.get("cohorts"), dict) else {}
+    dates = {}
+    for cohort in cohorts:
+        item = items.get(item_id("hypercare-performance-closed", cohort)) or {}
+        plan = _safe_plan(item.get("plan"))
+        actual = None
+        if cohort and isinstance(data.get(cohort), dict):
+            actual = _iso(hypercare_state(data[cohort])["completedAt"])
+        dates[cohort] = (plan["end"] if plan else None, actual[:10] if actual else None)
+    return dates
+
+
+def resource_rows_with_planned_doj(rows, plan_record, no_cohorts_required=False):
+    if not rows:
+        return []
+    cohorts = {str(row.get("cohort") or "").strip() for row in rows}
+    if not no_cohorts_required:
+        cohorts.discard("")
+    items = saved_items(plan_record, sorted(cohorts), plan_record.project.created_at) if plan_record else {}
+    dates = {}
+    for cohort in cohorts:
+        item = items.get(item_id("resources-hr-joined", cohort)) or {}
+        plan = _safe_plan(item.get("plan"))
+        if plan:
+            dates[cohort] = plan["end"]
+    return [
+        {**row, "plannedDoj": dates.get(str(row.get("cohort") or "").strip(), "")}
+        for row in rows
+    ]
+
+
 # --- Completion ------------------------------------------------------------------
 
 def _status(complete, started):

@@ -46,13 +46,24 @@
 .leadership-table { border-collapse: collapse; font-size: 12px; width: 100%; }
 .leadership-table th, .leadership-table td { border-bottom: 1px solid #e6eef4; padding: 6px 8px; text-align: left; }
 .leadership-table thead th { background: #083755; color: #fff; white-space: nowrap; }
-.bowler-table { min-width: 1090px; }
-.bowler-table tbody th { background: #edf5fa; min-width: 250px; vertical-align: middle; }
+.bowler-heading { background: #031c3c; padding: 10px 12px; }
+.bowler-heading h2 { color: #fff; }
+.bowler-heading p { color: #00cfff; }
+.bowler-table { background: #fff; color: #032c52; min-width: 1090px; }
+.bowler-table thead th { background: #42b0d5; color: #fff; }
+.bowler-table thead th.report-month { background: #fdc000; color: #000; }
+.bowler-table tbody th { background: #f0f8fc; min-width: 250px; vertical-align: middle; }
+.bowler-table th.bowler-product { background: #e7f3fa; }
+.bowler-table .bowler-planned { background: #f2f4f6; }
+.bowler-table .bowler-kpi { background: #fff; }
+.bowler-table .bowler-metric { background: #f7fafc; font-weight: 700; }
+.bowler-table tr:not(.bowler-planned) td.report-month:where(:not(.good, .bad)) { background: #eefaff; }
+.bowler-panel .good { background: #92d050; color: #000; font-weight: 700; }
+.bowler-panel .bad { background: #d92d35; color: #fff; font-weight: 700; }
 .bowler-plan-note { color: var(--muted); display: block; font-size: 11px; font-weight: 400; margin-top: 4px; }
 .leadership-dashboard .leadership-feedback { color: var(--muted); padding: 14px; }
 .bowler-table tbody td:nth-last-child(-n + 14) { font-variant-numeric: tabular-nums; min-width: 43px; text-align: right; }
 .bowler-group-start > * { border-top: 2px solid #c5dbe8; }
-.leadership-table .report-month { box-shadow: inset 2px 0 #8bc6df, inset -2px 0 #8bc6df; }
 .leadership-dashboard .drill-button { background: white; border: 1px solid #a9cadc; border-radius: 4px; color: var(--blue); font-weight: 700; height: 23px; width: 23px; }
 .leadership-table .leadership-empty { color: var(--muted); padding: 20px; text-align: center; }
 .health-kpis, .health-phases, .health-priorities { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }

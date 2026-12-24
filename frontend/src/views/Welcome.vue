@@ -98,7 +98,10 @@ const exploreCards = [
     title: 'Leadership Hub',
     description: 'Track portfolio health and review business cases.',
     tags: ['Portfolio health', 'Approvals'],
-    actions: [{ label: 'Migration Dashboard', route: '/migration-dashboard' }],
+    actions: [
+      { label: 'Migration Dashboard', route: '/migration-dashboard' },
+      { label: 'Approvals', route: '/approvals' }
+    ],
     icon: 'mi-chart-bars-vertical',
     image: '/c05f31e9-c833-4481-8bfa-754f8317ebcf.webp'
   },

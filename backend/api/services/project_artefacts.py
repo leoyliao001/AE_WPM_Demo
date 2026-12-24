@@ -39,12 +39,12 @@ with (Path(__file__).resolve().parent.parent / "data" / "languageOptions.json").
 JOB_LEVELS = ["JL1", "JL2", "JL3", "JL4"]
 EXECUTION_FIELDS = ["cohort", "site", "hiringType", "language", "pidCreationDate", "gscPid", "deletedPid", "jobLevel"]
 AREA_FIELDS = ["region", "area", "country", "areaPid", "areaApmmId", "releaseDate"]
-HR_FIELDS = ["requisitionId", "hiringStatus", "remarks", "tentativeDoj", "actualDoj", "apmmId"]
+HR_FIELDS = ["requisitionId", "hiringStatus", "remarks", "actualDoj", "apmmId"]
 RESOURCE_FIELD_LABELS = {
     "cohort": "Cohort", "site": "GSC Site", "hiringType": "Hiring Type", "language": "Language",
     "pidCreationDate": "PID Creation Date", "gscPid": "GSC PID", "deletedPid": "Deleted PID for Efficiency",
     "requisitionId": "Requisition ID", "jobLevel": "JL", "hiringStatus": "Hiring Status",
-    "remarks": "Remarks", "tentativeDoj": "Tentative DOJ", "actualDoj": "Actual DOJ", "apmmId": "APMM ID",
+    "remarks": "Remarks", "plannedDoj": "Planned DOJ", "actualDoj": "Actual DOJ", "apmmId": "APMM ID",
     "region": "Region", "area": "Area", "country": "Country", "areaPid": "Area PID",
     "areaApmmId": "Area APMM ID", "releaseDate": "Release Date",
 }

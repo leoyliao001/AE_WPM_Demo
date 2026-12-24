@@ -171,7 +171,7 @@
             <legend>Planned dates</legend>
             <div class="milestone-drawer__mode">
               <label><input v-model="drawerForm.mode" type="radio" value="date" /> Exact dates</label>
-              <label><input v-model="drawerForm.mode" type="radio" value="week" /> ISO week</label>
+              <label><input v-model="drawerForm.mode" type="radio" value="week" /> Calendar week</label>
             </div>
             <div v-if="drawerForm.mode === 'date'" class="milestone-drawer__row">
               <label>
@@ -483,7 +483,7 @@ import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { useDirectorySearch } from '../composables/useDirectorySearch.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { buildProjectGanttWeeks } from '../data/projectGanttFixture.js'
-import { DATE_RE, DAY_MS, isoWeekMonday, isoWeekOf, parseIso } from '../utils/ganttWeeks.js'
+import { DATE_RE, DAY_MS, ganttWeekNumber, ganttWeekOf, isoWeekMonday, parseIso, weekBounds } from '../utils/ganttWeeks.js'
 import { getCurrentUserEmail } from '../auth/azureAuth.js'
 import '@maersk-global/mds-components-core/mc-multi-select'
 import '@maersk-global/mds-components-core/mc-option'
@@ -556,7 +556,11 @@ const historyDialogOpen = ref(false)
 const historyDialogTaskName = ref('')
 const historyDialogComments = ref([])
 const historyDialogCurrentPlan = ref(null)
-const weeks = ref(buildProjectGanttWeeks())
+const timelineWeeks = ref(buildProjectGanttWeeks())
+const weeks = computed(() => timelineWeeks.value.map(week => ({
+  ...week,
+  calendarWeek: `Wk${String(ganttWeekNumber(week.calendarWeekNumber)).padStart(2, '0')}`
+})))
 const resourcesReady = ref(false)
 const ganttCohortMode = ref('pending')
 const tree = ref({ stages: [], ownerOptions: [] })
@@ -739,16 +743,15 @@ const savedAtLabel = computed(() => {
 
 const applyWeeks = (data, projectData) => {
   if (Array.isArray(data?.weeks) && data.weeks.length) {
-    weeks.value = data.weeks.map((week, index) => ({
+    timelineWeeks.value = data.weeks.map((week, index) => ({
       index: week.index ?? index + 1,
       timelineWeek: week.timelineWeek || `wk${String(index + 1).padStart(2, '0')}`,
-      calendarWeek: week.calendarWeek || '',
       calendarWeekNumber: week.calendarWeekNumber,
       calendarYear: week.calendarYear
     }))
   } else {
     const createdAt = data?.intake_created_at || projectData?.createdAt || project.value?.createdAt || null
-    weeks.value = buildProjectGanttWeeks(createdAt || undefined)
+    timelineWeeks.value = buildProjectGanttWeeks(createdAt || undefined)
   }
 }
 
@@ -771,22 +774,19 @@ const isoWeekOptions = computed(() => {
   if (!first?.calendarYear || !first?.calendarWeekNumber) return []
   const start = isoWeekMonday(first.calendarYear, first.calendarWeekNumber)
   // Allow planning beyond the visible timeline (about two years).
-  return Array.from({ length: 104 }, (_, index) => {
-    const monday = new Date(start.getTime() + index * 7 * DAY_MS)
-    const value = isoWeekOf(toIso(monday))
-    return {
+  const options = []
+  let monday = start
+  for (let index = 0; index < 104; index++) {
+    const value = ganttWeekOf(toIso(monday))
+    const bounds = weekBounds(value)
+    options.push({
       value,
-      label: `${value.replace('-W', ' · Wk')} (${monday.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })})`,
-      monday
-    }
-  })
+      label: `${value.replace('-W', ' · Wk')} (${parseIso(bounds.start).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })})`
+    })
+    monday = new Date(parseIso(bounds.end).getTime() + DAY_MS)
+  }
+  return options
 })
-const weekBounds = (value) => {
-  const match = /^(\d{4})-W(\d{2})$/.exec(value || '')
-  if (!match) return null
-  const monday = isoWeekMonday(Number(match[1]), Number(match[2]))
-  return { start: toIso(monday), end: toIso(new Date(monday.getTime() + 6 * DAY_MS)) }
-}
 const formatDateLabel = (value) => {
   const date = parseIso(value)
   return date
@@ -795,7 +795,7 @@ const formatDateLabel = (value) => {
 }
 const formatPlanLabel = (plan) => {
   if (!plan?.start) return 'none'
-  return `${formatDateLabel(plan.start)} – ${formatDateLabel(plan.end)} (${isoWeekOf(plan.start).replace('-W', ' Wk')}–${isoWeekOf(plan.end).replace('-W', ' Wk')})`
+  return `${formatDateLabel(plan.start)} – ${formatDateLabel(plan.end)} (${ganttWeekOf(plan.start).replace('-W', ' Wk')}–${ganttWeekOf(plan.end).replace('-W', ' Wk')})`
 }
 
 const formatCommentDateTime = (iso) => {
@@ -891,8 +891,8 @@ const openDrawer = (itemId) => {
   drawerForm.mode = 'date'
   drawerForm.start = plan?.start || ''
   drawerForm.end = plan?.end || ''
-  drawerForm.startWeek = plan ? isoWeekOf(plan.start) : ''
-  drawerForm.endWeek = plan ? isoWeekOf(plan.end) : ''
+  drawerForm.startWeek = plan ? ganttWeekOf(plan.start) : ''
+  drawerForm.endWeek = plan ? ganttWeekOf(plan.end) : ''
   drawerForm.owner = item.owner?.email || ''
   ownerPicked.value = { email: '', name: '' }
   ownerPickerOpen.value = false

@@ -169,6 +169,7 @@
                 <mc-select v-else-if="column.options && cellEditable(row, column.key)" :key="column.key === 'hiringType' ? `hiring-type-${row.id}-${row.hiringType}-${hiringTypeSelectRevision}` : `${column.key}-${row.id}`" :class="{ 'pa-compact-select': ['site', 'hiringType', 'language'].includes(column.key), 'pa-job-level-select': column.key === 'jobLevel', 'pa-status-select': column.key === 'hiringStatus' }" :label="column.label" hiddenlabel fit="small" width="full-width" :listsearch="column.key !== 'hiringType'" optionsheight="260px" :value.prop="row[column.key]" :aria-label="column.label" @optionselected="selectCellOption(row, column.key, $event)">
                   <mc-option :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" value="">Select</mc-option><mc-option v-for="option in (column.key === 'hiringType' ? hiringTypeOptionsForRow(row) : column.options)" :key="option" :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" :value="option" :disabled="column.key === 'jobLevel' && option === 'JL4' && !jl4Available">{{ option }}</mc-option><mc-option v-if="column.key === 'site'" class="gsc-apply-option" :value="GSC_SITE_REQUEST_OPTION" divider>Apply new</mc-option>
                 </mc-select>
+                <span v-else-if="column.key === 'plannedDoj'" title="Read-only: Gantt › Plan › Resources / FTE › HR/TAA: Resources mobilization › Planned End">{{ formatResourceDate(row.plannedDoj) || '—' }}</span>
                 <input v-else-if="cellEditable(row, column.key) && column.date"
                   :value="formatResourceDate(row[column.key])"
                   type="text"
@@ -340,7 +341,7 @@
           <div class="hiring-type-change-dialog__content">
             <strong class="hiring-type-change-dialog__title">{{ pendingHiringTypeChange?.value }} does not require recruitment</strong>
             <p>The position will be removed from HR / TAA.</p>
-            <p>Requisition ID, Tentative DOJ and Hiring Status will be cleared.</p>
+            <p>Requisition ID and Hiring Status will be cleared. Planned DOJ follows the Gantt plan.</p>
           </div>
         </div>
         <div class="unlock-dialog__actions hiring-type-change-actions">
@@ -539,7 +540,7 @@ const baseColumns = computed(() => [
 const jobLevelColumn = { key: 'jobLevel', label: 'JL', options: ['JL1', 'JL2', 'JL3', 'JL4'] }
 const hrColumns = computed(() => [
   { key: 'requisitionId', label: 'Requisition ID' }, { key: 'hiringStatus', label: 'Hiring Status', options: record.value.hiringStatuses },
-  { key: 'remarks', label: 'Remarks' }, { key: 'tentativeDoj', label: 'Tentative DOJ', date: true },
+  { key: 'remarks', label: 'Remarks' }, { key: 'plannedDoj', label: 'Planned DOJ', date: true },
   { key: 'actualDoj', label: 'Actual DOJ', date: true }, { key: 'apmmId', label: 'APMM ID' },
 ])
 const executionColumns = computed(() => [
@@ -829,7 +830,7 @@ function confirmHiringTypeChange() {
   })
 }
 const EXECUTION_LOCK_FIELDS = ['site', 'hiringType', 'language', 'pidCreationDate', 'gscPid', 'deletedPid', 'jobLevel']
-const HR_LOCK_FIELDS = ['requisitionId', 'hiringStatus', 'remarks', 'tentativeDoj', 'actualDoj', 'apmmId']
+const HR_LOCK_FIELDS = ['requisitionId', 'hiringStatus', 'remarks', 'actualDoj', 'apmmId']
 function cohortCompletion(tabName, cohort) {
   return record.value?.cohortCompletion?.[tabName]?.[String(cohort || '').trim()] || null
 }
@@ -877,7 +878,7 @@ async function confirmCohortDialog() {
   if (done) success.value = `${dialog.cohort} reopened. Gantt Actual cleared.`
 }
 function cellEditable(row, key) {
-  if (key === 'cohort') return false
+  if (key === 'cohort' || key === 'plannedDoj') return false
   if (tab.value !== 'area' && cohortFieldLocked(row, key)) return false
   if (tab.value === 'area') return canEditArea.value && !row.areaLockedAt
   if (!canEdit.value) return false
@@ -886,7 +887,7 @@ function cellEditable(row, key) {
     key === 'remarks' ||
     (row.hiringType === 'Efficiency' && ['deletedPid', 'actualDoj', 'apmmId'].includes(key)) ||
     (!requiresRecruitment(row.hiringType) && row.hiringType === 'Backfill' && ['actualDoj', 'apmmId'].includes(key)) ||
-    (requiresRecruitment(row.hiringType) && ['requisitionId', 'tentativeDoj', 'actualDoj', 'apmmId'].includes(key))
+    (requiresRecruitment(row.hiringType) && ['requisitionId', 'actualDoj', 'apmmId'].includes(key))
 }
 function editHiringStatus(row) {
   if (canEdit.value && requiresRecruitment(row.hiringType)) activeHiringStatusId.value = row.id
@@ -932,7 +933,7 @@ function changeHiringType(row) {
     return
   }
   if (!requiresRecruitment(row.hiringType)) {
-    row.hiringStatus = 'Not Applicable'; row.requisitionId = ''; row.tentativeDoj = ''
+    row.hiringStatus = 'Not Applicable'; row.requisitionId = ''
   } else if (row.hiringStatus === 'Not Applicable') row.hiringStatus = 'Pending'
 }
 function removeRow(row) {

@@ -19,6 +19,7 @@ from api.services.project_artefacts import (
 )
 from api.views.gsc_site_requests import project_gsc_site_requests
 from api.services.intake_options import all_location_strategy_options
+from api.services.gantt_milestones import resource_rows_with_planned_doj
 from api.services.learning_capability import learning_progress_summary
 from api.services.project_page_edit_lease import check_external_write, require_write
 
@@ -93,7 +94,9 @@ def _serialize(project, record, kind, email):
         "frozen": bool(record and record.status == "confirmed"),
     }
     if kind == "resources":
-        rows = record.rows if record else []
+        rows = resource_rows_with_planned_doj(
+            record.rows, getattr(project, "gantt_plan", None), record.no_cohorts_required
+        ) if record else []
         ready = resource_ready(rows, source)
         registration = StakeholderRegistration.objects.filter(project=project).first()
         manager_details = []
@@ -244,7 +247,7 @@ def _resource_rows(payload, record, permissions, action, email, source, complete
         for key in ("areaLockedAt", "areaLockedBy"):
             normalized[key] = old.get(key, "")
         if normalized["hiringType"] in {"Efficiency", "Backfill"}:
-            normalized.update({"hiringStatus": "Not Applicable", "requisitionId": "", "tentativeDoj": ""})
+            normalized.update({"hiringStatus": "Not Applicable", "requisitionId": ""})
         elif normalized["hiringStatus"] == "Not Applicable":
             raise ValueError("Not Applicable is reserved for Efficiency resources.")
         if normalized["actualDoj"] and normalized["pidCreationDate"] and normalized["actualDoj"] < normalized["pidCreationDate"]:
@@ -518,7 +521,7 @@ def project_artefact(request, project_id, kind):
                     raise ValueError("Match locked Scope FTE, submit Area PIDs and complete onboarding / Efficiency details before confirming Resources.")
                 if record is None:
                     record = model(project=project)
-                record.rows = rows
+                record.rows = resource_rows_with_planned_doj(rows, getattr(project, "gantt_plan", None), no_cohorts)
                 record.no_cohorts_required = no_cohorts
                 record.status = "confirmed" if action == "submit" else "draft"
             else:
@@ -571,7 +574,7 @@ def resource_projects(request):
     if not email:
         return Response({"error": "Sign in required."}, status=401)
     projects = MigrationIntakeSubmission.objects.select_related(
-        "resources", "scope_statement", "learning_capability",
+        "resources", "scope_statement", "learning_capability", "gantt_plan",
     ).prefetch_related("scope_statement__lines")
     projects = visible_resource_projects(projects, email)
     online = {case.project_id: case for case in BusinessCase.objects.select_related("project")}
@@ -604,15 +607,17 @@ def resource_projects(request):
             learning_record = project.learning_capability
         except LearningCapabilityRecord.DoesNotExist:
             learning_record = None
-        resource_rows = resource.rows if resource else []
+        resource_rows = resource_rows_with_planned_doj(
+            resource.rows, getattr(project, "gantt_plan", None), resource.no_cohorts_required
+        ) if resource else []
         hiring_status_counts = {status: 0 for status in HIRING_STATUSES + ["Not Applicable"]}
         pid_creation_months = {}
-        tentative_doj_months = {}
+        planned_doj_months = {}
         for resource_row in resource_rows:
             hiring_status = resource_row.get("hiringStatus")
             if hiring_status in hiring_status_counts:
                 hiring_status_counts[hiring_status] += 1
-            for field, counts in (("pidCreationDate", pid_creation_months), ("tentativeDoj", tentative_doj_months)):
+            for field, counts in (("pidCreationDate", pid_creation_months), ("plannedDoj", planned_doj_months)):
                 value = resource_row.get(field, "")
                 if isinstance(value, str) and len(value) >= 7 and value[4:5] == "-":
                     month = value[:7]
@@ -647,7 +652,7 @@ def resource_projects(request):
                     for row in resource_rows
                 ),
                 "pidCreationMonths": pid_creation_months,
-                "tentativeDojMonths": tentative_doj_months,
+                "plannedDojMonths": planned_doj_months,
             },
             "learningSummary": learning_progress_summary(
                 learning_record.state if learning_record else {},

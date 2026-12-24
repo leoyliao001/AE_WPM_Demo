@@ -1,17 +1,18 @@
 <template>
-  <PageShell title="Migration Dashboard" :show-header="false" back-link-to-topbar full-width
+  <PageShell :title="title" :show-header="false" back-link-to-topbar full-width
     :back-to="report ? '/migration-dashboard' : '/'" :back-label="report ? 'Back to Dashboard' : 'Back to Welcome'">
     <div class="leadership-dashboard">
       <header class="leadership-hero">
         <router-link v-if="report" class="dashboard-return" aria-current-value="false" to="/migration-dashboard">&larr; Migration Dashboard</router-link>
         <p v-else>WPM PULSE / LEADERSHIP HUB</p>
-        <h1>{{ report?.label || 'Migration Dashboard' }}</h1>
-        <div v-if="!report">Track portfolio delivery, check project health and review business cases.</div>
+        <h1>{{ report?.label || title }}</h1>
+        <div v-if="isApprovals">Review pending business cases and past decisions.</div>
+        <div v-else-if="!report">Track portfolio delivery and check project health.</div>
       </header>
 
       <div class="leadership-content">
-        <nav v-if="!report" class="report-cards" aria-label="Reports and approvals">
-          <router-link v-for="item in cards" :key="item.id" class="leadership-panel report-card" aria-current-value="false"
+        <nav v-if="!report" class="report-cards" :aria-label="isApprovals ? 'Approvals' : 'Reports'">
+          <router-link v-for="item in (isApprovals ? approvals : reports)" :key="item.id" class="leadership-panel report-card" aria-current-value="false"
             :to="item.route || { name: 'MigrationDashboard', query: { report: item.id } }">
             <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor"
               stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -60,8 +61,7 @@ const reports = [
     description: 'Consolidated portfolio reporting for leadership decisions.'
   }
 ]
-const cards = [
-  ...reports,
+const approvals = [
   {
     id: 'elt', label: 'ELT Approval', route: '/approval-cycle/elt',
     icon: 'M5 3h10l4 4v14H5zM14 3v5h5M8 14l3 3 5-6',
@@ -73,5 +73,7 @@ const cards = [
     description: 'Review business cases awaiting GSC Head-1 approval and see past decisions.'
   }
 ]
-const report = computed(() => reports.find(item => item.id === route.query.report))
+const isApprovals = computed(() => route.name === 'LeadershipApprovals')
+const title = computed(() => isApprovals.value ? 'Approvals' : 'Migration Dashboard')
+const report = computed(() => isApprovals.value ? undefined : reports.find(item => item.id === route.query.report))
 </script>

@@ -147,6 +147,15 @@ def impact_questionnaires(project, impact=None):
     ]
 
 
+def hypercare_state(data):
+    kpis = [kpi for kpi in data.get("kpis", []) if isinstance(kpi, dict)] if isinstance(data.get("kpis"), list) else []
+    return _state(
+        bool(data.get("setupSubmitted")) and bool(kpis) and all(kpi.get("hypercareClosedAt") for kpi in kpis),
+        any(kpi.get("hypercareClosedAt") or any(value is not None for value in kpi.get("weeklyValues") or []) for kpi in kpis),
+        [(kpi.get("hypercareClosedAt"), kpi.get("hypercareClosedBy")) for kpi in kpis],
+    )
+
+
 def derived_states(project, cohort_names):
     """{item_id: state} for milestones whose completion comes from artefact page data."""
     from api.services.gantt_milestones import item_id
@@ -187,18 +196,13 @@ def derived_states(project, cohort_names):
             )
 
         data = baseline_cohorts.get(cohort) if isinstance(baseline_cohorts.get(cohort), dict) else {}
-        kpis = [kpi for kpi in data.get("kpis", []) if isinstance(kpi, dict)] if isinstance(data.get("kpis"), list) else []
         defined = bool(data.get("setupSubmitted")) and bool(data.get("setupLocked", True))
         states[item_id("baseline-kpi-definition", cohort)] = _state(
             defined,
             bool(data),
             [(data.get("setupSubmittedAt") or (baseline.updated_at if baseline else None), data.get("setupSubmittedBy") or (baseline.updated_by if baseline else ""))],
         )
-        states[item_id("hypercare-performance-closed", cohort)] = _state(
-            bool(data.get("setupSubmitted")) and bool(kpis) and all(kpi.get("hypercareClosedAt") for kpi in kpis),
-            any(kpi.get("hypercareClosedAt") or any(value is not None for value in kpi.get("weeklyValues") or []) for kpi in kpis),
-            [(kpi.get("hypercareClosedAt"), kpi.get("hypercareClosedBy")) for kpi in kpis],
-        )
+        states[item_id("hypercare-performance-closed", cohort)] = hypercare_state(data)
 
     impact = BusinessImpactAnalysis.objects.filter(project=project).first()
     questionnaires = impact_questionnaires(project, impact) if impact else []
