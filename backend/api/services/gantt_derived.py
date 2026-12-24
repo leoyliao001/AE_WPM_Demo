@@ -1,15 +1,16 @@
 """Gantt milestone completion derived from artefact pages.
 
 Resources (Execution / HR-TAA / Area tabs, per cohort), Knowledge Transfer (GSC L&D and Area plan
-tabs, per cohort), Baseline & KPIs (KPI definition and
-Hypercare close, per cohort) and Safety & Resilience (questionnaire submit, BCP Reviewed).
+tabs and Training Scores, per cohort), Baseline & KPIs (KPI definition and
+Hypercare close, per cohort), Safety & Resilience (questionnaire submit, BCP Reviewed) and
+Lessons Learnt (lesson submitted).
 """
 from datetime import datetime
 
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from api.models import BaselineKpiRecord, BusinessImpactAnalysis, LearningCapabilityRecord, ProjectMilestoneCompletion, ProjectResources
+from api.models import BaselineKpiRecord, BusinessImpactAnalysis, LearningCapabilityRecord, LessonLearnt, ProjectMilestoneCompletion, ProjectResources
 from api.services.business_impact_analysis import context as business_impact_context, effective_questionnaire
 
 # Resources tab -> milestone completed by that tab's per-cohort Complete button.
@@ -17,11 +18,15 @@ RESOURCE_TAB_MILESTONES = {
     "execution": "resources-execution-complete",
     "hr": "resources-hr-joined",
 }
-# Knowledge Transfer tab -> plan milestone completed by that tab's per-cohort Complete button.
+# Knowledge Transfer tab -> milestone completed by that tab's per-cohort Complete button.
 KT_TAB_MILESTONES = {
     "foundation": "kt-gsc-training-plan",
     "area": "kt-area-transfer-plan",
+    "gsc-scores": "kt-gsc-training-scores",
+    "area-scores": "kt-area-training-scores",
 }
+# Training Scores completions -> the per-FTE score field they lock.
+KT_SCORE_FIELDS = {"gsc-scores": "foundation", "area-scores": "kt"}
 
 
 def _as_datetime(value):
@@ -69,7 +74,31 @@ def _kt_cells(entry):
     return children if entry.get("expanded") else [entry]
 
 
+def _straight_to_kt(state, cohort):
+    plan = (state.get("plans") or {}).get(cohort) if isinstance(state.get("plans"), dict) else None
+    try:
+        return not (isinstance(plan, dict) and float(plan.get("fdays") or 0) > 0)
+    except (TypeError, ValueError):
+        return True
+
+
+def _score_rows(state, cohort):
+    rows = (state.get("scores") or {}).get(cohort) if isinstance(state.get("scores"), dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _valid_score(value):
+    if isinstance(value, bool) or value in (None, ""):
+        return False
+    try:
+        return 0 <= float(value) <= 100
+    except (TypeError, ValueError):
+        return False
+
+
 def kt_tab_started(state, tab, cohort):
+    if tab in KT_SCORE_FIELDS:
+        return any(str(row.get(KT_SCORE_FIELDS[tab]) or "").strip() for row in _score_rows(state, cohort))
     if tab == "foundation":
         plan = (state.get("plans") or {}).get(cohort) if isinstance(state.get("plans"), dict) else None
         return isinstance(plan, dict) and any(str(plan.get(key) or "").strip() for key in ("start", "fdays", "trainer", "details"))
@@ -77,8 +106,19 @@ def kt_tab_started(state, tab, cohort):
     return isinstance(entries, dict) and any(cell.get("deliveredBy") for entry in entries.values() for cell in _kt_cells(entry))
 
 
-def kt_completion_blockers(state, tab, cohort):
-    """Readiness check before a Knowledge Transfer cohort plan can be completed."""
+def kt_completion_blockers(state, tab, cohort, fte_count=0):
+    """Readiness check before a Knowledge Transfer cohort tab can be completed."""
+    if tab in KT_SCORE_FIELDS:
+        if tab == "gsc-scores" and _straight_to_kt(state, cohort):
+            return []
+        field = KT_SCORE_FIELDS[tab]
+        rows = _score_rows(state, cohort)
+        scored = sum(1 for row in rows if _valid_score(row.get(field)))
+        expected = max(fte_count, len(rows))
+        if not expected or scored < expected:
+            label = "Foundational score" if tab == "gsc-scores" else "KT score"
+            return [f"{cohort}: enter a {label} for every FTE ({scored} / {expected} scored) and save before completing."]
+        return []
     if tab == "foundation":
         plan = (state.get("plans") or {}).get(cohort) if isinstance(state.get("plans"), dict) else None
         plan = plan if isinstance(plan, dict) else {}
@@ -175,5 +215,10 @@ def derived_states(project, cohort_names):
         bool(questionnaires) and all(isinstance(review, dict) for review in reviews),
         any(isinstance(item.get("reviews"), dict) and item["reviews"] for item in questionnaires),
         [(review.get("at"), review.get("by")) for review in reviews if isinstance(review, dict)],
+    )
+    lesson = LessonLearnt.objects.filter(project=project).order_by("created_at", "id").first()
+    states["lessons-learnt-closed"] = _state(
+        lesson is not None, lesson is not None,
+        [(lesson.created_at, lesson.created_by)] if lesson else [],
     )
     return states

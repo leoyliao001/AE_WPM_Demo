@@ -256,3 +256,53 @@ class LearningCapabilityTests(TestCase):
         self.assertEqual(reopened.data["completionHistory"][-1]["reason"], "Trainer changed")
         self.assertNotIn("_completionHistory", reopened.data["state"])
         self.assertFalse(ProjectMilestoneCompletion.objects.filter(milestone_id="kt-gsc-training-plan").exists())
+
+    def test_training_scores_complete_per_cohort_and_score_type(self):
+        from api.models import ProjectResources
+        from api.services.gantt_derived import derived_states
+
+        ProjectResources.objects.create(project=self.project, rows=[
+            {"id": "r1", "cohort": "Wave 1"}, {"id": "r2", "cohort": "Wave 1"}, {"id": "r3", "cohort": "Wave 2"},
+        ])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        state = {**self.state(), "scores": {"Wave 1": [{"name": "A", "foundation": "85", "kt": "90"}, {"name": "B", "foundation": "70", "kt": ""}]}}
+        self.assertEqual(self.client.put(self.url, {"revision": 0, "state": state, "editToken": token}, format="json").status_code, 200)
+
+        blocked = self.client.put(self.url, {"action": "complete_cohort", "tab": "area-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("1 / 2 scored", blocked.data["error"])
+        gsc = self.client.put(self.url, {"action": "complete_cohort", "tab": "gsc-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(gsc.status_code, 200, gsc.data)
+        states = derived_states(self.project, ["Wave 1", "Wave 2"])
+        self.assertTrue(states["kt-gsc-training-scores::Wave 1"]["complete"])
+        self.assertFalse(states["kt-gsc-training-scores::Wave 2"]["complete"])
+        self.assertFalse(states["kt-area-training-scores::Wave 1"]["complete"])
+        self.assertTrue(states["kt-area-training-scores::Wave 1"]["started"])
+
+        # Completed Foundational scores are locked while KT scores stay editable.
+        edited = {**self.state(), "scores": {"Wave 1": [{"name": "A", "foundation": "10", "kt": "90"}, {"name": "B", "foundation": "10", "kt": "88"}]}}
+        saved = self.client.put(self.url, {"revision": gsc.data["revision"], "state": edited, "editToken": token}, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual([row["foundation"] for row in saved.data["state"]["scores"]["Wave 1"]], ["85", "70"])
+        self.assertEqual(saved.data["state"]["scores"]["Wave 1"][1]["kt"], "88")
+        area = self.client.put(self.url, {"action": "complete_cohort", "tab": "area-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(area.status_code, 200, area.data)
+        self.assertTrue(derived_states(self.project, ["Wave 1"])["kt-area-training-scores::Wave 1"]["complete"])
+
+        reopened = self.client.put(self.url, {"action": "reopen_cohort", "tab": "gsc-scores", "cohort": "Wave 1", "reason": "Rescore", "editToken": token}, format="json")
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        states = derived_states(self.project, ["Wave 1"])
+        self.assertFalse(states["kt-gsc-training-scores::Wave 1"]["complete"])
+        self.assertTrue(states["kt-area-training-scores::Wave 1"]["complete"])
+
+    def test_gsc_scores_can_complete_when_cohort_goes_straight_to_kt(self):
+        from api.models import ProjectResources
+
+        ProjectResources.objects.create(project=self.project, rows=[{"id": "r1", "cohort": "Wave 1"}])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+        state = {**self.state(), "plans": {"Wave 1": {"start": "2026-01-01", "fdays": "0", "trainer": "T"}}, "scores": {"Wave 1": [{"name": "A", "foundation": "", "kt": ""}]}}
+        self.assertEqual(self.client.put(self.url, {"revision": 0, "state": state, "editToken": token}, format="json").status_code, 200)
+        done = self.client.put(self.url, {"action": "complete_cohort", "tab": "gsc-scores", "cohort": "Wave 1", "editToken": token}, format="json")
+        self.assertEqual(done.status_code, 200, done.data)

@@ -171,13 +171,25 @@
         </section>
 
         <section v-else class="kt-section">
-          <p class="note">Enter one row per FTE in each cohort. Pass mark: 80%. Foundational scores are N/A when the cohort goes straight to KT. Attach one evidence file for the whole project.</p>
+          <p class="note">Enter one row per FTE in each cohort. Pass mark: 80%. Foundational scores are N/A when the cohort goes straight to KT. Attach one evidence file for the whole project. Save, then complete GSC (Foundational) and Area (KT) scores separately for each cohort to record their Gantt Actual dates.</p>
           <div v-if="cohorts.length" class="cohort-tabs">
             <button v-for="cohort in cohorts" :key="cohort.name" type="button" :class="{ active: selectedScoreCohort === cohort.name }" @click="selectedScoreCohort = cohort.name">
               {{ cohort.name }}<small>{{ scoreRows(cohort).length }} FTE · {{ scoreCompletion(cohort) }} scored</small>
             </button>
           </div>
           <template v-if="selectedScoreCohort">
+            <div class="score-completion">
+              <div v-for="item in scoreCompletionTabs" :key="item.tab" class="completion-bar">
+                <template v-if="ktCompletion(item.tab, selectedScoreCohort)">
+                  <span class="completion-badge" :title="`Completed by ${ktCompletion(item.tab, selectedScoreCohort).by || '—'}`">{{ selectedScoreCohort }} {{ item.label }} complete · {{ formatDateTime(ktCompletion(item.tab, selectedScoreCohort).at) }}</span>
+                  <button v-if="learningAccess.edit" type="button" class="kt-button" :disabled="!canEdit || saving || dirty" @click="reopenCohort(item.tab, selectedScoreCohort)">Reopen</button>
+                </template>
+                <template v-else>
+                  <span>{{ scoreFieldStatus(item.tab, selectedScoreCohort) }} Complete to record the Gantt Actual for {{ item.label }}.</span>
+                  <button v-if="learningAccess.edit" type="button" class="kt-button kt-button--primary" :disabled="!canEdit || saving || dirty || !scoreFieldReady(item.tab, selectedScoreCohort)" :title="dirty ? 'Save changes before completing this cohort' : ''" @click="completeCohort(item.tab, selectedScoreCohort)">Complete {{ item.short }}</button>
+                </template>
+              </div>
+            </div>
             <section class="score-summary" aria-label="Training score summary">
               <article><b>{{ averageScore(selectedScoreCohort, 'foundation') }}</b><span>Avg Foundational score</span></article>
               <article><b>{{ averageScore(selectedScoreCohort, 'kt') }}</b><span>Avg KT score</span></article>
@@ -200,8 +212,8 @@
                 <tbody>
                   <tr v-for="(row, index) in visibleScoreRows" :key="index">
                     <td class="read-only">{{ index + 1 }}</td><td><input v-model="row.name" :placeholder="`FTE ${index + 1} name`" :disabled="!canEdit" @input="markDirty" /></td><td><input v-model="row.apmm" placeholder="APMM ID" :disabled="!canEdit" @input="markDirty" /></td>
-                    <td><span v-if="isStraightToKt(selectedScoreCohort)" class="na-label">N/A — straight to KT</span><input v-else v-model="row.foundation" type="number" min="0" max="100" placeholder="—" :disabled="!canEdit" @change="clampScore(row, 'foundation')" /></td>
-                    <td><input v-model="row.kt" type="number" min="0" max="100" placeholder="—" :disabled="!canEdit" @change="clampScore(row, 'kt')" /></td>
+                    <td><span v-if="isStraightToKt(selectedScoreCohort)" class="na-label">N/A — straight to KT</span><input v-else v-model="row.foundation" type="number" min="0" max="100" placeholder="—" :disabled="!canEditCohort('gsc-scores', selectedScoreCohort)" @change="clampScore(row, 'foundation')" /></td>
+                    <td><input v-model="row.kt" type="number" min="0" max="100" placeholder="—" :disabled="!canEditCohort('area-scores', selectedScoreCohort)" @change="clampScore(row, 'kt')" /></td>
                     <td><span class="result-pill" :class="`result-pill--${scoreResult(selectedScoreCohort, row).toLowerCase()}`">{{ scoreResult(selectedScoreCohort, row) }}</span></td>
                   </tr>
                   <tr v-if="!visibleScoreRows.length"><td class="empty-state" colspan="6">No FTEs match this result filter.</td></tr>
@@ -369,6 +381,33 @@ function formatDateTime(value) {
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? value || '' : parsed.toLocaleString('en-GB')
 }
+const KT_TAB_LABELS = {
+  foundation: 'GSC L&D foundational training plan',
+  area: 'Area knowledge transfer plan',
+  'gsc-scores': 'GSC training scores',
+  'area-scores': 'Area training scores',
+}
+const scoreCompletionTabs = [
+  { tab: 'gsc-scores', label: 'GSC training scores', short: 'GSC scores', field: 'foundation' },
+  { tab: 'area-scores', label: 'Area training scores', short: 'Area scores', field: 'kt' },
+]
+function scoreFieldCounts(tab, name) {
+  const cohort = cohorts.value.find(item => item.name === name)
+  const rows = cohort ? scoreRows(cohort) : []
+  const field = scoreCompletionTabs.find(item => item.tab === tab).field
+  const scored = rows.filter(row => row[field] !== '' && row[field] != null && Number(row[field]) >= 0 && Number(row[field]) <= 100).length
+  return { scored, total: rows.length }
+}
+function scoreFieldReady(tab, name) {
+  if (tab === 'gsc-scores' && isStraightToKt(name)) return true
+  const { scored, total } = scoreFieldCounts(tab, name)
+  return total > 0 && scored === total
+}
+function scoreFieldStatus(tab, name) {
+  if (tab === 'gsc-scores' && isStraightToKt(name)) return 'Foundational scores are N/A (straight to KT).'
+  const { scored, total } = scoreFieldCounts(tab, name)
+  return `${scored} / ${total} ${tab === 'gsc-scores' ? 'Foundational' : 'KT'} scores entered.`
+}
 async function cohortCompletionAction(action, tab, name, reason = '') {
   if (!canEdit.value || saving.value) return
   saving.value = true
@@ -376,7 +415,7 @@ async function cohortCompletionAction(action, tab, name, reason = '') {
   try {
     const { data } = await axios.put(learningCapabilityUrl.value, { action, tab, cohort: name, reason, editToken: leaseToken.value })
     learningRecord.value = { ...learningRecord.value, completion: data.completion, completionHistory: data.completionHistory, revision: data.revision, updatedAt: data.updatedAt, updatedBy: data.updatedBy }
-    const label = tab === 'foundation' ? 'GSC L&D foundational training plan' : 'Area knowledge transfer plan'
+    const label = KT_TAB_LABELS[tab]
     success.value = action === 'complete_cohort' ? `${name}: ${label} completed. Gantt Actual updated.` : `${name}: ${label} reopened. Gantt Actual cleared.`
     showNotice(action === 'complete_cohort' ? 'Completed' : 'Reopened')
   } catch (caught) {
@@ -388,7 +427,7 @@ async function cohortCompletionAction(action, tab, name, reason = '') {
 }
 function completeCohort(tab, name) {
   if (dirty.value) { error.value = 'Save changes before completing this cohort.'; return }
-  const label = tab === 'foundation' ? 'GSC L&D foundational training plan' : 'Area knowledge transfer plan'
+  const label = KT_TAB_LABELS[tab]
   if (!window.confirm(`Complete the ${label} for ${name}? Its inputs will be locked and the Gantt Actual date is recorded now.`)) return
   cohortCompletionAction('complete_cohort', tab, name)
 }
@@ -917,4 +956,6 @@ onBeforeUnmount(() => {
 .completion-cell { min-width: 150px; white-space: nowrap; }
 .completion-cell > * + * { margin-left: 6px; }
 .completion-badge { background: #e6f4ea; border-radius: 4px; color: #1e6b35; display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 8px; }
-.completion-bar { align-items: center; background: #f5f8fa; border: 1px solid #dbe4ea; border-radius: 6px; display: flex; gap: 12px; justify-content: space-between; margin-bottom: 12px; padding: 8px 12px; }</style>
+.completion-bar { align-items: center; background: #f5f8fa; border: 1px solid #dbe4ea; border-radius: 6px; display: flex; gap: 12px; justify-content: space-between; margin-bottom: 12px; padding: 8px 12px; }
+.score-completion { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
+.score-completion .completion-bar { margin-bottom: 0; }</style>

@@ -33,9 +33,15 @@ class LessonsLearntTests(TestCase):
         }
 
     def test_create_and_read_project_lesson(self):
+        from api.services.gantt_derived import derived_states
+
+        self.assertFalse(derived_states(self.project, [])["lessons-learnt-closed"]["complete"])
         created = self.client.post(self.url, self.lesson, format="json")
 
         self.assertEqual(created.status_code, 201, created.data)
+        closed = derived_states(self.project, [])["lessons-learnt-closed"]
+        self.assertTrue(closed["complete"])
+        self.assertEqual(closed["completedBy"], "owner@example.com")
         self.assertEqual(created.data["lesson"]["happened"], self.lesson["happened"])
         self.assertEqual(created.data["lesson"]["createdBy"], "owner@example.com")
         self.assertEqual(LessonLearnt.objects.get().project, self.project)

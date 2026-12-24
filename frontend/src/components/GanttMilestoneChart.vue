@@ -48,8 +48,8 @@
       <div class="mgantt-legend">
         <span><i class="mgantt-swatch mgantt-swatch--plan" /> Plan</span>
         <span><i class="mgantt-swatch mgantt-swatch--summary" /> Collapsed summary</span>
-        <span><i class="mgantt-diamond" /> Actual (on time)</span>
-        <span><i class="mgantt-diamond mgantt-diamond--late" /> Actual (after Plan end)</span>
+        <span><i class="mgantt-swatch mgantt-swatch--actual" /> Actual (on time)</span>
+        <span><i class="mgantt-swatch mgantt-swatch--late" /> Actual (after Plan end)</span>
         <span><i class="mgantt-today-swatch" /> Today</span>
       </div>
       <div class="mgantt-toolbar__actions">
@@ -201,9 +201,9 @@
                   <i
                     v-for="(point, index) in row.points"
                     :key="index"
-                    class="mgantt-diamond mgantt-diamond--point"
-                    :class="{ 'mgantt-diamond--late': point.late }"
-                    :style="{ left: point.offset }"
+                    class="mgantt-actual-bar"
+                    :class="{ 'mgantt-actual-bar--late': point.late }"
+                    :style="{ left: point.left, width: point.width }"
                     :title="`Actual ${point.week} · ${formatDate(point.date)}`"
                   />
                 </div>
@@ -411,7 +411,8 @@ const points = (leaves) =>
       date: row.completedAt,
       late: row.late,
       week: formatWeekLabel(row.completedAt),
-      offset: weekPosition(index + 0.5)
+      left: weekPosition(index),
+      width: weekPosition(1)
     }]
   })
 
@@ -509,7 +510,7 @@ const rows = computed(() => {
           { key: milestoneKey, level: 2, name: milestone.name, tag: `${cohorts.length} cohort${cohorts.length === 1 ? '' : 's'}` },
           cohorts,
           milestoneKey,
-          cohorts.length > 0
+          false
         )
         out.push(milestoneRow)
         if (!milestoneRow.expanded) continue
@@ -664,23 +665,19 @@ const selectStage = async (stageId) => {
   background: #f59e0b;
 }
 
-.mgantt-diamond {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  background: var(--on-time);
-  transform: rotate(45deg);
-}
+.mgantt-swatch--actual { background: var(--on-time); }
+.mgantt-swatch--late { background: var(--late); }
 
-.mgantt-diamond--late { background: var(--late); }
-
-.mgantt-diamond--point {
+.mgantt-actual-bar {
   position: absolute;
-  top: 50%;
-  margin: -5px 0 0 -5px;
-  border: 1px solid #fff;
+  top: 6px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--on-time);
   z-index: 2;
 }
+
+.mgantt-actual-bar--late { background: var(--late); }
 
 .mgantt-toolbar__actions { display: flex; gap: 12px; }
 
@@ -697,11 +694,12 @@ const selectStage = async (stageId) => {
 .mgantt-scroll {
   box-sizing: border-box;
   width: 100%;
-  overflow: auto;
-  max-height: 70vh;
+  overflow-x: auto;
+  overflow-y: visible;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 0;
   background: #fff;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
 }
 
 .mgantt-table {
@@ -735,8 +733,8 @@ const selectStage = async (stageId) => {
   top: 0;
   z-index: 3;
   height: 38px;
-  background: #f8fafc;
-  color: #334155;
+  background: #0f172a;
+  color: #f8fafc;
   font-size: 12px;
   text-align: left;
 }
@@ -765,17 +763,21 @@ const selectStage = async (stageId) => {
   flex: 0 0 var(--week-share);
   font-size: 10px;
   font-weight: 600;
-  color: var(--muted);
+  color: inherit;
   text-align: center;
-  border-left: 1px solid #eef2f7;
+  border-left: 1px dashed rgba(148, 163, 184, 0.4);
 }
 
 .mgantt-axis__labels > span,
 .mgantt-week > span { display: block; line-height: 21px; }
 .mgantt-axis__labels > span + span,
-.mgantt-week > span + span { border-top: 1px solid #e2e8f0; }
+.mgantt-week > span + span {
+  border-top: 1px solid rgba(148, 163, 184, 0.4);
+  background: #475569;
+}
 
-.mgantt-week--today { color: #b45309; background: #fef3c7; }
+.mgantt-week--today,
+.mgantt-week--today > span + span { color: #92400e; background: #fef3c7; }
 
 .mgantt-row--level-0 td {
   background: var(--stage-tint);
@@ -783,8 +785,27 @@ const selectStage = async (stageId) => {
 }
 
 .mgantt-row--level-0 .mgantt-sticky { box-shadow: inset 4px 0 0 var(--stage-color); }
-.mgantt-row--level-1 td { font-weight: 600; background: #fcfdfe; }
-.mgantt-row--selected td { background: #e8f6fb !important; }
+.mgantt-row--level-1 td { font-weight: 600; }
+
+.mgantt-row:not(.mgantt-row--level-0) td {
+  --row-fill: #fff;
+  --row-hatch: rgba(0, 112, 192, 0.045);
+  background-color: var(--row-fill);
+  background-image:
+    repeating-linear-gradient(-36deg, transparent 0 5px, var(--row-hatch) 5px 6px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, transparent 42%);
+  box-shadow: inset 0 -1px 0 rgba(148, 163, 184, 0.18);
+}
+
+.mgantt-row:nth-child(even of :not(.mgantt-row--level-0)) td {
+  --row-fill: #f5f8fb;
+  --row-hatch: rgba(0, 112, 192, 0.07);
+}
+
+.mgantt-row:not(.mgantt-row--level-0).mgantt-row--selected td {
+  --row-fill: #eaf4fb;
+  --row-hatch: rgba(0, 112, 192, 0.1);
+}
 
 .mgantt-name {
   display: flex;
@@ -875,8 +896,9 @@ const selectStage = async (stageId) => {
 }
 
 .mgantt-lane {
-  background-image: linear-gradient(to right, #f1f5f9 1px, transparent 1px);
-  background-size: var(--week-share) 100%;
+  /* Dashed week gridlines, as in the original Gantt chart. */
+  background-image: conic-gradient(from 270deg at 1px 4px, rgba(148, 163, 184, 0.38) 0 90deg, transparent 90deg);
+  background-size: var(--week-share) 8px;
 }
 
 .mgantt-lane-label {

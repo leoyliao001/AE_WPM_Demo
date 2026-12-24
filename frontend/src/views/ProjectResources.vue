@@ -96,6 +96,10 @@
               <strong>Note</strong>
               <p>For Backfill and Efficiency, Actual DOJ should be the date the FTE was associated to the new PID or onboarded onto the project.</p>
             </div>
+            <div class="pa-execution-guidance__note" role="note">
+              <strong>Complete Execution</strong>
+              <p>Complete each cohort separately with <b>Complete Execution</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution complete</b> for that cohort. Confirming the whole Resources page does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
+            </div>
           </div>
           <div v-if="tab === 'execution' && record.gscSiteRequests?.length" class="pa-gsc-requests" aria-label="GSC Site requests">
             <span v-for="request in record.gscSiteRequests" :key="request.id" class="pa-gsc-request" :class="`pa-gsc-request--${request.status}`">
@@ -130,9 +134,9 @@
                     <span v-if="!group.unassigned && ['execution', 'hr'].includes(tab)" class="pa-cohort-complete" @click.stop>
                       <template v-if="cohortCompletion(tab, group.name)">
                         <span class="pa-status pa-status--confirmed" :title="`Completed by ${cohortCompletion(tab, group.name).by || '—'}`">{{ tab === 'execution' ? 'Execution' : 'HR / TAA' }} complete · {{ dateTime(cohortCompletion(tab, group.name).at) }}</span>
-                        <mc-button v-if="record.permissions.reopen" appearance="neutral" variant="outlined" fit="small" label="Reopen" :disabled="!leaseCanEdit || !!busy || dirty" @click="reopenCohort(group.name)" />
+                        <mc-button v-if="record.permissions.reopen" class="pa-cohort-complete__button" appearance="neutral" variant="outlined" fit="small" label="Reopen" :disabled="!leaseCanEdit || !!busy || dirty" @click="reopenCohort(group.name)" />
                       </template>
-                      <mc-button v-else-if="record.permissions.edit" appearance="primary" fit="small" :label="`Complete ${tab === 'execution' ? 'Execution' : 'HR / TAA'}`" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save draft before completing this cohort' : ''" @click="completeCohort(group.name)" />
+                      <mc-button v-else-if="record.permissions.edit" class="pa-cohort-complete__button" appearance="primary" fit="small" :label="`Complete ${tab === 'execution' ? 'Execution' : 'HR / TAA'}`" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save draft before completing this cohort' : ''" @click="completeCohort(group.name)" />
                     </span>
                     <span v-else-if="!group.unassigned && tab === 'area'" class="pa-cohort-complete" @click.stop>
                       <span v-if="group.rows.length && group.rows.every(row => row.areaLockedAt)" class="pa-status pa-status--confirmed">Area submitted</span>
@@ -245,6 +249,24 @@
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeUnlockDialog" />
           <mc-button type="button" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="confirmUnlock" />
+        </div>
+      </mc-dialog>
+      <mc-dialog :open="!!cohortDialog" :heading="cohortDialog ? `${cohortDialog.action === 'complete' ? 'Complete' : 'Reopen'} ${cohortDialog.label}` : ''" dimension="small" showclosebutton @closing="closeCohortDialog">
+        <template v-if="cohortDialog?.action === 'complete'">
+          <p>Complete <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>?</p>
+          <p>The {{ cohortDialog.label }} fields of this cohort will be locked, and today's date will be recorded as the Actual of the Gantt milestone <b>{{ cohortDialog.label === 'Execution' ? 'Execution complete' : 'HR/TAA: resources joined' }}</b> for this cohort.</p>
+        </template>
+        <template v-else-if="cohortDialog">
+          <p>Reopen <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>? Its fields become editable again and the Gantt Actual for this cohort is cleared.</p>
+          <label class="unlock-dialog__field">
+            <span>Reason for reopening <span aria-hidden="true">*</span></span>
+            <textarea v-model="cohortDialogReason" rows="4" maxlength="2000" required :disabled="!!busy" />
+          </label>
+          <p v-if="cohortDialogError" class="unlock-dialog__error" role="alert">{{ cohortDialogError }}</p>
+        </template>
+        <div class="unlock-dialog__actions gsc-request-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeCohortDialog" />
+          <mc-button type="button" appearance="primary" :label="cohortDialog?.action === 'reopen' ? 'Reopen' : `Complete ${cohortDialog?.label || ''}`" :disabled="!leaseCanEdit || !!busy" @click="confirmCohortDialog" />
         </div>
       </mc-dialog>
       <mc-dialog :open="createCohortDialogOpen" heading="Create Cohort" dimension="small" showclosebutton @closing="closeCreateCohortDialog">
@@ -558,7 +580,7 @@ const allVisibleRowsSelected = computed(() => {
 })
 const tableGroups = computed(() => {
   const view = tab.value
-  if ((view !== 'execution' && view !== 'area') || cohortMode.value || !cohorts.value.length) {
+  if (!['execution', 'area', 'hr'].includes(view) || cohortMode.value || !cohorts.value.length) {
     return [{ key: 'all', rows: visibleRows.value, showHeader: false, collapsed: false }]
   }
   const groups = cohorts.value.flatMap((cohort, index) => {
@@ -797,15 +819,41 @@ function cohortFieldLocked(row, key) {
 function rowCohortCompleted(row) {
   return Boolean(cohortCompletion('execution', row.cohort) || cohortCompletion('hr', row.cohort))
 }
-async function completeCohort(cohort) {
-  const label = tab.value === 'execution' ? 'Execution' : 'HR / TAA'
-  if (!window.confirm(`Complete ${label} for ${cohort}? The ${label} fields of this cohort will be locked and the Gantt milestone Actual date will be recorded now.`)) return
-  if (await save('complete_cohort', { tab: tab.value, cohort })) success.value = `${label} completed for ${cohort}. Gantt Actual updated.`
+const cohortDialog = ref(null)
+const cohortDialogReason = ref('')
+const cohortDialogError = ref('')
+function openCohortDialog(action, cohort) {
+  cohortDialog.value = { action, cohort, tab: tab.value, label: tab.value === 'execution' ? 'Execution' : 'HR / TAA' }
+  cohortDialogReason.value = ''
+  cohortDialogError.value = ''
 }
-async function reopenCohort(cohort) {
-  const reason = window.prompt(`Reason to reopen ${cohort}:`)
-  if (!reason || !reason.trim()) return
-  if (await save('reopen_cohort', { tab: tab.value, cohort, reason: reason.trim() })) success.value = `${cohort} reopened. Gantt Actual cleared.`
+function closeCohortDialog() {
+  if (busy.value) return
+  cohortDialog.value = null
+}
+function completeCohort(cohort) {
+  openCohortDialog('complete', cohort)
+}
+function reopenCohort(cohort) {
+  openCohortDialog('reopen', cohort)
+}
+async function confirmCohortDialog() {
+  const dialog = cohortDialog.value
+  if (!dialog) return
+  if (dialog.action === 'complete') {
+    const done = await save('complete_cohort', { tab: dialog.tab, cohort: dialog.cohort })
+    cohortDialog.value = null
+    if (done) success.value = `${dialog.label} completed for ${dialog.cohort}. Gantt Actual updated.`
+    return
+  }
+  const reason = cohortDialogReason.value.trim()
+  if (!reason) {
+    cohortDialogError.value = 'Enter a reason for reopening.'
+    return
+  }
+  const done = await save('reopen_cohort', { tab: dialog.tab, cohort: dialog.cohort, reason })
+  cohortDialog.value = null
+  if (done) success.value = `${dialog.cohort} reopened. Gantt Actual cleared.`
 }
 function cellEditable(row, key) {
   if (key === 'cohort') return false
@@ -1415,6 +1463,8 @@ async function importData(event) {
 .pa-cohort-group__summary,.pa-cohort-group__toggle { color: var(--muted); margin-left: 12px; }
 .pa-cohort-group__toggle { float: right; }
 .pa-cohort-complete { display: inline-flex; align-items: center; gap: 8px; margin-left: 16px; vertical-align: middle; cursor: default; }
+.pa-cohort-complete__button::part(button) { height: 24px; min-height: 24px; padding: 0 10px; font-size: 12px; line-height: 1; }
+.pa-execution-guidance { display: grid; gap: 8px; }
 @media (max-width: 700px) {
   .pa-cohort-builder > div { margin-left: 0; width: 100%; }
   .pa-cohort-builder > div mc-button:last-child { margin-left: auto; }

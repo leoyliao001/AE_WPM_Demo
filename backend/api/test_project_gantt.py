@@ -491,25 +491,15 @@ class GanttMilestoneTests(TestCase):
         charter = self._milestone(tree, "charter-finalized")
         self.assertEqual(charter["status"], "completed")
         self.assertEqual(charter["completedBy"], "pm@example.com")
-        self.assertEqual(self._milestone(tree, "kt-gsc-training-scores")["cohorts"][0]["status"], "in_progress")
+        # Training scores follow their own Training Scores Complete action, not the KT page phase.
+        self.assertEqual(self._milestone(tree, "kt-gsc-training-scores")["cohorts"][0]["status"], "not_started")
 
-    def test_manual_completion_is_independent_per_cohort(self):
+    def test_gantt_cannot_complete_milestones_owned_by_source_pages(self):
         from api.services.gantt_milestones import set_manual_completion
 
-        set_manual_completion(self.project, "kt-gsc-training-scores", "Cohort 1", True, "a@example.com", self.cohorts)
-        tree = self._tree()
-
-        rows = self._milestone(tree, "kt-gsc-training-scores")["cohorts"]
-        self.assertEqual([row["status"] for row in rows], ["completed", "not_started"])
-        self.assertEqual(rows[0]["completedBy"], "a@example.com")
-        self.assertEqual(
-            [row["status"] for row in self._milestone(tree, "kt-area-training-scores")["cohorts"]],
-            ["not_started", "not_started"],
-        )
-        with self.assertRaisesRegex(ValueError, "locking its artefact page"):
-            set_manual_completion(self.project, "charter-finalized", "", True, "a@example.com", self.cohorts)
-        with self.assertRaisesRegex(ValueError, "current Resource Cohort"):
-            set_manual_completion(self.project, "kt-gsc-training-scores", "Ghost", True, "a@example.com", self.cohorts)
+        for milestone in ("kt-gsc-training-scores", "lessons-learnt-closed", "charter-finalized"):
+            with self.assertRaisesRegex(ValueError, "artefact page"):
+                set_manual_completion(self.project, milestone, "Cohort 1" if milestone.startswith("kt") else "", True, "a@example.com", self.cohorts)
 
     def test_derived_milestones_follow_resources_baseline_and_safety_pages(self):
         from unittest.mock import patch

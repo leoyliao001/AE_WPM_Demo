@@ -130,8 +130,8 @@
           <li><strong>Total Milestones</strong> counts every milestone row (each cohort row counts once). <strong>Planned Milestones</strong> counts rows with a Planned Start. <strong>Completed Milestones</strong> counts rows with Status Completed.</li>
           <li><strong>Stage navigation:</strong> click a stage card to show only that stage; <em>All stages</em> shows everything. Each card shows completed / total for that stage.</li>
           <li><strong>Project Phase filter:</strong> select one or more cohorts to show only their cohort rows; project-level milestones are always shown.</li>
-          <li><strong>Timeline rows:</strong> the upper Planned row shows the weeks covered by the dates set by the Migration Manager. The lower Actual row is read-only: the completion date from the source page is automatically matched to its project week. The diamond is green when completion is on or before Planned End, and pink when late. Hover over the diamond for the exact date. The current week is highlighted in the timeline header.</li>
-          <li><strong>Milestone and cohort detail:</strong> when a milestone is tracked per cohort, each cohort has its own Planned and Actual rows, shown by default. A project-level milestone has its own pair of rows directly. Parent rows are read-only summaries; editing a cohort's plan or completing it doesn't change any other cohort.</li>
+          <li><strong>Timeline rows:</strong> the upper Planned row shows the weeks covered by the dates set by the Migration Manager. The lower Actual row is read-only: the completion date from the source page is automatically matched to its project week. The Actual bar fills the completion week and is green when completion is on or before Planned End, and pink when late. Hover over the Actual bar for the exact date. The current week is highlighted in the timeline header.</li>
+          <li><strong>Milestone and cohort detail:</strong> when a milestone is tracked per cohort, each cohort has its own Planned and Actual rows. Cohort rows are collapsed by default; expand the milestone (▸) or use Expand all to see them. A project-level milestone has its own pair of rows directly. Parent rows are read-only summaries; editing a cohort's plan or completing it doesn't change any other cohort.</li>
           <li>Stage Planned dates, Actual dates and Completion Status are stored per milestone and cohort so they can be reused by the Dashboard.</li>
         </ul>
       </mc-accordion-item>
@@ -265,24 +265,21 @@ const STAGES = [
         artefact: 'Knowledge Transfer',
         milestone: 'GSC training scores',
         cohort: true,
-        type: 'manual',
-        source: 'Knowledge Transfer page',
-        started: 'The Knowledge Transfer page has been started.',
-        complete: 'Manual Complete for the cohort; records its own Actual Completion Date and Completed By.',
-        notes: ['The Complete button for training scores is not yet available on the Knowledge Transfer page.'],
+        type: 'derived',
+        source: 'Knowledge Transfer › Training Scores tab',
+        started: 'Any Foundational score is entered for the cohort.',
+        complete: 'The user clicks Complete GSC scores for the cohort after every FTE has a Foundational score (N/A when the cohort goes straight to KT). The click time is the Actual date.',
+        notes: ['Reopen (with a reason) clears the Actual date and unlocks the Foundational scores of the cohort.'],
       },
       {
         artefact: 'Knowledge Transfer',
         milestone: 'Area training scores',
         cohort: true,
-        type: 'manual',
-        source: 'Knowledge Transfer page',
-        started: 'The Knowledge Transfer page has been started.',
-        complete: 'Manual Complete for the cohort, separate from GSC training scores.',
-        notes: [
-          'Completing GSC training scores never completes Area training scores for the same cohort.',
-          'The Complete button for training scores is not yet available on the Knowledge Transfer page.',
-        ],
+        type: 'derived',
+        source: 'Knowledge Transfer › Training Scores tab',
+        started: 'Any KT score is entered for the cohort.',
+        complete: 'The user clicks Complete Area scores for the cohort after every FTE has a KT score. The click time is the Actual date.',
+        notes: ['Completing GSC training scores never completes Area training scores for the same cohort.'],
       },
     ],
   },
@@ -337,10 +334,10 @@ const STAGES = [
         artefact: 'Lessons Learnt',
         milestone: 'Lessons Learnt closed',
         cohort: false,
-        type: 'manual',
+        type: 'derived',
         source: 'Lessons Learnt page',
-        started: 'The Lessons Learnt page has been started.',
-        complete: 'Manual Complete for the project; records Completed By and Completed At.',
+        started: 'The lesson has been submitted.',
+        complete: 'The project lesson is submitted on Lessons Learnt. The submission time and submitter are the Actual date and Completed By.',
       },
       pageLock('Decisions & Agreements', 'BAU Control Agreement finalized', 'Decisions & Agreements'),
     ],
@@ -355,8 +352,7 @@ const TYPE_COLUMNS = [
 ]
 const TYPE_ROWS = [
   { id: 'page', when: 'The whole artefact page is confirmed / locked (its Toll Gate phase becomes Secured). Unlocking the page reverts the milestone.', usedBy: 'Single-milestone, project-level artefacts.' },
-  { id: 'derived', when: 'A specific Complete / Submit / Close / Reviewed action on a tab or section of the artefact page, per cohort where applicable.', usedBy: 'Resources, Knowledge Transfer plans, Baseline & KPIs, Safety & Resilience.' },
-  { id: 'manual', when: 'A dedicated Complete record for the milestone (per cohort where applicable), storing Completed By and Completed At.', usedBy: 'Knowledge Transfer training scores, Lessons Learnt closed.' },
+  { id: 'derived', when: 'A specific Complete / Submit / Close / Reviewed action on a tab or section of the artefact page, per cohort where applicable.', usedBy: 'Resources, Knowledge Transfer plans and training scores, Baseline & KPIs, Safety & Resilience, Lessons Learnt.' },
 ]
 const STAGE_COLUMNS = [
   { id: 'artefact', label: 'Artefact', width: '14%', sortDisabled: true },

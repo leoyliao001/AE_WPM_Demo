@@ -19,7 +19,7 @@ from api.permissions.attributes_access import build_access_snapshot, get_request
 from api.services.learning_capability import validate_learning_state
 from api.services.project_artefacts import project_permissions
 from api.services import project_page_edit_lease as edit_leases
-from api.services.gantt_derived import KT_TAB_MILESTONES, kt_completion_blockers, resource_tab_completions
+from api.services.gantt_derived import KT_SCORE_FIELDS, KT_TAB_MILESTONES, cohort_rows, kt_completion_blockers, resource_tab_completions
 
 
 MAX_EVIDENCE_SIZE = 5 * 1024 * 1024
@@ -28,7 +28,10 @@ ATTACHMENT_EXTENSIONS = ALLOWED_EVIDENCE_EXTENSIONS | {".pptx", ".ppt", ".doc", 
 # Server-managed keys kept in record.state but never accepted from the client.
 PRIVATE_STATE_KEYS = ("_attachments", "_completionHistory")
 KT_TAB_STATE_KEYS = {"foundation": "plans", "area": "kt"}
-KT_TAB_LABELS = {"foundation": "GSC L&D Foundational Training", "area": "Area Knowledge Transfer"}
+KT_TAB_LABELS = {
+    "foundation": "GSC L&D Foundational Training", "area": "Area Knowledge Transfer",
+    "gsc-scores": "GSC training scores", "area-scores": "Area training scores",
+}
 
 
 def _cohort_names(project):
@@ -184,8 +187,11 @@ def learning_capability(request, project_id):
         old_file_name = record.evidence.name if record.evidence else ""
         files = list(record.state.get("_attachments", []))
         history = list(record.state.get("_completionHistory", []))
-        # Completed cohort plans stay as they were completed until the cohort is reopened.
+        # Completed cohort plans and score columns stay as they were completed until reopened.
         for tab, cohort in resource_tab_completions(project, KT_TAB_MILESTONES):
+            if tab in KT_SCORE_FIELDS:
+                _keep_score_field(record.state, state, cohort, KT_SCORE_FIELDS[tab])
+                continue
             key = KT_TAB_STATE_KEYS[tab]
             previous = (record.state.get(key) or {}) if isinstance(record.state.get(key), dict) else {}
             if cohort in previous:
@@ -224,13 +230,30 @@ def learning_capability(request, project_id):
     return Response(_response_data(project, record, permissions))
 
 
+def _keep_score_field(previous_state, state, cohort, field):
+    previous = (previous_state.get("scores") or {}).get(cohort) if isinstance(previous_state.get("scores"), dict) else None
+    previous = previous if isinstance(previous, list) else []
+    rows = state["scores"].get(cohort)
+    if not isinstance(rows, list):
+        rows = state["scores"][cohort] = [dict(row) for row in previous if isinstance(row, dict)]
+    for index, row in enumerate(rows):
+        if isinstance(row, dict):
+            old = previous[index] if index < len(previous) and isinstance(previous[index], dict) else {}
+            row[field] = old.get(field, "")
+
+
+def _cohort_fte(project, cohort):
+    resources = ProjectResources.objects.filter(project=project).only("rows").first()
+    return len(cohort_rows(resources.rows if resources and isinstance(resources.rows, list) else [], cohort))
+
+
 def _cohort_completion(request, project_id, email, payload):
     action = payload.get("action")
     tab = payload.get("tab")
     cohort = str(payload.get("cohort") or "").strip()
     reason = str(payload.get("reason") or "").strip()
     if tab not in KT_TAB_MILESTONES:
-        return Response({"error": "Choose the GSC L&D or Area tab."}, status=400)
+        return Response({"error": "Choose the GSC L&D, Area or Training Scores tab."}, status=400)
     if action == "reopen_cohort" and not reason:
         return Response({"error": "Enter a reason to reopen this cohort."}, status=400)
     if len(reason) > 2000:
@@ -253,7 +276,9 @@ def _cohort_completion(request, project_id, email, payload):
         if action == "complete_cohort":
             if existing.exists():
                 return Response({"error": f"{cohort} is already complete."}, status=400)
-            blockers = kt_completion_blockers(record.state if record and isinstance(record.state, dict) else {}, tab, cohort)
+            blockers = kt_completion_blockers(
+                record.state if record and isinstance(record.state, dict) else {}, tab, cohort, _cohort_fte(project, cohort)
+            )
             if blockers:
                 return Response({"error": " ".join(blockers)}, status=400)
             ProjectMilestoneCompletion.objects.create(

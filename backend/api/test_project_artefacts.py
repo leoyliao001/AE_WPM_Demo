@@ -263,6 +263,47 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         locks = {row["cohort"]: bool(row["areaLockedAt"]) for row in response.data["rows"]}
         self.assertEqual(locks, {"Cohort 1": False, "Cohort 2": True})
 
+    def test_cohort_tabs_feed_their_own_gantt_milestones_and_reopen_clears_only_that_cohort(self):
+        from api.services.gantt_derived import derived_states
+
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        self.registry.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.id}"]}
+        self.registry.save(update_fields=["assignments"])
+        cohorts = ["Cohort 1", "Cohort 2"]
+        rows = [
+            {**self.resource(), "cohort": "Cohort 1", "jobLevel": "JL2"},
+            {**self.resource(), "id": "position-2", "cohort": "Cohort 2", "jobLevel": "JL2", "gscPid": "P60068788"},
+        ]
+        self.assertEqual(self.post("resources", rows=rows).status_code, 200)
+
+        def gantt():
+            states = derived_states(self.project, cohorts)
+            return {
+                milestone: [states[f"{milestone}::{cohort}"]["complete"] for cohort in cohorts]
+                for milestone in ("resources-execution-complete", "resources-hr-joined", "resources-area-pid-release")
+            }
+
+        self.assertEqual(self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1").status_code, 200)
+        self.assertEqual(self.post("resources", "complete_cohort", tab="hr", cohort="Cohort 2").status_code, 200)
+        self.assertEqual(self.post("resources", "submit_area", cohort="Cohort 1").status_code, 200)
+        self.assertEqual(gantt(), {
+            "resources-execution-complete": [True, False],
+            "resources-hr-joined": [False, True],
+            "resources-area-pid-release": [True, False],
+        })
+        self.assertEqual(derived_states(self.project, cohorts)["resources-execution-complete::Cohort 1"]["completedBy"], "owner@example.com")
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1").status_code, 400)
+        self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1", reason="Fix PID").status_code, 200)
+        self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
+        self.assertEqual(self.post("resources", "reopen_area", cohort="Cohort 1", reason="Correct area").status_code, 200)
+        self.assertEqual(gantt(), {
+            "resources-execution-complete": [False, False],
+            "resources-hr-joined": [False, True],
+            "resources-area-pid-release": [False, False],
+        })
+
     def test_efficiency_does_not_require_recruitment_and_preserves_actual_doj(self):
         response = self.post("resources", rows=[self.resource(True)])
         self.assertEqual(response.status_code, 200)

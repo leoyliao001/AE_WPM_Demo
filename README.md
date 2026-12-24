@@ -308,8 +308,9 @@ The standalone personal review trays are `/approval-cycle/gsc-head-1` and
 `/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Only the current
 assigned reviewer can act. The next review starts after the first approval.
 Returns require a comment and reopen the previous stage. Manual approvals
-do not enter either tray. On Welcome, Leadership Hub links directly to
-Migration Dashboard, ELT Approval and GSC Head-1 Approval as peer destinations.
+do not enter either tray. On Welcome, Leadership Hub links to Migration Dashboard.
+The dashboard has separate ELT Approval and GSC Head-1 Approval cards below
+the three reports. Both approval pages link back to the dashboard.
 
 While online final reviews are pending, the visible Approvals detail page
 checks the selected project every 10 seconds and on return to the tab.
