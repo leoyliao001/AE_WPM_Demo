@@ -110,6 +110,7 @@ const routes = [
   { path: '/migration-dashboard/:id/project-charter', name: 'ProjectCharter', component: ProjectCharter },
   { path: '/project-charters-database', name: 'ProjectChartersDatabase', component: ProjectChartersDatabase },
   { path: '/', name: 'Welcome', component: Welcome },
+  { path: '/testhome', name: 'TestHome', component: () => import('../views/TestHome.vue') },
   { path: '/welcome', redirect: '/' },
   { path: '/welcome-photo-demo', redirect: '/' },
   // Hidden for now — redirect direct URLs back to Welcome
