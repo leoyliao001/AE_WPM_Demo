@@ -112,13 +112,17 @@ def _serialize_row(item: MigrationIntakeSubmission) -> dict:
         "target_start_date": item.target_start_date,
         "target_end_date": item.target_end_date,
         "initial_rationale": item.initial_rationale,
-        "attachment_names": ", ".join(att.file_name for att in item.attachments.all()),
+        "attachment_names": ", ".join(
+            f"Approval attachment: {att.file_name}" if att.is_custom_approval else att.file_name
+            for att in item.attachments.all()
+        ),
         "attachments": [
             {
                 "id": att.id,
                 "name": att.file_name,
                 "size": att.file_size,
                 "type": att.file_type,
+                "isCustomApproval": att.is_custom_approval,
                 "url": f"/api/migration-intake/attachments/{att.id}/download/",
             }
             for att in item.attachments.all()

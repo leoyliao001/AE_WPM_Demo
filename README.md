@@ -771,6 +771,11 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   provides manager and project search, region, product, phase and RAG filters;
   per-manager project details; and project-count, phase, region, product, RAG,
   progress and target-date breakdowns.
+  Portfolio Progress is the share of the 24 Project Phases (Toll Gates)
+  artefacts that are Secured; Phase and RAG match the Project Health Status
+  current phase and its Health (Off Track = Delayed, Not Planned without a
+  Gantt plan). Project Phases reads the same per-project status from
+  `GET /api/migration-dashboard/projects/<id>/progress/`.
   Migration-scope FTE is not a measure of manager effort or capacity; shared
   projects count against every assigned manager. WPM Focals default to My
   Projects (requestor, assigned focal or assigned manager), with an All Projects view.
@@ -897,15 +902,20 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 | Page | URL | Description |
 |------|-----|-------------|
 | **Welcome** | http://localhost:3002/ | Landing page with tool cards and entry to the Project Attributes Database |
-| **User Name List** | http://localhost:3002/user-name-list | Select **Add** beside Search to enter a new name and email without searching first. Select **Save** to persist the record. |
-| **Future Service Model** | http://localhost:3002/future-service-model | Cost, capability, and country-level analytics for GSC transition planning — includes expandable process and country task tables |
 | **Migration Intake** | http://localhost:3002/migration-intake | Submit a new migration request and capture intake details |
-| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Bowlers reports saved onboarding totals. Project Health Status counts every platform project in one phase. Plan requires KPI definitions. Monitor & Control requires saved results for every KPI week (including Hypercare extensions) and full Safety & Resilience sign-off before Close & Realise Value. Safety sign-off does not block Initiate. Once Lessons Learnt is submitted and Decisions & Agreements is confirmed, the project stays in phase 5 and its Health shows Completed. Executive Overview is coming soon |
-| **L&D Dashboard** | http://localhost:3002/ld-dashboard | Learning, scoping tasks, and training timeline by project |
-| **Project Dashboard** | http://localhost:3002/project-dashboard | Individual project opportunity assessment and milestone hub |
-| **Milestone detail** | http://localhost:3002/project-dashboard/:section | Drill-down for a specific milestone (e.g. `gantt`, `approvals`, `business-case`, `cost`, `training`) |
+| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Bowlers reports saved onboarding totals. Project Health Status counts every platform project in one phase. Plan requires KPI definitions. Monitor & Control requires saved results for every KPI week (including Hypercare extensions) and full Safety & Resilience sign-off before Close & Realise Value. Safety sign-off does not block Initiate. Once Lessons Learnt is submitted and Decisions & Agreements is confirmed, the project stays in phase 5 and its Health shows Completed. Executive Overview is coming soon. Open a report directly with `?report=health` |
+| **Approvals** | http://localhost:3002/approvals | Leadership approvals view |
+| **Project Dashboard (Portfolio)** | http://localhost:3002/project-dashboard | Project portfolio table and Manager Workload. Any `/project-dashboard/:section` URL redirects here |
+| **Toll Gates** | http://localhost:3002/toll-gates?project=:id | Per-project lifecycle hub; `/migration-dashboard/:id` redirects here |
+| **Project workspaces** | http://localhost:3002/migration-dashboard/:id/:page | `:page` is one of `stakeholder-registration`, `opportunity-assessment`, `scope-statement`, `business-case`, `project-charter`, `resources`, `access-enablement`, `business-impact-analysis`, `people-consultation-compliance`, `baseline-kpis`, `lessons-learnt`, `bau-controls`, `gantt`. Opened from Toll Gates; the top-bar back link returns to Toll Gates (or to Health when opened from Health) |
+| **Resources** | http://localhost:3002/resources | Cross-project resources view |
 | **Migration Chatbot** | http://localhost:3002/migration-chatbot | Guided Q&A and migration support chatbot demo |
-| **Scope Statement** | http://localhost:3002/migration-dashboard/:id/scope-statement | Project-linked scope workspace, opened from Toll Gates → Initiate → Scope Statement |
+| **Approval Cycle** | http://localhost:3002/approval-cycle | Approval requests; final trays at `/approval-cycle/gsc-head-1` and `/approval-cycle/elt`, review at `/approval-cycle/review/:migrationRequestId/:role` |
+| **Migration Success Partners** | http://localhost:3002/migration-success-partners | Partners hub with `learning-development`, `learning-development/:id`, `talent-acquisition` and `business-performance-management` sub-pages |
+| **Project Attributes** | http://localhost:3002/project-attributes | Hub for the admin tables below; requires access to at least one table |
+| **User Name List** | http://localhost:3002/user-name-list | Select **Add** beside Search to enter a new name and email without searching first. Select **Save** to persist the record. |
+
+Admin tables (each requires the matching Access Control permission): `/fpo-mapping`, `/product-ownership`, `/gsc-site-mapping`, `/service-catalogue`, `/working-hours`, `/migration-intake-submissions`, `/approval-workflow`, `/input-for-approval`, `/project-gantt-attributes`, `/bpm-rofo`, `/bpm-actual`, `/attributes-access-control`, `/scope-statements-database`, `/stakeholder-registrations-database`, `/project-charters-database`, `/business-cases-database`, `/cost-rates-database`, `/user-name-list`, `/migration-team`, `/lessons-learnt-database`, `/bau-controls-database`, `/baseline-kpis-database`.
 
 Migration [0096](./backend/api/migrations/0096_remove_executive_summary_note.py) drops the old Executive Summary notes table and its data when applied. Export any notes that need to be retained before running it on a shared database.
 
@@ -1104,8 +1114,10 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
 
 | From | To |
 |------|-----|
-| http://localhost:3002/welcome | http://localhost:3002/ |
-| http://localhost:3002/welcome2 | http://localhost:3002/future-service-model |
+| `/welcome`, `/welcome-photo-demo`, `/welcome2`, `/future-service-model`, `/final-ci-review` | `/` (hidden pages) |
+| `/project-dashboard/:section` | `/project-dashboard` |
+| `/migration-dashboard/:id` | `/toll-gates?project=:id` |
+| `/test1` | `/migration-success-partners/business-performance-management` |
 
 ### Backend API
 
@@ -1126,10 +1138,9 @@ The API is split by **frontend feature area**. Each page has a matching pair of 
 | Frontend page | Frontend route | View module | Route module | API prefix |
 |---------------|----------------|-------------|--------------|------------|
 | Welcome | `/` | — | — | (no API yet) |
-| Future Service Model | `/future-service-model` | `views/future_service_model.py` | `routes/future_service_model.py` | `/api/future-service-model/` |
+| Future Service Model (page hidden; route redirects to `/`) | — | `views/future_service_model.py` | `routes/future_service_model.py` | `/api/future-service-model/` |
 | Migration Intake | `/migration-intake` | `views/migration_intake.py` | `routes/migration_intake.py` | `/api/migration-intake/` |
 | Migration project and Bowler APIs | Used by project workspaces and the Bowlers report | `views/migration_dashboard.py`, `views/leadership_bowlers.py`, and project-specific views | `routes/migration_dashboard.py` | `/api/migration-dashboard/` |
-| L&D Dashboard | `/ld-dashboard` | `views/ld_dashboard.py` | `routes/ld_dashboard.py` | `/api/ld-dashboard/` |
 | Project Dashboard | `/project-dashboard` | `views/project_dashboard.py` | `routes/project_dashboard.py` | `/api/project-dashboard/` |
 | Migration Chatbot | `/migration-chatbot` | `views/migration_chatbot.py` | `routes/migration_chatbot.py` | `/api/migration-chatbot/` |
 | System | — | `views/health.py` | `routes/health.py` | `/api/health/` |

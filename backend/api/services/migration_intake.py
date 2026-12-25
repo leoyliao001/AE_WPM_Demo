@@ -45,8 +45,8 @@ def _normalize_pairs(pairs, keys):
 
 
 @transaction.atomic
-def create_submission_from_payload(payload: dict, files=None) -> MigrationIntakeSubmission:
-    approval_file = payload.get("customApprovalFile") or {}
+def create_submission_from_payload(payload: dict, files=None, approval_file=None) -> MigrationIntakeSubmission:
+    approval_meta = payload.get("customApprovalFile") or {}
     project_name = payload.get("projectName", "")
 
     submission = MigrationIntakeSubmission.objects.create(
@@ -75,9 +75,9 @@ def create_submission_from_payload(payload: dict, files=None) -> MigrationIntake
         custom_location_strategy_justification=payload.get(
             "customLocationStrategyJustification", ""
         ),
-        custom_approval_file_name=approval_file.get("name", ""),
-        custom_approval_file_size=approval_file.get("size") or None,
-        custom_approval_file_type=approval_file.get("type", ""),
+        custom_approval_file_name=approval_meta.get("name", ""),
+        custom_approval_file_size=approval_meta.get("size") or None,
+        custom_approval_file_type=approval_meta.get("type", ""),
         function_name=payload.get("function", ""),
         products=_unique_strings(_as_list(payload.get("products"))),
         proposed_scope=payload.get("proposedScope", ""),
@@ -184,6 +184,16 @@ def create_submission_from_payload(payload: dict, files=None) -> MigrationIntake
             file_name=uploaded_file.name,
             file_size=uploaded_file.size,
             file_type=getattr(uploaded_file, "content_type", "") or "",
+        )
+
+    if approval_file is not None:
+        MigrationIntakeAttachment.objects.create(
+            submission=submission,
+            file=approval_file,
+            file_name=approval_file.name,
+            file_size=approval_file.size,
+            file_type=getattr(approval_file, "content_type", "") or "",
+            is_custom_approval=True,
         )
 
     return submission

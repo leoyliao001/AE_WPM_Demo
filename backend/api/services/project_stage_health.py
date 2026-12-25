@@ -46,16 +46,22 @@ def _leaf_rows(milestone):
     return milestone["cohorts"] if milestone["cohortTracked"] else [milestone]
 
 
-def project_stage_health(project, today=None):
+def project_gantt_context(project):
+    """Phase states, cohort mode and milestone tree — the same inputs as the Gantt page."""
     from api.views.project_gantt import _gantt_cohort_configuration, _phase_tracker_states
 
-    today = today or date.today()
     plan = getattr(project, "gantt_plan", None)
-    # Same inputs as the Gantt page so the collapsed stage ranges match exactly.
     states = _phase_tracker_states(project, plan)
     resources_ready = states.get("phase-resources", {}).get("status") == "secured"
     mode, names = _gantt_cohort_configuration(project, resources_ready)
     tree = build_milestone_tree(project, plan, states, [""] if mode == "project" else names)
+    return states, mode, tree
+
+
+def project_stage_health(project, today=None, tree=None):
+    today = today or date.today()
+    if tree is None:
+        _, _, tree = project_gantt_context(project)
 
     stages = []
     for stage in tree["stages"]:

@@ -68,6 +68,7 @@ class MigrationIntakeAttachment(models.Model):
     file_name = models.CharField(max_length=255)
     file_size = models.PositiveIntegerField(null=True, blank=True)
     file_type = models.CharField(max_length=128, blank=True)
+    is_custom_approval = models.BooleanField(default=False)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

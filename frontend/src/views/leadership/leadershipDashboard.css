@@ -95,6 +95,26 @@
 .health-overview__year { align-items: center; display: flex; font-size: 11px; gap: 6px; }
 .health-overview__year select { background: #fff; border: 0; border-radius: 3px; color: #09234a; font: inherit; padding: 2px 4px; }
 .health-overview__scroll { max-height: clamp(280px, 62vh, 100vh - 260px); overflow: auto; }
+.health-overview--all .health-overview__scroll { max-height: calc(100vh - 170px); }
+.health-overview__viewall { background: none; border: 0; border-top: 1px solid #d8e4ec; color: #0069a6; cursor: pointer; display: block; font: 700 12px Arial, sans-serif; padding: 8px; text-align: center; width: 100%; }
+.health-overview__viewall:hover { background: #f6fbfe; }
+.health-all__top { align-items: center; display: flex; gap: 15px; justify-content: space-between; margin-top: 12px; padding: 6px 2px; }
+.leadership-dashboard .health-all__top h3 { color: #061d3d; font-size: 19px; margin: 0; }
+.health-all__top p { color: #52718a; margin: 4px 0 0; }
+.leadership-dashboard .health-all__back { background: #061d3d; border-color: #061d3d; color: #fff; }
+.health-all__boxes { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; padding: 12px; }
+.health-all__box { background: #fffafa; border: 1px solid #f2dedc; border-radius: 7px; padding: 12px; }
+.health-all__box.at_risk { background: #fffdfa; border-color: #f7e6c8; }
+.leadership-dashboard .health-all__box h4 { color: #d71920; font-size: 12px; margin: 0 0 8px; }
+.leadership-dashboard .health-all__box.at_risk h4 { color: #e98b00; }
+.health-all__box ul { list-style: none; margin: 0; padding: 0; }
+.health-all__box li { align-items: flex-start; border-bottom: 1px solid #e9edf1; display: flex; gap: 8px; padding: 8px 0; }
+.health-all__box li:last-child { border-bottom: 0; }
+.health-all__box li b { font-size: 11px; }
+.health-all__box li small { color: #58718a; display: block; margin-top: 4px; }
+.health-all__box p { color: var(--muted); margin: 0; }
+.health-all__dot { background: #df171d; border-radius: 50%; flex: 0 0 9px; height: 9px; margin-top: 3px; }
+.health-all__box.at_risk .health-all__dot { background: #f4a000; }
 .health-overview__table { border-collapse: separate; border-spacing: 0; color: #09234a; font-size: 11px; min-width: 1604px; table-layout: fixed; width: 100%; }
 .health-overview__table th, .health-overview__table td { border-bottom: 1px solid #d8e4ec; border-right: 1px solid #d8e4ec; height: 31px; overflow: hidden; padding: 5px 7px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .health-overview__table thead th { background: #42b0d5; color: #fff; font-weight: 750; position: sticky; top: 0; z-index: 2; }
@@ -128,6 +148,7 @@
 .health-timeline__segment.delayed { background: #df4045; }
 .health-timeline__segment.completed { background: #4f5b66; }
 .leadership-dashboard .health-timeline__segment.not_planned { background: #bdc8d1; color: #17324d; }
+.leadership-dashboard .health-timeline__segment.upcoming { background: #dde3e8; color: #5b6b7a; }
 .health-timeline__segment.current-phase-marker { z-index: 1; }
 .health-timeline__segment.current-phase-marker::after { background: #061d3d; content: ''; height: 8px; pointer-events: none; position: absolute; right: 0; top: 50%; transform: translate(50%, -50%) rotate(45deg); width: 8px; }
 .health-timeline__segment.current-phase-marker:last-child::after { right: 2px; transform: translateY(-50%) rotate(45deg); }

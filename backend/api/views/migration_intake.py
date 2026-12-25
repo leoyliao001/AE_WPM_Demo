@@ -40,6 +40,23 @@ ALLOWED_ATTACHMENT_EXTENSIONS = (
 )
 MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
+# Mirrors APPROVAL_FILE_ACCEPT / MAX_APPROVAL_FILE_BYTES in frontend/src/data/areaLocationStrategyMapping.js.
+ALLOWED_APPROVAL_FILE_EXTENSIONS = (
+    ".eml",
+    ".msg",
+    ".mbox",
+    ".doc",
+    ".docx",
+    ".pdf",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp",
+    ".bmp",
+)
+MAX_APPROVAL_FILE_BYTES = 4 * 1024 * 1024
+
 REQUIRED_FIELDS = [
     "migrationRequestId",
     "projectName",
@@ -109,6 +126,41 @@ def submit_intake(request):
         payload = request.data
         files = request.FILES.getlist("attachments") or request.FILES.getlist("files")
 
+    approval_file = request.FILES.get("customApprovalFile")
+    if isinstance(payload, dict) and payload.get("locationStrategyCustom"):
+        if approval_file is None:
+            return Response(
+                {"error": "Custom location strategy approval attachment file is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        ext = Path(approval_file.name).suffix.lower()
+        if ext not in ALLOWED_APPROVAL_FILE_EXTENSIONS:
+            return Response(
+                {
+                    "error": (
+                        f"Approval attachment '{approval_file.name}' has unsupported format ({ext}). "
+                        f"Allowed formats: {', '.join(ALLOWED_APPROVAL_FILE_EXTENSIONS)}"
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if approval_file.size > MAX_APPROVAL_FILE_BYTES:
+            return Response(
+                {"error": f"Approval attachment '{approval_file.name}' exceeds the maximum allowed size of 4MB."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # Metadata always comes from the uploaded file, never from client-supplied JSON.
+        payload = {
+            **payload,
+            "customApprovalFile": {
+                "name": approval_file.name,
+                "size": approval_file.size,
+                "type": getattr(approval_file, "content_type", "") or "",
+            },
+        }
+    else:
+        approval_file = None
+
     error = _validate_payload(payload)
     if error:
         return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
@@ -132,7 +184,7 @@ def submit_intake(request):
             )
 
     try:
-        submission = create_submission_from_payload(payload, files=files)
+        submission = create_submission_from_payload(payload, files=files, approval_file=approval_file)
     except IntegrityError:
         return Response(
             {

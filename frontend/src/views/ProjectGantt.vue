@@ -705,13 +705,12 @@ const currentStageCommentHistory = computed(() => {
   return pending?.taskId ? cloneComments(items.value[pending.taskId]?.comments) : []
 })
 
-const backTo = computed(() =>
-  route.query.from === 'toll-gates'
-    ? `/toll-gates?project=${route.query.project || route.params.id}`
-    : `/migration-dashboard/${route.params.id}`
-)
+const backTo = computed(() => {
+  if (route.query.from === 'health') return '/migration-dashboard?report=health'
+  return `/toll-gates?project=${route.query.project || route.params.id}`
+})
 const backLabel = computed(() =>
-  route.query.from === 'toll-gates' ? 'Back to toll gates' : 'Back to project'
+  route.query.from === 'health' ? 'Back to Health' : 'Back to Toll Gates'
 )
 const pageTitle = computed(() =>
   project.value?.projectName ? `Gantt — ${project.value.projectName}` : 'Project Gantt'

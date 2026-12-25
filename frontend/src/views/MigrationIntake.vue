@@ -250,6 +250,9 @@
                 <p v-if="customApprovalFileMeta.name" class="custom-summary">
                   Approval file: {{ customApprovalFileMeta.name }}
                 </p>
+                <p v-if="approvalFileNeedsReupload" class="approval-upload-error">
+                  The approval attachment was not kept with the saved draft. Please upload it again.
+                </p>
               </template>
 
               <div class="location-strategy-actions custom-sites-cta">
@@ -348,9 +351,12 @@
                       Selected: {{ customSitesDialogFile.name }}
                       ({{ formatFileSize(customSitesDialogFile.size) }})
                     </p>
-                    <p v-else-if="customApprovalFileMeta.name" class="approval-upload-name">
-                      Current file: {{ customApprovalFileMeta.name }}
-                      ({{ formatFileSize(customApprovalFileMeta.size) }})
+                    <p v-else-if="customApprovalFile" class="approval-upload-name">
+                      Current file: {{ customApprovalFile.name }}
+                      ({{ formatFileSize(customApprovalFile.size) }})
+                    </p>
+                    <p v-else-if="approvalFileNeedsReupload" class="approval-upload-error">
+                      Please upload {{ customApprovalFileMeta.name }} again. Files are not kept in saved drafts.
                     </p>
                     <p v-if="customDialogErrors.file" class="approval-upload-error">
                       {{ customDialogErrors.file }}
@@ -851,6 +857,11 @@ const customLocationStrategyDialogOpen = ref(false)
 const customLocationStrategyDialogSelection = ref([])
 const customSitesDialogJustification = ref('')
 const customSitesDialogFile = ref(null)
+// Browsers cannot restore File objects from a localStorage draft, so only metadata survives a reload.
+const customApprovalFile = ref(null)
+const approvalFileNeedsReupload = computed(
+  () => form.locationStrategyCustom && Boolean(customApprovalFileMeta.name) && !customApprovalFile.value
+)
 const approvalFileInputRef = ref(null)
 const customDialogErrors = reactive({ justification: false, file: '' })
 const customApprovalFileMeta = reactive({ name: '', size: 0, type: '' })
@@ -1055,6 +1066,7 @@ const resetLocationStrategyState = () => {
   customApprovalFileMeta.name = ''
   customApprovalFileMeta.size = 0
   customApprovalFileMeta.type = ''
+  customApprovalFile.value = null
 }
 
 const syncCountriesFromAreas = () => {
@@ -1241,7 +1253,7 @@ const applyCustomLocationStrategy = () => {
   const justification = customSitesDialogJustification.value.trim()
   customDialogErrors.justification = !justification
 
-  const hasExistingFile = Boolean(customApprovalFileMeta.name)
+  const hasExistingFile = Boolean(customApprovalFile.value)
   const fileError = customSitesDialogFile.value
     ? validateApprovalFile(customSitesDialogFile.value)
     : hasExistingFile
@@ -1267,6 +1279,7 @@ const applyCustomLocationStrategy = () => {
   form.defaultLocationStrategies = []
   form.customLocationStrategyJustification = justification
   if (customSitesDialogFile.value) {
+    customApprovalFile.value = customSitesDialogFile.value
     customApprovalFileMeta.name = customSitesDialogFile.value.name
     customApprovalFileMeta.size = customSitesDialogFile.value.size
     customApprovalFileMeta.type = customSitesDialogFile.value.type
@@ -1282,6 +1295,7 @@ const resetToDefaultLocationStrategies = () => {
   customApprovalFileMeta.name = ''
   customApprovalFileMeta.size = 0
   customApprovalFileMeta.type = ''
+  customApprovalFile.value = null
   form.defaultLocationStrategies = [...getDefaultLocationStrategiesForAreas(form.areas)]
   logLocationStrategyState('reset-to-default')
 }
@@ -1483,7 +1497,8 @@ const clearNotice = () => {
 const validateForm = () =>
   collectValidationErrors({
     form,
-    customApprovalFileMeta
+    customApprovalFileMeta,
+    hasCustomApprovalFile: Boolean(customApprovalFile.value)
   })
 
 const onReviewAndSubmit = () => {
@@ -1510,6 +1525,9 @@ const onSubmit = async () => {
     formData.append('payload', JSON.stringify(submissionPreview.value))
     for (const file of selectedAttachments.value) {
       formData.append('attachments', file)
+    }
+    if (submissionPreview.value.locationStrategyCustom && customApprovalFile.value) {
+      formData.append('customApprovalFile', customApprovalFile.value)
     }
 
     const { data } = await axios.post('/api/migration-intake/submit/', formData, {

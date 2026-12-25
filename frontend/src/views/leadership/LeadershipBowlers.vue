@@ -7,6 +7,8 @@
     </div>
   </header>
 
+  <p v-if="demoMode" class="demo-notice">Demo data only · These projects are not saved.</p>
+
   <div class="leadership-panel leadership-filters">
     <label>Product<select v-model="filters.product">
       <option value="">All products</option><option v-for="product in products" :key="product">{{ product }}</option>
@@ -112,6 +114,7 @@ import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
 import { months } from '../../data/leadershipDashboardDemo.js'
 
 const props = defineProps({ active: Boolean })
+const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get('bowlerDemo') === '1'
 const dimensions = ['product', 'region', 'area']
 const bowlerMetrics = [
   { kpi: 'Onboarding', label: 'Planned', key: 'planned' },
@@ -145,7 +148,9 @@ watch([() => filters.year, () => props.active, retry], async ([year, active], _,
   loading.value = true
   loadError.value = ''
   try {
-    const { data } = await axios.get('/api/migration-dashboard/bowlers/', { params: { year }, signal: controller.signal })
+    const data = demoMode
+      ? (await import('./bowlerDemo.js')).buildBowlerDemo(year)
+      : (await axios.get('/api/migration-dashboard/bowlers/', { params: { year }, signal: controller.signal })).data
     if (!Array.isArray(data?.projects)) throw new Error('Invalid Bowler response')
     if (!controller.signal.aborted) projects.value = data.projects
   } catch (error) {

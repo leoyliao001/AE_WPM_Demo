@@ -72,11 +72,13 @@ def _weekly_results_complete(cohorts):
     )
 
 
-def project_lifecycle_status(project):
+def project_lifecycle_status(project, states=None):
+    """`states` may be reused from the Gantt context; only artefact statuses are read here."""
     from api.views.project_gantt import _phase_tracker_states
 
     plan = ProjectGanttPlan.objects.filter(project=project).first()
-    states = _phase_tracker_states(project, plan, include_charter_review=False)
+    if states is None:
+        states = _phase_tracker_states(project, plan, include_charter_review=False)
     stage = _current_stage(project, plan, states)
     completed = stage == "close_realize_value" and all(
         states.get(item, {}).get("status") == "secured"

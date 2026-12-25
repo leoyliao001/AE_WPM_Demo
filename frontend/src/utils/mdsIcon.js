@@ -2,11 +2,20 @@
  * MDS mc-icon expects the icon name WITHOUT the `mi-` prefix.
  * The component resolves icons as `mi-${icon}.js`.
  */
-const ICON_ALIASES = {
+const BASE_ICON_ALIASES = {
   // Not all MDS icon names exist in the package; map app aliases to real files.
   list: 'list-bullets',
-  'mi-list': 'list-bullets'
+  x: 'times',
+  upload: 'tray-arrow-up',
+  layers: 'stack',
+  'chart-line': 'chart-line-up',
+  'chart-bar': 'chart-bars-vertical',
+  information: 'info-circle'
 }
+
+const ICON_ALIASES = Object.fromEntries(
+  Object.entries(BASE_ICON_ALIASES).flatMap(([from, to]) => [[from, to], [`mi-${from}`, to]])
+)
 
 export const normalizeMdsIconName = (icon) => {
   if (!icon || icon === 'empty') return icon

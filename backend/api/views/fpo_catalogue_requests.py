@@ -6,11 +6,11 @@ from functools import lru_cache
 from uuid import UUID, uuid4
 
 from django.conf import settings
+from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.html import escape
-import requests
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -195,31 +195,10 @@ def _send_request_batch_email(items: list[FpoCatalogueRequest]) -> None:
 
 
 def _send_sendgrid_email(to_email: str, subject: str, text_body: str, html_body: str) -> None:
-    api_key = getattr(settings, "SENDGRID_API_KEY", "")
-    if not api_key:
-        raise RuntimeError("The SendGrid API key is not configured.")
-    response = requests.post(
-        "https://api.sendgrid.com/v3/mail/send",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "personalizations": [{"to": [{"email": to_email}]}],
-            "from": {"email": settings.DEFAULT_FROM_EMAIL},
-            "subject": subject,
-            "content": [
-                {"type": "text/plain", "value": text_body},
-                {"type": "text/html", "value": html_body},
-            ],
-        },
-        verify=getattr(settings, "_ca_bundle", True),
-        timeout=30,
-    )
-    if response.status_code != 202:
-        raise RuntimeError(
-            f"SendGrid API returned {response.status_code}: {response.text[:500]}"
-        )
+    # Goes through EMAIL_BACKEND (SendGrid in production) so test/local backends also apply here.
+    message = EmailMultiAlternatives(subject, text_body, settings.DEFAULT_FROM_EMAIL, [to_email])
+    message.attach_alternative(html_body, "text/html")
+    message.send(fail_silently=False)
 
 
 def _send_decision_email(item: FpoCatalogueRequest) -> None:

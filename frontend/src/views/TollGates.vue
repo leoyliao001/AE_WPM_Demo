@@ -245,19 +245,7 @@ const backLabel = 'Back to Portfolio'
 const projects = ref([])
 const loadingProjects = ref(false)
 const selectedProjectId = ref(String(route.query.project || ''))
-const project = ref(null)
-const ganttTasks = ref([])
-const ganttMilestoneStages = ref([])
-const ganttCohortMode = ref('pending')
-const stakeholderRegistrationState = ref('pending')
-const scopeStatementState = ref('pending')
-const resourcesState = ref('pending')
-const accessEnablementState = ref('pending')
-const businessImpactState = ref('pending')
-const lessonsLearntState = ref('pending')
-const bauControlsState = ref('pending')
-const peopleConsultationState = ref('pending')
-const peopleConsultationOpenItems = ref(0)
+const progress = ref(null)
 const loadingProject = ref(false)
 const projectError = ref('')
 
@@ -331,48 +319,6 @@ const TILE_ROUTES = {
   gantt: (id) => `/migration-dashboard/${id}/gantt`,
 }
 
-const milestoneStateById = computed(() => {
-  if (!project.value) return {}
-  const p = project.value
-  // Real completion signals already tracked elsewhere in the app, rather than
-  // the coarse project.status index (which barely changes after intake).
-  return {
-    intake: 'complete',
-    project_charter: p.projectCharterCompletionStatus === 'secured' ? 'complete'
-      : p.projectCharterCompletionStatus === 'in_progress' ? 'active' : 'pending',
-    stakeholders: stakeholderRegistrationState.value,
-    scope_statement: scopeStatementState.value,
-    resources: resourcesState.value,
-    access_enablement: accessEnablementState.value,
-    business_impact_analysis: businessImpactState.value,
-    lessons_learnt: lessonsLearntState.value,
-    bau_controls: bauControlsState.value,
-    people_consultation: peopleConsultationState.value,
-    business_case: p.businessCaseCompletionStatus === 'secured' ? 'complete'
-      : p.businessCaseCompletionStatus === 'in_progress' ? 'active' : 'pending',
-    opportunity: ganttStateById.value['phase-opportunity-assessment'] ?? 'pending',
-    approvals: ganttStateById.value['phase-approvals'] ?? 'pending',
-    training: ganttStateById.value['phase-knowledge-transfer'] === 'complete' ? 'complete' : 'pending',
-  }
-})
-
-const ganttStateById = computed(() => {
-  const map = {}
-  for (const task of ganttTasks.value) {
-    let state = 'pending'
-    if (task.phaseStatus === 'secured' || (task.id !== 'phase-approvals' && task.actual)) state = 'complete'
-    else if (task.phaseStatus === 'in_progress') state = 'active'
-    else if (task.actualStatus === 'late') state = 'at_risk'
-    map[task.id] = state
-  }
-  return map
-})
-
-const stepState = (stepId) => {
-  if (!stepId || !selectedProjectId.value) return 'pending'
-  return milestoneStateById.value[stepId] ?? ganttStateById.value[stepId] ?? 'pending'
-}
-
 const canNavigate = (stepId, kind) => {
   if (!selectedProjectId.value || !stepId) return false
   if (kind === 'tile') return typeof TILE_ROUTES[stepId] === 'function'
@@ -415,8 +361,8 @@ const ARTEFACT_STATUS_LABEL = {
   not_started: 'Not started'
 }
 
-// `source` links an artefact to an existing tracked step id; artefacts without a
-// source have no system of record yet and stay "Not started".
+// Display skeleton; item statuses come from the backend progress endpoint
+// (api/services/project_progress.py), which defines the same stages and items.
 const ARTEFACT_STAGES = [
   {
     id: 'initiating',
@@ -505,40 +451,22 @@ const toggleArtefactStage = (stageId) => {
   expandedArtefactStages.value = expanded
 }
 
-const artefactStatus = (source) => {
-  if (!source || !selectedProjectId.value) return 'not_started'
-  const state = stepState(source)
-  if (state === 'complete') return 'secured'
-  if (state === 'active' || state === 'at_risk') return 'in_progress'
-  return 'not_started'
-}
-
-// Pending Resources can omit cohort rows, so a fully planned visible subset is not enough.
-const ganttStageStatus = (stageId) => {
-  if (!selectedProjectId.value) return 'not_started'
-  const stage = ganttMilestoneStages.value.find((entry) => entry.id === stageId)
-  if (!stage) return 'not_started'
-  const leaves = (stage.artefacts || []).flatMap((artefact) =>
-    (artefact.milestones || []).flatMap((milestone) =>
-      milestone.cohortTracked ? milestone.cohorts || [] : [milestone]))
-  const planned = leaves.filter((row) => row.plan?.start).length
-  if (leaves.length && planned === leaves.length && ganttCohortMode.value !== 'pending') return 'secured'
-  return planned ? 'in_progress' : 'not_started'
-}
-
 const ragFromPct = (pct) => (pct >= 80 ? 'green' : pct >= 40 ? 'amber' : 'red')
 const gateLabelFromRag = (rag) =>
   rag === 'green' ? 'Gate passed' : rag === 'amber' ? 'Gate at risk' : 'Gate not met'
 
 const artefactStages = computed(() =>
   ARTEFACT_STAGES.map((stage) => {
-    const items = stage.items.map((item) => ({
-      ...item,
-      status: item.ganttStage ? ganttStageStatus(item.ganttStage) : artefactStatus(item.source),
-      needsReview: (item.source === 'business_case' && !!project.value?.businessCaseNeedsReview)
-        || (item.source === 'project_charter' && !!project.value?.projectCharterNeedsReview),
-      openItems: item.source === 'people_consultation' ? peopleConsultationOpenItems.value : 0,
-    }))
+    const loaded = progress.value?.stages?.find((entry) => entry.id === stage.id)
+    const items = stage.items.map((item, index) => {
+      const state = loaded?.items?.[index]
+      return {
+        ...item,
+        status: state?.status || 'not_started',
+        needsReview: !!state?.needsReview,
+        openItems: state?.openItems || 0,
+      }
+    })
     const secured = items.filter((item) => item.status === 'secured').length
     const pct = items.length ? Math.round((secured / items.length) * 100) : 0
     const rag = ragFromPct(pct)
@@ -571,78 +499,20 @@ const loadProjects = async () => {
 }
 
 const loadProjectData = async (id) => {
-  project.value = null
-  ganttTasks.value = []
-  ganttMilestoneStages.value = []
-  ganttCohortMode.value = 'pending'
-  stakeholderRegistrationState.value = 'pending'
-  scopeStatementState.value = 'pending'
-  resourcesState.value = 'pending'
-  accessEnablementState.value = 'pending'
-  businessImpactState.value = 'pending'
-  lessonsLearntState.value = 'pending'
-  bauControlsState.value = 'pending'
-  peopleConsultationState.value = 'pending'
-  peopleConsultationOpenItems.value = 0
+  progress.value = null
   projectError.value = ''
+  loadingProject.value = false
   if (!id) return
   loadingProject.value = true
-  await Promise.all([
-    ['resources', resourcesState], ['access-enablement', accessEnablementState],
-    ['business-impact-analysis', businessImpactState], ['lessons-learnt', lessonsLearntState],
-    ['bau-controls', bauControlsState], ['people-consultation-compliance', peopleConsultationState],
-  ].map(async ([endpoint, state]) => {
-    try {
-      const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/${endpoint}/`)
-      if (String(selectedProjectId.value) === String(id)) {
-        if (endpoint === 'lessons-learnt') {
-          state.value = data.saved ? 'complete' : 'pending'
-        } else if (endpoint === 'people-consultation-compliance') {
-          state.value = data.checklistConfirmed ? 'complete' : data.started ? 'active' : 'pending'
-          peopleConsultationOpenItems.value = data.locked
-            ? data.items.filter(item => item.applicable && item.status !== 'confirmed').length : 0
-        } else if (endpoint === 'bau-controls') {
-          state.value = data.agreement?.status === 'confirmed'
-            ? 'complete'
-            : data.saved ? 'active' : 'pending'
-        } else {
-          state.value = data.status === 'confirmed' ? 'complete' : data.saved ? 'active' : 'pending'
-        }
-      }
-    } catch (caught) {
-      if (caught.response?.status !== 403) projectError.value = caught.response?.data?.error || 'Unable to load artefact status.'
+  try {
+    const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/progress/`)
+    if (String(selectedProjectId.value) === String(id)) progress.value = data
+  } catch (error) {
+    if (String(selectedProjectId.value) === String(id)) {
+      projectError.value = error?.response?.data?.error ?? 'Unable to load progress for this project.'
     }
-  }))
-  try {
-    const [detailRes, ganttRes] = await Promise.all([
-      axios.get(`/api/migration-dashboard/projects/${id}/`),
-      axios.get(`/api/migration-dashboard/projects/${id}/gantt/`)
-    ])
-    if (String(selectedProjectId.value) !== String(id)) return
-    project.value = detailRes.data
-    ganttTasks.value = ganttRes.data.tasks || []
-    ganttMilestoneStages.value = ganttRes.data.milestoneTree?.stages || []
-    ganttCohortMode.value = ganttRes.data.cohort_mode ?? (ganttRes.data.cohort_names?.length ? 'cohorts' : 'pending')
-  } catch (error) {
-    projectError.value = error?.response?.data?.error ?? 'Unable to load progress for this project.'
   } finally {
-    loadingProject.value = false
-  }
-
-  try {
-    const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/scope-statement/`)
-    scopeStatementState.value = data.completionStatus === 'secured'
-      ? 'complete' : data.completionStatus === 'in_progress' ? 'active' : 'pending'
-  } catch (error) {
-    projectError.value = error?.response?.data?.error ?? 'Unable to load Scope Statement status.'
-  }
-
-  try {
-    const { data } = await axios.get(`/api/migration-dashboard/projects/${id}/stakeholder-registration/`)
-    stakeholderRegistrationState.value = data.status === 'secured'
-      ? 'complete' : data.status === 'in_progress' ? 'active' : 'pending'
-  } catch {
-    stakeholderRegistrationState.value = 'pending'
+    if (String(selectedProjectId.value) === String(id)) loadingProject.value = false
   }
 }
 

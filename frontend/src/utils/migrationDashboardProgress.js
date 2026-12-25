@@ -7,15 +7,6 @@ const STATUS_LABELS = {
   completed: 'Completed'
 }
 
-const STATUS_PROGRESS = {
-  new: 15,
-  in_review: 30,
-  planning: 45,
-  in_progress: 70,
-  at_risk: 55,
-  completed: 100
-}
-
 const STATUS_APPEARANCE = {
   new: 'info',
   in_review: 'warning',
@@ -29,8 +20,6 @@ export const formatStatusLabel = (status) =>
   STATUS_LABELS[status] ?? status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 export const statusAppearance = (status) => STATUS_APPEARANCE[status] ?? 'neutral'
-
-export const overallProgress = (status) => STATUS_PROGRESS[status] ?? 10
 
 const MIGRATION_MILESTONE_DEFINITIONS = [
   { id: 'intake', label: 'Intake submitted', shortLabel: 'Intake', icon: 'mi-file', accent: '#0077B8' },
@@ -210,7 +199,9 @@ export const buildDetailSections = (project) => [
     items: [
       {
         label: 'Attachments',
-        value: project.attachments || [],
+        value: (project.attachments || []).map((attachment) => attachment.isCustomApproval
+          ? { ...attachment, name: `Approval attachment: ${attachment.name}` }
+          : attachment),
         isAttachments: true
       }
     ]

@@ -1,11 +1,14 @@
 import json
+import tempfile
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from api.models import (
+	MigrationIntakeAttachment,
 	MigrationIntakeSubmission,
 	MigrationTeam,
 	ProjectAttributesAccess,
@@ -63,6 +66,65 @@ class MigrationIntakeProgramTests(TestCase):
 				response = self.client.post(self.url, {**self.payload, "program": program}, format="json")
 				self.assertEqual(response.status_code, 400, response.data)
 				self.assertIn("Program", response.data["error"])
+		self.assertFalse(MigrationIntakeSubmission.objects.filter(
+			migration_request_id=self.payload["migrationRequestId"],
+		).exists())
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="wpm-intake-test-"))
+class MigrationIntakeCustomApprovalFileTests(TestCase):
+	def setUp(self):
+		self.client = APIClient()
+		self.url = "/api/migration-intake/submit/"
+		self.payload = {
+			"migrationRequestId": "WPM_PRJ_TEST_APPROVAL",
+			"projectName": "Approval project",
+			"migrationType": "Co-Location",
+			"region": "APA",
+			"areas": ["GCA"],
+			"countries": ["China"],
+			"locationStrategyCustom": True,
+			"customLocationStrategies": ["Pune"],
+			"customLocationStrategyJustification": "Business need",
+			# Forged metadata must be ignored in favour of the uploaded file.
+			"customApprovalFile": {"name": "forged.pdf", "size": 1, "type": "application/pdf"},
+			"function": "Operations",
+			"products": ["Ocean"],
+			"proposedScope": "Test scope",
+			"languageDependencies": ["English"],
+			"fteNumber": "1",
+		}
+
+	def post(self, approval_file=None):
+		data = {"payload": json.dumps(self.payload)}
+		if approval_file is not None:
+			data["customApprovalFile"] = approval_file
+		return self.client.post(self.url, data, format="multipart")
+
+	@patch("api.views.migration_intake.threading.Thread")
+	def test_approval_file_content_is_persisted_and_downloadable(self, _thread):
+		content = b"From: approver@example.com\r\nSubject: Approved\r\n\r\nOK"
+		response = self.post(SimpleUploadedFile("approval.eml", content, content_type="message/rfc822"))
+
+		self.assertEqual(response.status_code, 201, response.data)
+		submission = MigrationIntakeSubmission.objects.get(pk=response.data["id"])
+		self.assertEqual(submission.custom_approval_file_name, "approval.eml")
+		self.assertEqual(submission.custom_approval_file_size, len(content))
+		attachment = MigrationIntakeAttachment.objects.get(submission=submission, is_custom_approval=True)
+		download = self.client.get(f"/api/migration-intake/attachments/{attachment.id}/download/")
+		self.assertEqual(download.status_code, 200)
+		self.assertEqual(b"".join(download.streaming_content), content)
+
+	def test_rejects_missing_wrong_type_or_oversized_approval_file(self):
+		cases = (
+			None,
+			SimpleUploadedFile("approval.exe", b"x"),
+			SimpleUploadedFile("approval.pdf", b"x" * (4 * 1024 * 1024 + 1)),
+		)
+		for approval_file in cases:
+			with self.subTest(name=getattr(approval_file, "name", None)):
+				response = self.post(approval_file)
+				self.assertEqual(response.status_code, 400, response.data)
 		self.assertFalse(MigrationIntakeSubmission.objects.filter(
 			migration_request_id=self.payload["migrationRequestId"],
 		).exists())

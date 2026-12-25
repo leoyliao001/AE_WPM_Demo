@@ -1,10 +1,6 @@
-from django.db.models import Q
-
 from api.models import (
     BusinessCase,
     MigrationIntakeSubmission,
-    OpportunityAssessment,
-    ProductOwnership,
     ProjectCharter,
 )
 
@@ -46,6 +42,7 @@ def serialize_intake_attachments(submission: MigrationIntakeSubmission) -> list[
             "name": att.file_name,
             "size": att.file_size,
             "type": att.file_type,
+            "isCustomApproval": att.is_custom_approval,
             "url": f"/api/migration-intake/attachments/{att.id}/download/",
         }
         for att in submission.attachments.all()
@@ -62,22 +59,6 @@ def _primary_site(submission):
 
 
 def serialize_project_overview(submission: MigrationIntakeSubmission) -> dict:
-    owner = ""
-    try:
-        owner = (
-            OpportunityAssessment.objects.filter(migration_request_id=submission.migration_request_id)
-            .values_list("owner", flat=True)
-            .first()
-            or ""
-        )
-    except Exception:
-        owner = ""
-    if not owner:
-        ownership = ProductOwnership.objects.filter(region=submission.region)
-        areas = submission.areas or []
-        if areas:
-            ownership = ownership.filter(Q(area__in=areas) | Q(area=""))
-        owner = ownership.exclude(migration_manager="").order_by("id").values_list("migration_manager", flat=True).first() or ""
     site = _primary_site(submission)
 
     return {
@@ -85,7 +66,6 @@ def serialize_project_overview(submission: MigrationIntakeSubmission) -> dict:
         "migrationRequestId": submission.migration_request_id,
         "projectName": submission.project_name,
         "requestor": submission.requestor,
-        "owner": owner,
         "requestedDate": submission.requested_date,
         "targetStartDate": submission.target_start_date,
         "targetEndDate": submission.target_end_date,

@@ -32,6 +32,7 @@ from api.views.migration_dashboard import (
     download_business_case,
     list_projects,
     project_detail,
+    project_progress_detail,
     submit_business_case,
 )
 from api.views.project_gantt import project_gantt, project_gantt_milestone_completion, project_gantt_people
@@ -158,6 +159,7 @@ urlpatterns = [
         download_scope_evidence,
         name="scope-statement-evidence-download",
     ),
+    path("projects/<int:project_id>/progress/", project_progress_detail, name="migration-dashboard-project-progress"),
     path("projects/<int:project_id>/", project_detail, name="migration-dashboard-project-detail"),
     path(
         "projects/<int:project_id>/business-case/submit/",

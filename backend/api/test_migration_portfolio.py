@@ -10,13 +10,13 @@ from api.models import (
     MigrationIntakeSubmission,
     MigrationTeam,
     OpportunityAssessmentScope,
-    ProductOwnership,
     ProjectGanttPlan,
     ProjectResources,
     StakeholderRegistration,
 )
 from api.services.lifecycle_stage import INITIATE_PHASES, project_lifecycle_status
 from api.services.migration_dashboard import build_dashboard_summary, serialize_project_overview
+from api.services.project_progress import project_progress, schedule_rag
 from api.services.project_stage_health import health_status, project_stage_health
 
 
@@ -136,6 +136,65 @@ class StageHealthTests(TestCase):
                          ("completed", "2026-12-20", "2026-12-23"))
         on_track = next(i for i in execute["items"] if i["milestoneId"] == "kt-gsc-training-scores" and i["cohort"] == "C2")
         self.assertEqual(on_track["health"], "on_track")
+
+
+class ProjectProgressTests(TestCase):
+    def setUp(self):
+        self.project = MigrationIntakeSubmission.objects.create(
+            migration_request_id="PROGRESS-1", requestor="requestor@example.com", project_name="Progress",
+        )
+
+    def test_new_project_has_no_secured_artefacts_and_is_not_planned(self):
+        response = self.client.get(f"/api/migration-dashboard/projects/{self.project.id}/progress/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual([(s["title"], s["total"]) for s in data["stages"]], [
+            ("Initiate", 11), ("Plan", 4), ("Execute", 3), ("Monitor & Control", 3), ("Close & Realise Value", 3),
+        ])
+        self.assertEqual((data["secured"], data["total"], data["pct"]), (0, 24, 0))
+        self.assertEqual((data["phase"], data["rag"]), ("Initiate", "not_planned"))
+
+        portfolio = self.client.get("/api/migration-dashboard/projects/?portfolio=1", HTTP_X_USER_EMAIL="requestor@example.com")
+        row = next(row for row in portfolio.data["rows"] if row["id"] == self.project.id)
+        self.assertEqual((row["progress"]["pct"], row["progress"]["rag"]), (0, "not_planned"))
+
+    def test_progress_uses_phase_tracker_and_stage_health(self):
+        ProjectGanttPlan.objects.create(project=self.project, milestones={"version": 1, "items": {
+            "scope-finalized": {"plan": {"start": "2026-12-01", "end": "2026-12-10"}},
+            "access-enablement-completed": {"plan": {"start": "2027-01-01", "end": "2027-02-10"}},
+        }})
+        states = {
+            "phase-stakeholder-registration": {"status": "secured"},
+            "phase-resources": {"status": "secured"},
+            "phase-knowledge-transfer": {"status": "in_progress"},
+            "phase-business-case": {"status": "in_progress", "needsReview": True},
+        }
+        with patch("api.views.project_gantt._phase_tracker_states", return_value=states), \
+                patch("api.views.project_gantt._gantt_cohort_configuration", return_value=("project", [])):
+            data = project_progress(self.project, date(2026, 12, 26))
+
+        items = {(stage["id"], item["source"]): item for stage in data["stages"] for item in stage["items"]}
+        self.assertEqual(items[("initiating", "stakeholders")]["status"], "secured")
+        self.assertTrue(items[("initiating", "business_case")]["needsReview"])
+        # Resources is secured in both Initiate and Plan, so it counts twice.
+        self.assertEqual(data["secured"], 3)
+        self.assertEqual(data["pct"], 13)
+        self.assertEqual(items[("planning", "knowledge-transfer")]["status"], "in_progress")
+        self.assertEqual(items[("executing", "gantt")]["status"], "in_progress")
+        # Current stage is Initiate and its collapsed Planned End has passed.
+        self.assertEqual((data["phase"], data["rag"]), ("Initiate", "off_track"))
+
+    def test_schedule_rag_uses_current_stage_like_health(self):
+        stages = [{"id": "initiate", "health": "on_track"}, {"id": "plan", "health": "delayed"},
+                  {"id": "execute", "health": "not_planned"}, {"id": "monitor_control", "health": "completed"}]
+        rag = lambda stage, completed=False: schedule_rag(
+            stages, {"lifecycleStage": stage, "lifecycleCompleted": completed})
+        self.assertEqual(rag("initiate"), "on_track")
+        self.assertEqual(rag("plan"), "off_track")
+        self.assertEqual(rag("execute"), "not_planned")
+        self.assertEqual(rag("monitor_control"), "on_track")
+        self.assertEqual(rag("close_realize_value"), "not_planned")
+        self.assertEqual(rag("plan", completed=True), "on_track")
 
 
 class LifecycleStageTests(TestCase):
@@ -298,7 +357,7 @@ class MigrationPortfolioOverviewTests(TestCase):
         self.assertEqual(summary["totalProjects"], 1)
         self.assertIn("tg_summary", summary)
 
-    def test_overview_exposes_intake_dates_and_resolves_manager_from_area_ownership(self):
+    def test_overview_exposes_intake_dates_without_unused_owner(self):
         project = MigrationIntakeSubmission.objects.create(
             migration_request_id="PORTFOLIO-TEST",
             requested_date="20 Nov 2026",
@@ -314,15 +373,10 @@ class MigrationPortfolioOverviewTests(TestCase):
             target_start_date="2026-12-01",
             target_end_date="2027-02-01",
         )
-        ProductOwnership.objects.create(
-            region="APA",
-            area="SEA",
-            migration_manager="Portfolio Manager",
-        )
 
         result = serialize_project_overview(project)
 
-        self.assertEqual(result["owner"], "Portfolio Manager")
+        self.assertNotIn("owner", result)
         self.assertEqual(result["targetStartDate"], "2026-12-01")
         self.assertEqual(result["targetEndDate"], "2027-02-01")
 

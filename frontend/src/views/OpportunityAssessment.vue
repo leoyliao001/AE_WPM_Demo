@@ -186,10 +186,8 @@ let frameUnlockRequest = null
 let revision = 0
 let loadSequence = 0
 const endpoint = computed(() => `/api/migration-dashboard/projects/${route.params.id}/opportunity-assessment/task-scope/`)
-const backTo = computed(() => route.query.from === 'toll-gates'
-  ? `/toll-gates?project=${route.query.project || route.params.id}`
-  : `/migration-dashboard/${route.params.id}`)
-const backLabel = computed(() => route.query.from === 'toll-gates' ? 'Back to Toll Gates' : 'Back to project')
+const backTo = computed(() => `/toll-gates?project=${route.query.project || route.params.id}`)
+const backLabel = 'Back to Toll Gates'
 useTopbarBackLink(backTo, backLabel)
 useTopbarNotice(computed(() => {
   if (!documentSource.value || loading.value) return null

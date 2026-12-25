@@ -28,6 +28,7 @@ from api.services.migration_dashboard import (
 )
 from api.services.approval_notifications import send_next_stage_notification
 from api.services.project_page_edit_lease import require_write
+from api.services.project_progress import project_progress
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def list_projects(request):
 
     portfolio = request.query_params.get("portfolio") == "1"
     if portfolio:
-        qs = qs.select_related("stakeholder_registration")
+        qs = qs.select_related("stakeholder_registration", "gantt_plan")
     submissions = list(qs)
     rows = [serialize_project_overview(item) for item in submissions]
 
@@ -91,6 +92,7 @@ def list_projects(request):
             row["isMine"] = email == normalize_email(project.requestor) or email in manager_emails or email in focal_emails
             row["canEditManagers"] = admin or email in focal_emails
             row["stakeholderRevision"] = registration.revision if registration else 0
+            row["progress"] = _safe_project_progress(project)
         portfolio_metadata = {"managerOptions": managers, "isWpmFocal": is_focal}
 
     try:
@@ -127,6 +129,25 @@ def project_detail(request, project_id: int):
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
 
     return Response(serialize_project_detail(submission))
+
+
+@api_view(["GET"])
+def project_progress_detail(request, project_id: int):
+    """GET /api/migration-dashboard/projects/<id>/progress/ — Toll Gates artefact progress."""
+    try:
+        submission = MigrationIntakeSubmission.objects.get(pk=project_id)
+    except MigrationIntakeSubmission.DoesNotExist:
+        return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    return Response(project_progress(submission))
+
+
+def _safe_project_progress(project):
+    try:
+        return project_progress(project)
+    except Exception:
+        logger.exception("Failed to compute Toll Gates progress for project %s.", project.pk)
+        return None
 
 
 @api_view(["POST"])

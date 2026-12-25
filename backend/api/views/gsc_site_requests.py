@@ -2,10 +2,10 @@ from functools import lru_cache
 import logging
 
 from django.conf import settings
+from django.core.mail import EmailMultiAlternatives, get_connection
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 from django.utils.html import escape
-import requests
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -122,33 +122,13 @@ def list_gsc_site_requests(email, scope):
 
 
 def _send_email(recipients, subject, text_body, html_body):
-    api_key = getattr(settings, "SENDGRID_API_KEY", "")
-    if not api_key:
-        raise RuntimeError("The SendGrid API key is not configured.")
-    response = requests.post(
-        "https://api.sendgrid.com/v3/mail/send",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "personalizations": [
-                {"to": [{"email": recipient}]} for recipient in recipients
-            ],
-            "from": {"email": settings.DEFAULT_FROM_EMAIL},
-            "subject": subject,
-            "content": [
-                {"type": "text/plain", "value": text_body},
-                {"type": "text/html", "value": html_body},
-            ],
-        },
-        verify=getattr(settings, "_ca_bundle", True),
-        timeout=30,
-    )
-    if response.status_code != 202:
-        raise RuntimeError(
-            f"SendGrid API returned {response.status_code}: {response.text[:500]}"
-        )
+    # One message per recipient, matching the previous one-personalization-per-recipient SendGrid payload.
+    messages = []
+    for recipient in recipients:
+        message = EmailMultiAlternatives(subject, text_body, settings.DEFAULT_FROM_EMAIL, [recipient])
+        message.attach_alternative(html_body, "text/html")
+        messages.append(message)
+    get_connection(fail_silently=False).send_messages(messages)
 
 
 def _send_request_email(item):

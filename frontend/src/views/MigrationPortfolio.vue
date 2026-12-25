@@ -85,9 +85,10 @@
               </div>
             </div>
             <p class="health-definition" role="note">
-              RAG is mapped from the saved project status, not calculated from dates or progress.
-              <strong>At Risk</strong>: status contains “risk”; <strong>Off Track</strong>: “off_track”, “off track” or “delayed”;
-              all other statuses appear as <strong>On Track</strong>.
+              RAG matches the Project Health Status Health column for the project's current phase:
+              <strong>Off Track</strong> after its Gantt Planned End, <strong>At Risk</strong> close to it,
+              <strong>Not Planned</strong> without a Gantt plan, otherwise <strong>On Track</strong>.
+              Progress is the share of the 24 Toll Gates artefacts that are Secured.
             </p>
           </article>
 
@@ -137,6 +138,7 @@
                 <option value="On Track">On Track</option>
                 <option value="At Risk">At Risk</option>
                 <option value="Off Track">Off Track</option>
+                <option value="Not Planned">Not Planned</option>
               </select>
               <button class="portfolio-button" type="button" @click="resetFilters">Reset</button>
             </div>
@@ -249,6 +251,7 @@
             <option value="On Track">On Track</option>
             <option value="At Risk">At Risk</option>
             <option value="Off Track">Off Track</option>
+            <option value="Not Planned">Not Planned</option>
           </select>
           <button class="portfolio-button" type="button" @click="resetWorkloadFilters">Reset</button>
         </section>
@@ -332,7 +335,7 @@
                   <h4>RAG status</h4>
                   <div v-for="item in breakdownItems(selectedManager.statuses)" :key="item.label" class="breakdown-row">
                     <span>{{ item.label }}</span><strong>{{ item.count }}</strong>
-                    <div class="breakdown-track" :class="`breakdown-track--${ragClass({ status: item.label })}`" aria-hidden="true">
+                    <div class="breakdown-track" :class="`breakdown-track--${ragLabelClass(item.label)}`" aria-hidden="true">
                       <span :style="{ width: `${breakdownWidth(selectedManager.statuses, item.count)}%` }" />
                     </div>
                   </div>
@@ -390,7 +393,6 @@ import axios from 'axios'
 import { withEditSessionOverride } from '../utils/editSessionOverride.js'
 import '@maersk-global/mds-components-core/mc-icon'
 import PageShell from '../components/PageShell.vue'
-import { overallProgress } from '../utils/migrationDashboardProgress.js'
 
 const router = useRouter()
 const projects = ref([])
@@ -414,7 +416,8 @@ const editingId = ref(null)
 const selectedManagers = ref([])
 const editError = ref('')
 const saving = ref(false)
-const phases = ['Initiate', 'Plan', 'Execute', 'Monitor & Control', 'Close & Realize Value']
+const phases = ['Initiate', 'Plan', 'Execute', 'Monitor & Control', 'Close & Realise Value']
+const RAG_LABELS = { on_track: 'On Track', at_risk: 'At Risk', off_track: 'Off Track', not_planned: 'Not Planned' }
 
 const pageSubtitle = computed(() => activeTab.value === 'workload'
   ? 'Migration Manager focus & workload'
@@ -481,7 +484,7 @@ const managerSummary = computed(() => {
       const progress = projectProgress(project)
       manager.progressTotal += progress
       const rag = ragLabel(project)
-      if (rag !== 'On Track') manager.riskCount++
+      if (rag === 'At Risk' || rag === 'Off Track') manager.riskCount++
       addBreakdown(manager.phases, phaseLabel(project))
       addBreakdown(manager.regions, project.region || 'Unknown')
       addBreakdown(manager.statuses, rag)
@@ -567,6 +570,7 @@ const metrics = computed(() => {
     onTrack,
     atRisk: items.filter(project => ragLabel(project) === 'At Risk').length,
     offTrack: items.filter(project => ragLabel(project) === 'Off Track').length,
+    notPlanned: items.filter(project => ragLabel(project) === 'Not Planned').length,
     upcomingGoLives
   }
 })
@@ -576,7 +580,8 @@ const healthSegments = computed(() => {
   return [
     { key: 'on-track', label: 'On Track', count: metrics.value.onTrack },
     { key: 'at-risk', label: 'At Risk', count: metrics.value.atRisk },
-    { key: 'off-track', label: 'Off Track', count: metrics.value.offTrack }
+    { key: 'off-track', label: 'Off Track', count: metrics.value.offTrack },
+    { key: 'not-planned', label: 'Not Planned', count: metrics.value.notPlanned }
   ].map(segment => {
     const percent = total ? segment.count / total * 100 : 0
     return { ...segment, percent, roundedPercent: Math.round(percent) }
@@ -589,26 +594,23 @@ function projectFte(project) {
 }
 
 function ragLabel(project) {
-  const status = String(project.status || '').toLowerCase()
-  if (status === 'at_risk' || status.includes('risk')) return 'At Risk'
-  if (status === 'off_track' || status.includes('off track') || status === 'delayed') return 'Off Track'
-  return 'On Track'
+  return RAG_LABELS[project.progress?.rag] || 'Not Planned'
+}
+
+function ragLabelClass(label) {
+  return label.toLowerCase().replaceAll(' ', '-')
 }
 
 function ragClass(project) {
-  return ragLabel(project).toLowerCase().replaceAll(' ', '-')
+  return ragLabelClass(ragLabel(project))
 }
 
 function phaseLabel(project) {
-  const status = String(project.status || '').toLowerCase()
-  if (status === 'completed') return 'Close & Realize Value'
-  if (status === 'planning') return 'Plan'
-  if (status === 'in_progress' || status === 'at_risk') return 'Execute'
-  return 'Initiate'
+  return project.progress?.phase || 'Initiate'
 }
 
 function projectProgress(project) {
-  return Math.max(0, Math.min(100, overallProgress(project.status)))
+  return Math.max(0, Math.min(100, Number(project.progress?.pct) || 0))
 }
 
 function displayProducts(project) {
@@ -889,6 +891,7 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .health-segment--on-track { background: #13a889; }
 .health-segment--at-risk { background: #f4b740; color: #27394b; }
 .health-segment--off-track { background: #e84a5f; }
+.health-segment--not-planned { background: #b7c2cc; color: #27394b; }
 .health-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 20px; }
 .health-legend__item { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 7px; color: #526a82; font-size: 11px; }
 .health-legend__item strong { color: #0c2340; font-size: 12px; }
@@ -896,6 +899,7 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .health-dot--on-track { background: #13a889; }
 .health-dot--at-risk { background: #f4b740; }
 .health-dot--off-track { background: #e84a5f; }
+.health-dot--not-planned { background: #b7c2cc; }
 .insight-empty { padding: 18px 0; color: #71859a; font-size: 12px; }
 .allocation-list { display: grid; gap: 13px; }
 .allocation-row { display: grid; grid-template-columns: minmax(160px, .75fr) minmax(100px, 1.25fr); align-items: center; gap: 16px; }
@@ -1147,9 +1151,11 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .health-segment--on-track { background: var(--portfolio-success); color: var(--portfolio-text); }
 .health-segment--at-risk { background: var(--portfolio-warning); color: var(--portfolio-text); }
 .health-segment--off-track { background: var(--portfolio-danger); color: #fff; }
+.health-segment--not-planned { background: var(--portfolio-divider); color: var(--portfolio-text); }
 .health-dot--on-track { background: var(--portfolio-success); }
 .health-dot--at-risk { border: 1px solid #765600; background: var(--portfolio-warning); }
 .health-dot--off-track { background: var(--portfolio-danger); }
+.health-dot--not-planned { border: 1px solid #8a99a6; background: var(--portfolio-divider); }
 .health-definition {
   margin: 10px 0 0;
   padding-top: 8px;
@@ -1174,6 +1180,8 @@ tbody tr:hover, tbody tr:focus-visible { background: #f4fbfd; outline: none; }
 .rag-pill.at-risk::before { border: 1px solid #765600; background: var(--portfolio-warning); }
 .rag-pill.off-track { background: rgba(184, 0, 18, .1); }
 .rag-pill.off-track::before { background: var(--portfolio-danger); }
+.rag-pill.not-planned { background: rgba(124, 142, 158, .14); }
+.rag-pill.not-planned::before { background: #8a99a6; }
 .progress-track { background: var(--portfolio-divider); }
 .progress-track span { background: var(--portfolio-blue-300); }
 .record-count { background: var(--portfolio-divider); color: var(--portfolio-text); }

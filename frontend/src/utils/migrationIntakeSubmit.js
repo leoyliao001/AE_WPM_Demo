@@ -53,7 +53,9 @@ export const collectValidationErrors = ({
 
   form,
 
-  customApprovalFileMeta
+  customApprovalFileMeta,
+
+  hasCustomApprovalFile = Boolean(customApprovalFileMeta.name)
 
 }) => {
 
@@ -92,6 +94,10 @@ export const collectValidationErrors = ({
   if (form.locationStrategyCustom && !customApprovalFileMeta.name) {
 
     missing.push('Custom location strategy — Approval attachment')
+
+  } else if (form.locationStrategyCustom && !hasCustomApprovalFile) {
+
+    missing.push('Custom location strategy — Approval attachment (upload it again; files are not kept in saved drafts)')
 
   }
 
