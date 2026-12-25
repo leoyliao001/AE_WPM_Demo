@@ -903,7 +903,9 @@ Bowlers reuses the Intake Form's Product and Region/Area options and drills down
 
 **HyperCare Exit** uses Gantt → Monitor & Control → Baseline & KPIs → Hypercare performance closed. Count all Execution positions in the cohort once in the saved Planned End month (Sunday for week selection) and independently in the Gantt Actual month, when the last KPI closes after setup submission. Missing dates do not count.
 
-**Area PID** has one **Deletion** row: each saved Resources Area row with nonblank Area PID and Area APMM ID counts as 1 FTE in its valid Release Date month. Region, Area and Country are not required. Its Full Year total spans all twelve months, while YTD stops at the selected reporting month. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated. The reporting month controls YTD, visible actuals and cell colors for both KPIs. The RAG filter applies to Onboarding.
+**Area PID** has one **Deletion** row: each saved Resources Area row with nonblank Area PID and Area APMM ID counts as 1 FTE in its valid Release Date month. Region, Area and Country are not required. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated.
+
+The table header stays visible while scrolling. Reporting month highlights the selected column and limits YTD, monthly Actuals and status colors. Later Planned and Deletion values remain visible in muted text. Full Year always totals all twelve months. The RAG filter applies to Onboarding. Region narrows Area options, and selecting an Area first selects its unique Region. All regions clears both filters.
 
 On Project Health Status, open **How phases are calculated** beside **WPM Lifecycle Phase Distribution** to see the five stage requirements and percentage formula. The Area filter follows the selected Region and clears an Area that does not belong to the new Region.
 

@@ -1,6 +1,6 @@
 <template>
   <header class="leadership-section-heading bowler-heading">
-    <div><h2>WPM Bowler Dashboard</h2><p>Monthly planned and actual KPIs by product, region, area, project and cohort.</p></div>
+    <div><h2>WPM Bowler Dashboard</h2><p>Monthly planned and actual KPIs by product, region, area and project.</p></div>
     <button type="button" class="leadership-button" @click="reset">Reset filters</button>
   </header>
 
@@ -11,7 +11,7 @@
     <label>Region<select :value="filters.region" @change="setRegion($event.target.value)">
       <option value="">All regions</option><option v-for="region in regions" :key="region">{{ region }}</option>
     </select></label>
-    <label>Area<select v-model="filters.area">
+    <label>Area<select :value="filters.area" @change="setArea($event.target.value)">
       <option value="">All areas</option><option v-for="area in areas" :key="area">{{ area }}</option>
     </select></label>
     <label>Year<select v-model.number="filters.year">
@@ -29,7 +29,7 @@
     <div class="leadership-legend">
       <span class="status-pill good">On Track · Actual ≥ Planned</span>
       <span class="status-pill bad">Delayed · Actual &lt; Planned</span>
-      <small aria-live="polite">Reporting through {{ months[filters.month] }} {{ filters.year }}. Actuals and RAG are shown through the reporting month; full-year plans stay visible.</small>
+      <small aria-live="polite">Reporting through {{ months[filters.month] }} {{ filters.year }}. Monthly actuals, RAG and YTD stop at the reporting month. Full Year includes all 12 months.</small>
       <small>Onboarding counts each Execution position as 1 FTE in its Planned DOJ and Actual DOJ months independently. Blank dates are excluded.</small>
       <small>HyperCare Exit counts each cohort’s Execution FTEs in the Planned End and Actual months of Gantt › Monitor &amp; Control › Baseline &amp; KPIs › Hypercare performance closed.</small>
       <small>Area PID Deletion counts 1 FTE per Resources Area row with both Area PID and Area APMM ID in its Release Date month. All months are shown; YTD ends at the reporting month. The RAG filter applies to Onboarding.</small>
@@ -59,11 +59,11 @@
               </th>
               <td class="bowler-kpi">{{ metric.kpi }}</td><td class="bowler-metric">{{ metric.label }}</td>
               <td v-for="(value, index) in node.values[metric.key]" :key="index"
-                :class="[cellStatus(node, row, index), { 'report-month': index === filters.month }]">
+                :class="[cellStatus(node, row, index), { 'report-month': index === filters.month, 'future-month': index > filters.month }]">
                 {{ metric.planKey && index > filters.month ? '—' : value }}
               </td>
               <td>{{ total(node.values[metric.key], filters.month) }}</td>
-              <td>{{ total(node.values[metric.key], metric.planKey ? filters.month : months.length - 1) }}</td>
+              <td>{{ total(node.values[metric.key], months.length - 1) }}</td>
             </tr>
           </template>
           <tr v-if="!visibleNodes.length"><td colspan="17" class="leadership-empty">No data matches these filters.</td></tr>
@@ -124,7 +124,15 @@ watch([() => filters.year, () => props.active, retry], async ([year, active], _,
 
 function setRegion(region) {
   filters.region = region
-  if (!areas.value.includes(filters.area)) filters.area = ''
+  if (!region || !areas.value.includes(filters.area)) filters.area = ''
+}
+
+function setArea(area) {
+  filters.area = area
+  if (area && !filters.region) {
+    const matches = regions.filter(region => getAreasForRegion(region).includes(area))
+    if (matches.length === 1) filters.region = matches[0]
+  }
 }
 
 function reset() {
