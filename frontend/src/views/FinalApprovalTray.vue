@@ -4,7 +4,7 @@
       <div>
         <div class="crumb">WPM Pulse &rsaquo; Approvals &rsaquo; <strong>{{ labels[role] }}</strong></div>
         <h1>{{ greeting }}</h1>
-        <p v-if="!loading && !error">{{ pending.length }} business {{ pending.length === 1 ? 'case needs' : 'cases need' }} your decision as {{ labels[role] }}.</p>
+        <p v-if="!loading && !error">{{ pending.length }} business {{ pending.length === 1 ? 'case is' : 'cases are' }} awaiting {{ isSuperAdmin ? `${labels[role]} approval` : `your decision as ${labels[role]}` }}.</p>
       </div>
       <div class="date">
         <strong>{{ today.toLocaleDateString('en-GB', { dateStyle: 'full' }) }}</strong>
@@ -52,7 +52,7 @@
           </div>
           <p :class="{ late: tab === 'pending' && row.days > 7 }">{{ statusText(row) }} · MM: {{ row.migrationManagers.join(', ') || 'Not assigned' }}</p>
         </div>
-        <mc-button :label="tab === 'pending' ? 'Review' : 'View'" :variant="tab === 'pending' ? 'filled' : 'outlined'" @click="open(row)" />
+        <mc-button :label="canReview(row) ? 'Review' : 'View'" :variant="canReview(row) ? 'filled' : 'outlined'" @click="open(row)" />
       </article>
     </template>
     <dialog ref="dialog" aria-labelledby="review-title" @cancel.prevent="close" @close="active = null">
@@ -71,7 +71,7 @@
             {{ active.decisions[key].approvedBy }} {{ active.decisions[key].comment }}
           </p>
         </div>
-        <footer v-if="active.trayStatus === 'pending' && active.actionable && active.currentRole === role">
+        <footer v-if="canReview(active)">
           <mc-notification v-if="decisionError" appearance="error" role="alert" :body="decisionError" />
           <label>Comment (required for return)
             <textarea v-model="comment" rows="2" :disabled="saving" />
@@ -102,7 +102,7 @@ const route = useRoute()
 const labels = { gsc_head: 'GSC Head-1', elt: 'ELT' }
 const role = computed(() => route.params.tray === 'elt' ? 'elt' : 'gsc_head')
 const tabs = { pending: 'Pending', approved: 'Approved', returned: 'Returned' }
-const tab = ref('pending'), sort = ref('age'), rows = ref([])
+const tab = ref('pending'), sort = ref('age'), rows = ref([]), isSuperAdmin = ref(false)
 const loading = ref(false), error = ref(''), notice = ref(''), today = ref(new Date())
 const dialog = ref(), active = ref(null), comment = ref(''), saving = ref(false), decisionError = ref('')
 const greeting = computed(() => {
@@ -119,14 +119,17 @@ const metrics = computed(() => {
   const late = waiting.filter(r => r.days > 7).length
   const approved = groups.value.approved
   return [
-    { label: 'Awaiting your approval', value: waiting.length, note: `${late} waiting more than 7 days`, color: '#d78b00' },
+    { label: isSuperAdmin.value ? 'Awaiting approval' : 'Awaiting your approval', value: waiting.length, note: `${late} waiting more than 7 days`, color: '#d78b00' },
     { label: 'FTEs awaiting decision', value: total(waiting), note: 'Across pending projects', color: '#0073ab' },
     { label: 'Exception FTE in pending cases', value: waiting.some(r => r.exceptionFte == null) ? 'Unavailable' : total(waiting, 'exceptionFte'), note: 'Staying out of GSC', color: '#b42318' },
-    { label: 'Approved by you', value: approved.length, note: `${total(approved)} FTEs`, color: '#167a3e' }
+    { label: isSuperAdmin.value ? 'Approved' : 'Approved by you', value: approved.length, note: `${total(approved)} FTEs`, color: '#167a3e' }
   ]
 })
 const visible = computed(() => [...groups.value[tab.value]].sort((a, b) =>
   sort.value === 'fte' ? b.fte - a.fte : a.since - b.since))
+function canReview(row) {
+  return row.trayStatus === 'pending' && row.actionable && row.currentRole === role.value
+}
 function step(row, key) {
   return row.currentRole === key ? 'current' : row.decisions[key].status || 'waiting'
 }
@@ -149,6 +152,7 @@ async function load() {
     const { data } = await axios.get('/api/approval-cycle/queue/', { params: { scope: role.value } })
     if (id !== requestId) return
     today.value = new Date()
+    isSuperAdmin.value = data.isSuperAdmin === true
     rows.value = data.rows.map(row => {
       const since = Date.parse(row.waitingSince)
       return {

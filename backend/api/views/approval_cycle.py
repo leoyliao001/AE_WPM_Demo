@@ -413,14 +413,14 @@ def _serialize_row(
     }
 
 
-def _tray_status(role, email, progress, my_roles, decisions):
-    if role not in progress["finalOrder"]:
+def _tray_status(role, email, progress, my_roles, decisions, *, admin):
+    if role not in progress["finalOrder"] or (not admin and role not in my_roles):
         return None
-    if role == _current_role(progress) and _is_actionable(progress, my_roles):
+    if role == _current_role(progress) and progress["parallel"][role] in {"pending", "returned"}:
         return "pending"
     decision = decisions[role]
     if (decision["status"] in {"approved", "returned"}
-            and normalize_email(decision["approvedBy"]) == normalize_email(email)):
+            and (admin or normalize_email(decision["approvedBy"]) == normalize_email(email))):
         return decision["status"]
     return None
 
@@ -459,7 +459,7 @@ def list_approval_queue(request):
     if scope not in {"mine", "all", "bpm", *FINAL_ROLES}:
         return Response({"error": "Invalid approval scope."}, status=status.HTTP_400_BAD_REQUEST)
     admin = is_super_admin(email)
-    if scope == "all" and not is_super_admin(email):
+    if scope == "all" and not admin:
         return Response({"error": "Super Admin access is required to view all approval history."}, status=status.HTTP_403_FORBIDDEN)
 
     from api.views.stakeholder_registration import _migration_team_people
@@ -505,7 +505,7 @@ def list_approval_queue(request):
             continue
 
         if scope in FINAL_ROLES:
-            tray_status = _tray_status(scope, email, progress, my_roles, decisions)
+            tray_status = _tray_status(scope, email, progress, my_roles, decisions, admin=admin)
             if not tray_status:
                 continue
         row = _serialize_row(submission, workflow, progress, my_roles, approval_rows, email,
@@ -526,7 +526,7 @@ def list_approval_queue(request):
         rows.extend(list_fpo_catalogue_requests(email, scope))
         rows.extend(list_gsc_site_requests(email, scope))
 
-    return Response({"email": email, "scope": scope, "count": len(rows), "rows": rows})
+    return Response({"email": email, "scope": scope, "isSuperAdmin": admin, "count": len(rows), "rows": rows})
 
 
 def _approval_file(upload, *, manual=False):

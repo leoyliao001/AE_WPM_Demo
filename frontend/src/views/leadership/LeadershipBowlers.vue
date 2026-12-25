@@ -1,7 +1,10 @@
 <template>
   <header class="leadership-section-heading bowler-heading">
     <div><h2>WPM Bowler Dashboard</h2><p>Monthly planned and actual KPIs by product, region, area and project.</p></div>
-    <button type="button" class="leadership-button" @click="reset">Reset filters</button>
+    <div class="leadership-heading-actions">
+      <button ref="rulesTrigger" type="button" class="leadership-button" aria-haspopup="dialog" @click="rulesDialog.showModal()">ⓘ Calculation rules</button>
+      <button type="button" class="leadership-button" @click="reset">Reset filters</button>
+    </div>
   </header>
 
   <div class="leadership-panel leadership-filters">
@@ -27,12 +30,9 @@
 
   <div class="leadership-panel bowler-panel">
     <div class="leadership-legend">
-      <span class="status-pill good">On Track · Actual ≥ Planned</span>
-      <span class="status-pill bad">Delayed · Actual &lt; Planned</span>
-      <small aria-live="polite">Reporting through {{ months[filters.month] }} {{ filters.year }}. Monthly actuals, RAG and YTD stop at the reporting month. Full Year includes all 12 months.</small>
-      <small>Onboarding counts each Execution position as 1 FTE in its Planned DOJ and Actual DOJ months independently. Blank dates are excluded.</small>
-      <small>HyperCare Exit counts each cohort’s Execution FTEs in the Planned End and Actual months of Gantt › Monitor &amp; Control › Baseline &amp; KPIs › Hypercare performance closed.</small>
-      <small>Area PID Deletion counts 1 FTE per Resources Area row with both Area PID and Area APMM ID in its Release Date month. All months are shown; YTD ends at the reporting month. The RAG filter applies to Onboarding.</small>
+      <span class="status-pill good">On Track</span>
+      <span class="status-pill bad">Delayed</span>
+      <small aria-live="polite">Reporting through {{ months[filters.month] }} {{ filters.year }}</small>
     </div>
     <div v-if="loadError" class="leadership-feedback" role="alert">
       {{ loadError }} <button type="button" class="leadership-button" @click="retry++">Retry</button>
@@ -71,6 +71,37 @@
       </table>
     </div>
   </div>
+
+  <dialog ref="rulesDialog" class="leadership-panel calculation-dialog" aria-labelledby="bowler-rules-title"
+          @close="rulesTrigger?.focus()"
+          @keydown.esc.prevent="$event.currentTarget.close()">
+    <div class="leadership-panel-heading">
+      <h3 id="bowler-rules-title">Bowlers calculation rules</h3>
+      <form method="dialog"><button class="leadership-button" autofocus>Close</button></form>
+    </div>
+    <div class="calculation-rules">
+      <h4>KPI sources and counting</h4>
+      <dl>
+        <dt>Onboarding</dt>
+        <dd>Each Resources Execution position counts as 1 FTE in its Planned DOJ month and independently as 1 FTE in its Actual DOJ month. Planned DOJ comes from the saved Gantt Planned End for HR/TAA mobilization for that cohort. Actual DOJ comes from the Execution row. A missing or invalid date does not count for that metric.</dd>
+        <dt>HyperCare Exit</dt>
+        <dd>All Execution positions in a cohort count in the saved Planned End month of Gantt › Monitor &amp; Control › Baseline &amp; KPIs › Hypercare performance closed. They count independently in the Actual month, when the last KPI closes after setup submission. Missing dates do not count.</dd>
+        <dt>Area PID Deletion</dt>
+        <dd>Each saved Resources Area row counts as 1 FTE in its Release Date month only if the date is valid and both Area PID and Area APMM ID are filled. Region, Area and Country are not required.</dd>
+      </dl>
+      <h4>Reporting month, totals and RAG</h4>
+      <dl>
+        <dt>Reporting month</dt>
+        <dd>Highlights the selected month. Later monthly Actual values are hidden, but Planned and Deletion remain visible. YTD sums January through the reporting month. Full Year sums all 12 months, including later saved Actuals.</dd>
+        <dt>Monthly cell colours</dt>
+        <dd>For Onboarding and HyperCare Exit Actual cells with a nonzero plan through the reporting month: green (On Track) means Actual is at least Planned; red (Delayed) means Actual is below Planned. Months without a plan and later months have no RAG colour.</dd>
+        <dt>RAG status filter</dt>
+        <dd>Compares each cohort's YTD Onboarding Actual and Planned using the same thresholds. Cohorts with no YTD Onboarding plan are excluded when a status is selected. All KPI totals then reflect only the matching cohorts.</dd>
+        <dt>Roll-up</dt>
+        <dd>Cohort values are summed up through Project, Area, Region and Product. Rows without a cohort use Unassigned cohort. Projects with multiple products or areas are grouped once under Multiple products or Multiple areas, rather than counted more than once.</dd>
+      </dl>
+    </div>
+  </dialog>
 </template>
 
 <script setup>
@@ -99,6 +130,8 @@ const projects = ref([])
 const loading = ref(true)
 const loadError = ref('')
 const retry = ref(0)
+const rulesDialog = ref(null)
+const rulesTrigger = ref(null)
 const products = [...new Set(functions.flatMap(getProductsForFunction))].sort((a, b) => a.localeCompare(b))
 const allAreas = [...new Set(regions.flatMap(getAreasForRegion))].sort((a, b) => a.localeCompare(b))
 const areas = computed(() => filters.region ? getAreasForRegion(filters.region) : allAreas)

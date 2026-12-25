@@ -1,10 +1,9 @@
 <template>
   <PageShell :title="title" :show-header="false" back-link-to-topbar full-width
     :back-to="report ? '/migration-dashboard' : '/'" :back-label="report ? 'Back to Dashboard' : 'Back to Welcome'">
-    <div class="leadership-dashboard">
+    <div class="leadership-dashboard" :class="{ 'leadership-dashboard--report': report }">
       <header class="leadership-hero">
-        <router-link v-if="report" class="dashboard-return" aria-current-value="false" to="/migration-dashboard">&larr; Migration Dashboard</router-link>
-        <p v-else>WPM PULSE / LEADERSHIP HUB</p>
+        <p v-if="!report">WPM PULSE / LEADERSHIP HUB</p>
         <h1>{{ report?.label || title }}</h1>
         <div v-if="isApprovals">Review pending business cases and past decisions.</div>
         <div v-else-if="!report">Track portfolio delivery and check project health.</div>

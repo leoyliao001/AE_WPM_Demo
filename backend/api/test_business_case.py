@@ -1285,3 +1285,83 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(saved.data["row"]["projectApproval"]["filled"], 98)
         self.assertEqual(self.approval_action("update", numbers=numbers, rtm="RTM-1",
                                               version=sent.data["row"]["projectApproval"]["version"]).status_code, 409)
+
+
+class FinalApprovalTrayVisibilityTests(TestCase):
+    client_class = APIClient
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.reviewer = "reviewer@example.com"
+        cls.other = "other@example.com"
+        cls.admin = "admin@example.com"
+        for product, elt, head in (
+            ("Documentation", cls.reviewer, cls.other),
+            ("Booking", cls.other, cls.reviewer),
+        ):
+            ApprovalInput.objects.create(activity_function="Ocean", product=product, elt=elt, gsc_head=head)
+        ProjectAttributesAccess.objects.create(email=cls.reviewer, approval_workflow=True)
+        ProjectAttributesAccess.objects.create(email=cls.admin, is_super_admin=True)
+
+    def add_review(self, request_id, product, first, **decisions):
+        MigrationIntakeSubmission.objects.create(
+            migration_request_id=request_id, project_name=request_id, requestor=self.reviewer,
+            function_name="Ocean", products=[product], fte_number="10",
+            business_case_submission_date=timezone.now(),
+        )
+        ApprovalWorkflow.objects.create(
+            migration_request_id=request_id, bpm_status="approved",
+            project_approval={"first": first} if first else {}, **decisions,
+        )
+
+    def queue(self, scope, **params):
+        response = self.client.get("/api/approval-cycle/queue/", {"scope": scope, **params})
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data
+
+    def test_regular_reviewer_only_sees_projects_assigned_for_that_tray_role(self):
+        self.add_review("MY-ELT", "Documentation", "elt")
+        self.add_review("MY-HEAD", "Booking", "gsc_head")
+        self.add_review("OTHER-ELT", "Booking", "elt")
+        self.add_review("OTHER-HEAD", "Documentation", "gsc_head")
+        self.add_review("ELT-REASSIGNED", "Booking", "elt",
+                        elt_status="approved", elt_approved_by=self.reviewer)
+        self.add_review("HEAD-REASSIGNED", "Documentation", "elt",
+                        gsc_head_status="returned", gsc_head_approved_by=self.reviewer)
+        self.client.credentials(HTTP_X_USER_EMAIL=self.reviewer)
+
+        for role, allowed, excluded, other_role_project in (
+            ("elt", "MY-ELT", "ELT-REASSIGNED", "HEAD-REASSIGNED"),
+            ("gsc_head", "MY-HEAD", "HEAD-REASSIGNED", "ELT-REASSIGNED"),
+        ):
+            with self.subTest(role=role):
+                queue = self.queue(role)
+                self.assertFalse(queue["isSuperAdmin"])
+                self.assertEqual({(row["migration_request_id"], row["trayStatus"]) for row in queue["rows"]},
+                                 {(allowed, "pending"), (other_role_project, "pending")})
+                self.assertEqual(self.queue(role, migration_request_id=excluded)["rows"], [])
+
+    def test_super_admin_sees_other_reviewers_projects_without_decision_rights(self):
+        self.client.credentials(HTTP_X_USER_EMAIL=self.admin)
+        for role, other_role in (("elt", "gsc_head"), ("gsc_head", "elt")):
+            self.add_review(f"{role}-pending", "Documentation", role)
+            self.add_review(f"{role}-approved", "Booking", role,
+                            **{f"{role}_status": "approved", f"{role}_approved_by": self.other})
+            self.add_review(f"{role}-returned", "Booking", other_role,
+                            **{f"{role}_status": "returned", f"{role}_approved_by": self.other})
+        self.add_review("NOT-ROUTED", "Documentation", None)
+
+        for role, other_role in (("elt", "gsc_head"), ("gsc_head", "elt")):
+            with self.subTest(role=role):
+                queue = self.queue(role)
+                self.assertTrue(queue["isSuperAdmin"])
+                self.assertEqual({(row["migration_request_id"], row["trayStatus"]) for row in queue["rows"]}, {
+                    (f"{role}-pending", "pending"), (f"{role}-approved", "approved"),
+                    (f"{role}-returned", "returned"), (f"{other_role}-approved", "pending"),
+                    (f"{other_role}-returned", "pending"),
+                })
+                self.assertTrue(all(not row["actionable"] for row in queue["rows"]))
+                response = self.client.post("/api/approval-cycle/decision/", {
+                    "migration_request_id": f"{role}-pending", "role": role, "action": "approved",
+                }, format="json")
+                self.assertEqual(response.status_code, 403)

@@ -11,6 +11,12 @@ active. Navigate or refresh in that tab when safe to do so. Do not open a
 duplicate tab or window for testing or post-deployment verification. If the
 tab is not shared, ask the user to share it.
 
+## Back navigation
+
+Show the page-level Back button only in the global top bar. Use
+`PageShell` with `back-link-to-topbar` or `useTopbarBackLink` for custom shells.
+Do not duplicate the Back button in content headers or report heroes.
+
 ## Updating the Dev Record
 
 Use the **Dev Record** worksheet in
@@ -305,10 +311,14 @@ comments, returns, rejections and the separate final review, do not require
 this session. The workflow version check still applies to project-side saves.
 
 The standalone personal review trays are `/approval-cycle/gsc-head-1` and
-`/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Only the current
-assigned reviewer can act. The next review starts after the first approval.
-Returns require a comment and reopen the previous stage. Manual approvals
-do not enter either tray. On Welcome, Leadership Hub links to Migration Dashboard
+`/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Regular users see
+only projects assigned to them for that tray's role, including when viewing
+their own past decisions. Super Admins see all pending, approved and returned
+projects in each tray, regardless of the assigned reviewer. Only the current
+assigned reviewer can act; Super Admin visibility does not grant decision rights.
+The next review starts after the first approval. Returns require a comment and
+reopen the previous stage. Manual approvals do not enter either tray.
+On Welcome, Leadership Hub links to Migration Dashboard
 for the three reports and [Approvals](/approvals) for the ELT Approval and
 GSC Head-1 Approval cards. Both approval pages link back to Approvals.
 
@@ -890,7 +900,7 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 | **User Name List** | http://localhost:3002/user-name-list | Select **Add** beside Search to enter a new name and email without searching first. Select **Save** to persist the record. |
 | **Future Service Model** | http://localhost:3002/future-service-model | Cost, capability, and country-level analytics for GSC transition planning — includes expandable process and country task tables |
 | **Migration Intake** | http://localhost:3002/migration-intake | Submit a new migration request and capture intake details |
-| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Bowlers reports saved onboarding totals. Project Health Status counts each visible project in one phase. Plan requires KPI definitions. Monitor & Control requires saved results for every KPI week (including Hypercare extensions) and full Safety & Resilience sign-off before Close & Realise Value. Safety sign-off does not block Initiate. Once Lessons Learnt is submitted and Decisions & Agreements is confirmed, the project stays in phase 5 with a Completed tag in Current Phase. Health ratings are not yet reported; Executive Overview is coming soon |
+| **Migration Dashboard** | http://localhost:3002/migration-dashboard | Bowlers reports saved onboarding totals. Project Health Status counts every platform project in one phase. Plan requires KPI definitions. Monitor & Control requires saved results for every KPI week (including Hypercare extensions) and full Safety & Resilience sign-off before Close & Realise Value. Safety sign-off does not block Initiate. Once Lessons Learnt is submitted and Decisions & Agreements is confirmed, the project stays in phase 5 and its Health shows Completed. Executive Overview is coming soon |
 | **L&D Dashboard** | http://localhost:3002/ld-dashboard | Learning, scoping tasks, and training timeline by project |
 | **Project Dashboard** | http://localhost:3002/project-dashboard | Individual project opportunity assessment and milestone hub |
 | **Milestone detail** | http://localhost:3002/project-dashboard/:section | Drill-down for a specific milestone (e.g. `gantt`, `approvals`, `business-case`, `cost`, `training`) |
@@ -905,9 +915,13 @@ Bowlers reuses the Intake Form's Product and Region/Area options and drills down
 
 **Area PID** has one **Deletion** row: each saved Resources Area row with nonblank Area PID and Area APMM ID counts as 1 FTE in its valid Release Date month. Region, Area and Country are not required. Rows without a cohort are shown as Unassigned cohort. Projects with multiple legacy products or areas are counted once under Multiple products or Multiple areas rather than duplicated.
 
-The table header stays visible while scrolling. Reporting month highlights the selected column and limits YTD, monthly Actuals and status colors. Later Planned and Deletion values remain visible in muted text. Full Year always totals all twelve months. The RAG filter applies to Onboarding. Region narrows Area options, and selecting an Area first selects its unique Region. All regions clears both filters.
+The table header stays visible while scrolling. Open **Calculation rules** in the Bowlers heading for KPI sources, counting, totals and RAG rules. Reporting month highlights the selected column and limits YTD, monthly Actuals and status colors. Later Planned and Deletion values remain visible in muted text. Full Year always totals all twelve months. The RAG filter evaluates Onboarding YTD by cohort. Region narrows Area options, and selecting an Area first selects its unique Region. All regions clears both filters.
 
-On Project Health Status, open **How phases are calculated** beside **WPM Lifecycle Phase Distribution** to see the five stage requirements and percentage formula. The Area filter follows the selected Region and clears an Area that does not belong to the new Region.
+On Project Health Status, open **Calculation rules** in the report heading for the five lifecycle requirements, the phase percentage formula, the RAG thresholds, and guidance on the timeline and risk details. The Area filter follows the selected Region and clears an Area that does not belong to the new Region.
+
+**Project Health Overview** lists every platform project that matches the top filters, sorted Delayed → At Risk → On Track → Completed → Not Planned. The Jan–Dec timeline uses the current year by default; switch **Timeline year** when Gantt plans extend to other years. A single project bar spans the earliest Gantt stage Planned Start through the latest Planned End, clipped to the selected year. The five equal segments show stage order and health, not individual stage dates. A diamond identifies the Current Phase. Projects without planned dates have no bar.
+
+The Health column and RAG tiles use the Current Phase status unless the project is Completed. A stage is Completed when every Gantt item is complete, Delayed after its Planned End, At Risk with 7 days or fewer left (`WPM_HEALTH_AT_RISK_DAYS`), On Track with more time left, and Not Planned without a Planned End. Click the **Health** badge to open all stages in the right sidebar (Current Phase first), or a timeline segment for one stage. Expand a stage to see Gantt items grouped by artefact, milestone and cohort (or Project level), with planned dates, actual completion if recorded, and the schedule reason. Select **Open risks only** to hide other items. For a local Vite demo, append `&healthDemo=1` to `/migration-dashboard?report=health`; the sample projects do not call the Health API or write to the database.
 
 #### Scope Statement workspace
 

@@ -1,7 +1,43 @@
 <template>
   <header class="leadership-section-heading health-section">
     <div><h2>WPM Project Health Status Dashboard</h2><p>Project portfolio based on submitted Migration Intake records.</p></div>
+    <button ref="rulesTrigger" type="button" class="leadership-button" aria-haspopup="dialog" @click="healthHelpDialog.showModal()">ⓘ Calculation rules</button>
   </header>
+  <dialog ref="healthHelpDialog" class="leadership-panel calculation-dialog" aria-labelledby="health-rules-title"
+          @close="rulesTrigger?.focus()"
+          @keydown.esc.prevent="$event.currentTarget.close()">
+    <div class="leadership-panel-heading">
+      <h3 id="health-rules-title">Project Health Status calculation rules</h3>
+      <form method="dialog"><button class="leadership-button" autofocus>Close</button></form>
+    </div>
+    <div class="calculation-rules">
+      <h4>Current Phase and lifecycle distribution</h4>
+      <p>Each project counts once, in the first phase whose requirements have not been met. Phases are determined from saved project records, not target dates.</p>
+      <dl>
+        <template v-for="stage in lifecycleStages" :key="stage.key">
+          <dt>{{ stage.label }}</dt>
+          <dd>{{ stage.rule }}</dd>
+        </template>
+      </dl>
+      <p><strong>Phase share:</strong> Projects in the phase ÷ all projects matching the filters × 100, rounded to the nearest whole percent. With no matching projects, all phases show 0%. Completed projects remain in phase 5.</p>
+
+      <h4>Stage health (RAG)</h4>
+      <p>A stage uses the earliest Planned Start and latest Planned End from its Gantt milestones and cohorts. Health uses today's date and the stage's Planned End; changing the timeline year does not change the status.</p>
+      <dl>
+        <dt>Completed (dark grey)</dt><dd>All of the stage's Gantt items are complete. This takes precedence over the planned date.</dd>
+        <dt>Delayed (red)</dt><dd>The stage is incomplete and today is after Planned End.</dd>
+        <dt>At Risk (amber)</dt><dd>The stage is incomplete and Planned End is today or within the next {{ atRiskDays }} calendar days.</dd>
+        <dt>On Track (green)</dt><dd>The stage is incomplete and has more than {{ atRiskDays }} calendar days until Planned End.</dd>
+        <dt>Not Planned (light grey)</dt><dd>The stage is incomplete and has no Planned End.</dd>
+      </dl>
+      <p><strong>Project Health:</strong> The Health column uses the Current Phase's status, unless the project is Completed. The top tiles count projects and sum their FTE by that status after filtering. The Overview is sorted Delayed, At Risk, On Track, Completed, then Not Planned.</p>
+
+      <h4>Timeline and risk details</h4>
+      <p>The bar spans the earliest start to the latest end across all five stages. It is clipped to the selected year; its five equal segments show phase order and status, not actual stage durations. The diamond identifies the Current Phase.</p>
+      <p>Click the Health badge to see all stages, or a bar segment to see one stage. Each Artefact, Milestone or Cohort item is assessed against its own dates, so it can be delayed even when the stage is On Track. Open risks only shows incomplete items that are At Risk or Delayed.</p>
+    </div>
+  </dialog>
+  <p v-if="demoMode" class="demo-notice">Demo data only · These projects are not saved.</p>
 
   <div class="leadership-panel leadership-filters health-filters">
     <div v-for="[key, label] in fields" :key="key" class="health-filter">
@@ -25,19 +61,15 @@
         <span class="status-pill">All Projects</span>
         <strong>{{ filtered.length }}</strong><small>Projects · {{ totalFte }} FTE</small>
       </article>
-      <article v-for="label in ['On Track', 'At Risk', 'Delayed']" :key="label" class="leadership-panel health-tile">
-        <span class="status-pill">{{ label }}</span><strong aria-hidden="true">&mdash;</strong><small>Not assessed</small>
+      <article v-for="tile in healthTiles" :key="tile.key" class="leadership-panel health-tile">
+        <span class="health-pill" :class="tile.key">{{ tile.label }}</span>
+        <strong>{{ tile.count }}</strong><small>Projects · {{ tile.fte }} FTE</small>
       </article>
     </div>
 
     <section class="leadership-panel health-section health-lifecycle" aria-labelledby="health-lifecycle-title">
       <div class="health-lifecycle-heading">
         <h3 id="health-lifecycle-title">WPM Lifecycle Phase Distribution</h3>
-        <button type="button" class="leadership-button health-lifecycle-help" aria-haspopup="dialog"
-                @click="openLifecycleHelp">
-          <mc-icon icon="mi-info-circle" size="16" aria-hidden="true" />
-          <span>How phases are calculated</span>
-        </button>
       </div>
       <div class="health-phases">
         <article v-for="stage in stageDistribution" :key="stage.key" class="health-phase">
@@ -52,71 +84,149 @@
           </div>
         </article>
       </div>
-      <dialog ref="lifecycleDialog" class="leadership-panel action-dialog health-lifecycle-dialog" aria-labelledby="health-lifecycle-help-title">
-        <div class="leadership-panel-heading">
-          <h3 id="health-lifecycle-help-title">How phases are calculated</h3>
-          <form method="dialog"><button class="leadership-button" autofocus>Close</button></form>
-        </div>
-        <div class="health-lifecycle-rules">
-          <p>Each project counts once. The system checks the stages in order using saved project records and reports the first stage whose requirements are not yet met. Target dates do not advance a project, and the distribution counts projects, not FTE.</p>
-          <dl>
-            <template v-for="stage in lifecycleStages" :key="stage.key">
-              <dt>{{ stage.label }}</dt>
-              <dd>{{ stage.rule }}</dd>
-            </template>
-          </dl>
-          <p><strong>Percentage:</strong> Projects in the phase ÷ all projects matching the current filters × 100, rounded to the nearest whole percent. With no matching projects, every phase shows 0%. Completed projects are still counted in phase 5.</p>
-        </div>
-      </dialog>
     </section>
 
-    <section class="leadership-panel health-overview">
-      <div class="leadership-panel-heading">
-        <h3>{{ showAll ? 'All Projects | Project Health Details' : 'Project Health Overview' }}</h3>
-        <button v-if="filtered.length > 5" type="button" class="leadership-button" @click="showAll = !showAll">
-          {{ showAll ? 'Back to overview' : 'View all projects' }}
-        </button>
+    <section class="health-overview" aria-labelledby="health-overview-title">
+      <div class="health-overview__heading">
+        <h3 id="health-overview-title" class="health-overview__title">
+          PROJECT HEALTH OVERVIEW (Sorted by criticality)
+        </h3>
+        <label v-if="timelineYears.length > 1" class="health-overview__year">
+          Timeline year
+          <select v-model="timelineYear">
+            <option v-for="year in timelineYears" :key="year" :value="year">{{ year }}</option>
+          </select>
+        </label>
       </div>
-      <div class="leadership-scroll" tabindex="0" role="region" aria-label="Project health and target dates table">
-        <table class="leadership-table health-table">
+      <div class="health-overview__scroll" tabindex="0" role="region" aria-label="Project stage health table">
+        <table class="health-overview__table">
+          <colgroup>
+            <col style="width: 110px"><col style="width: 110px"><col style="width: 70px"><col style="width: 100px">
+            <col style="width: 200px"><col style="width: 120px"><col style="width: 55px"><col style="width: 95px">
+            <col v-for="month in timelineMonths" :key="month" style="width: 62px">
+          </colgroup>
           <thead><tr>
-            <th v-for="label in ['Program', 'Product', 'Region', 'Area', 'Project Name', 'Current Phase', 'FTE', 'Health', 'Target Start', 'Target End']"
+            <th v-for="label in ['Program', 'Product', 'Region', 'Area', 'Project Name', 'Current Phase', 'FTE', 'Health']"
                 :key="label" scope="col">{{ label }}</th>
+            <th v-for="month in timelineMonths" :key="month" scope="col" class="health-timeline__month">{{ month }}</th>
           </tr></thead>
           <tbody>
-            <tr v-for="project in displayed" :key="project.id">
-              <td>{{ project.program }}</td><td>{{ project.products.join(', ') || '—' }}</td>
-              <td>{{ project.region || '—' }}</td><td>{{ project.areas.join(', ') || '—' }}</td>
-              <th scope="row">{{ project.project }}</th>
-              <td>
-                {{ stageLabels[project.lifecycleStage] || '—' }}
-                <mc-tag v-if="project.lifecycleCompleted" appearance="success-weak" fit="small" label="Completed" />
-              </td>
+            <tr v-for="{ project, range, band } in timelineRows" :key="project.id">
+              <td :title="project.program">{{ project.program }}</td>
+              <td :title="project.products.join(', ')">{{ project.products.join(', ') || '—' }}</td>
+              <td>{{ project.region || '—' }}</td>
+              <td :title="project.areas.join(', ')">{{ project.areas.join(', ') || '—' }}</td>
+              <th scope="row" :title="project.project">{{ project.project }}</th>
+              <td :title="stageLabels[project.lifecycleStage]">{{ stageLabels[project.lifecycleStage] || '—' }}</td>
               <td>{{ project.fte }}</td>
-              <td><span class="status-pill">Not assessed</span></td>
-              <td>{{ project.targetStartDate || '—' }}</td><td>{{ project.targetEndDate || '—' }}</td>
+              <td>
+                <button type="button" class="health-pill" :class="project.health"
+                        :aria-label="`${project.project}: ${healthLabels[project.health]}. Show project health details`"
+                        aria-haspopup="dialog"
+                        @click="openSidebar(project)">{{ healthLabels[project.health] }}</button>
+              </td>
+              <td :colspan="timelineMonths.length" class="health-timeline">
+                <div v-if="band" class="health-timeline__plot">
+                  <div class="health-timeline__band" :style="{ left: `${band.left}%`, width: `${band.width}%` }">
+                    <button v-for="stage in project.stages" :key="stage.id" type="button" class="health-timeline__segment"
+                            :class="[stage.health, { 'current-phase-marker': !project.lifecycleCompleted && project.lifecycleStage === stage.id }]"
+                            :title="stageBarLabel(stage)"
+                            :aria-label="`${project.project}: ${stageBarLabel(stage)}. Show details`"
+                            aria-haspopup="dialog"
+                            @click="openSidebar(project, stage.id)">
+                      <span class="health-timeline__label">{{ stageBarNames[stage.id] }}</span>
+                      <span class="health-timeline__label--compact">{{ compactStageNames[stage.id] }}</span>
+                      <span class="health-timeline__label--initials">{{ stageInitials[stage.id] }}</span>
+                    </button>
+                  </div>
+                </div>
+                <span v-else class="health-timeline__empty">
+                  {{ range ? `Outside project plan in ${timelineYear}` : 'No Gantt plan' }}
+                </span>
+              </td>
             </tr>
-            <tr v-if="!displayed.length"><td colspan="10" class="leadership-empty">No projects match these filters.</td></tr>
+            <tr v-if="!timelineRows.length"><td :colspan="8 + timelineMonths.length" class="leadership-empty">No projects match these filters.</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="leadership-feedback">Health ratings and intervention priorities are not yet reported here.</p>
     </section>
+
+    <Teleport to="body">
+      <dialog v-if="sidebar" ref="sidebarEl" class="health-sidebar" aria-labelledby="health-sidebar-title"
+              @close="sidebar = null" @click.self="$event.currentTarget.close()" @keydown.esc.prevent="$event.currentTarget.close()">
+        <header class="health-sidebar__header">
+          <div>
+            <h3 id="health-sidebar-title">{{ sidebar.project.project }}</h3>
+            <p>Current Phase: {{ stageLabels[sidebar.project.lifecycleStage] }}</p>
+            <p>Project Health: <span class="health-pill" :class="sidebar.project.health">{{ healthLabels[sidebar.project.health] }}</span></p>
+            <p v-if="demoMode">Demo project · Not saved</p>
+          </div>
+          <form method="dialog"><button class="leadership-button" autofocus>Close</button></form>
+        </header>
+        <div class="health-sidebar__body">
+          <div class="health-sidebar__summary">
+            <span class="health-pill delayed">{{ sidebarCounts.delayed }} Delayed</span>
+            <span class="health-pill at_risk">{{ sidebarCounts.at_risk }} At Risk</span>
+            <span>{{ sidebarCounts.completed }} of {{ sidebarCounts.total }} items completed</span>
+            <label><input v-model="issuesOnly" type="checkbox"> Open risks only</label>
+          </div>
+          <details v-for="stage in sidebarStages" :key="stage.id" class="health-sidebar__stage" :open="stage.expanded">
+            <summary class="health-sidebar__stage-head">
+              <h4>{{ stageLabels[stage.id] }}</h4>
+              <small>{{ stage.counts.delayed + stage.counts.at_risk }} open · {{ stage.counts.completed }}/{{ stage.counts.total }} complete</small>
+              <span class="health-pill" :class="stage.health">{{ healthLabels[stage.health] }}</span>
+            </summary>
+            <p v-if="isIssue(stage.health)" class="health-sidebar__reason">{{ issueReason(stage) }}</p>
+            <dl class="health-sidebar__dates">
+              <div><dt>Planned Start</dt><dd>{{ formatDate(stage.plannedStart) }}</dd></div>
+              <div><dt>Planned End</dt><dd>{{ formatDate(stage.plannedEnd) }}</dd></div>
+              <div><dt>Latest Actual Completion</dt><dd>{{ stage.actualEnd ? formatDate(stage.actualEnd) : 'Not recorded' }}</dd></div>
+            </dl>
+            <div v-for="artefact in stage.artefacts" :key="artefact.id" class="health-sidebar__artefact">
+              <h5><span>Artefact</span> {{ artefact.name }}</h5>
+              <div v-for="milestone in artefact.milestones" :key="milestone.id" class="health-sidebar__milestone">
+                <h6><span>Milestone</span> {{ milestone.name }}</h6>
+                <ul>
+                  <li v-for="issue in milestone.items" :key="issue.cohort">
+                    <div class="health-sidebar__item-head">
+                      <strong><small v-if="issue.cohort">Cohort</small> {{ issue.cohort || 'Project level' }}</strong>
+                      <span class="health-pill" :class="issue.health">{{ healthLabels[issue.health] }}</span>
+                    </div>
+                    <p class="health-sidebar__reason">{{ itemReason(issue) }}</p>
+                    <dl class="health-sidebar__dates">
+                      <div><dt>Planned Start</dt><dd>{{ formatDate(issue.plannedStart) }}</dd></div>
+                      <div><dt>Planned End</dt><dd>{{ formatDate(issue.plannedEnd) }}</dd></div>
+                      <div><dt>Actual Completion</dt><dd>{{ issue.actualEnd ? formatDate(issue.actualEnd) : 'Not recorded' }}</dd></div>
+                    </dl>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <p v-if="!stage.artefacts.length" class="health-sidebar__empty">{{ issuesOnly ? 'No open delayed or at-risk items.' : 'No milestone or cohort rows in Gantt.' }}</p>
+          </details>
+        </div>
+        <footer class="health-sidebar__footer">
+          <router-link v-if="!demoMode" class="leadership-button" :to="`/migration-dashboard/${sidebar.project.id}/gantt`">Open Gantt</router-link>
+          <span v-else>Demo only · No linked Gantt project</span>
+        </footer>
+      </dialog>
+    </Teleport>
   </template>
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-icon'
 import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
-import '@maersk-global/mds-components-core/mc-tag'
 import { functions, getProductsForFunction } from '../../data/functionProductMapping.js'
 import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
+import { buildHealthTimeline, projectTimelineRange } from '../../utils/healthTimeline.js'
 
 const props = defineProps({ active: Boolean })
+const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get('healthDemo') === '1'
 // mc-select cannot represent an empty-string selection, so "All" uses a sentinel value.
 const ALL = '__all__'
 const roleFields = [['gpl', 'GPL'], ['gscLead', 'GSC Lead'], ['wpmFocal', 'WPM Focal'], ['manager', 'Migration Manager']]
@@ -131,8 +241,14 @@ const projects = ref([])
 const loading = ref(true)
 const loadError = ref('')
 const retry = ref(0)
-const showAll = ref(false)
-const lifecycleDialog = ref(null)
+const atRiskDays = ref(7)
+const currentYear = new Date().getFullYear()
+const timelineYear = ref(currentYear)
+const sidebar = ref(null)
+const issuesOnly = ref(false)
+const sidebarEl = ref(null)
+const healthHelpDialog = ref(null)
+const rulesTrigger = ref(null)
 const areas = computed(() => filters.region ? getAreasForRegion(filters.region) : allAreas)
 const allAreasLabel = computed(() => filters.region ? `All areas in ${filters.region}` : 'All areas')
 
@@ -181,23 +297,118 @@ const stageDistribution = computed(() => lifecycleStages.map(stage => {
   const count = filtered.value.filter(project => project.lifecycleStage === stage.key).length
   return { ...stage, count, percent: filtered.value.length ? Math.round(count / filtered.value.length * 100) : 0 }
 }))
-const displayed = computed(() => showAll.value ? filtered.value : filtered.value.slice(0, 5))
+const healthLabels = {
+  delayed: 'Delayed', at_risk: 'At Risk', on_track: 'On Track', completed: 'Completed', not_planned: 'Not Planned',
+}
+const healthRank = Object.fromEntries(Object.keys(healthLabels).map((key, index) => [key, index]))
+const healthTiles = computed(() => ['on_track', 'at_risk', 'delayed'].map(key => {
+  const matches = filtered.value.filter(project => project.health === key)
+  return { key, label: healthLabels[key], count: matches.length, fte: matches.reduce((sum, project) => sum + project.fte, 0) }
+}))
+const sortedProjects = computed(() => [...filtered.value].sort((a, b) =>
+  healthRank[a.health] - healthRank[b.health] || a.project.localeCompare(b.project)))
+const stageBarNames = { ...stageLabels, monitor_control: 'M&C', close_realize_value: 'C&RV' }
+const compactStageNames = { ...stageBarNames, initiate: 'Init.', execute: 'Exec.' }
+const stageInitials = { initiate: 'I', plan: 'P', execute: 'E', monitor_control: 'MC', close_realize_value: 'CR' }
+const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' })
+const timelineMonths = computed(() => Array.from({ length: 12 }, (_, month) =>
+  `${monthFormat.format(new Date(Date.UTC(timelineYear.value, month, 1)))}'${String(timelineYear.value).slice(-2)}`))
+const timelineRanges = computed(() => new Map(projects.value.map(project => [project.id, projectTimelineRange(project.stages)])))
+const timelineYears = computed(() => {
+  const years = new Set([currentYear])
+  for (const range of timelineRanges.value.values()) {
+    if (!range) continue
+    const last = range.end.getUTCFullYear()
+    for (let year = range.start.getUTCFullYear(); year <= last; year++) years.add(year)
+  }
+  return [...years].sort((a, b) => a - b)
+})
+const timelineRows = computed(() => sortedProjects.value.map(project => {
+  const range = timelineRanges.value.get(project.id)
+  return { project, range, band: buildHealthTimeline(range, timelineYear.value) }
+}))
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+const formatDate = value => value ? dateFormat.format(new Date(`${value}T00:00:00Z`)) : '—'
+const stageBarLabel = stage => `${stageLabels[stage.id]}: ${healthLabels[stage.health]} · `
+  + (stage.plannedStart ? `${formatDate(stage.plannedStart)} – ${formatDate(stage.plannedEnd)}` : 'No Gantt dates')
+const isIssue = health => health === 'delayed' || health === 'at_risk'
+const countItems = items => ({
+  total: items.length,
+  delayed: items.filter(item => item.health === 'delayed').length,
+  at_risk: items.filter(item => item.health === 'at_risk').length,
+  completed: items.filter(item => item.health === 'completed').length,
+})
+const sidebarScope = computed(() => {
+  if (!sidebar.value) return []
+  const { project, stageId } = sidebar.value
+  const stages = stageId ? project.stages.filter(stage => stage.id === stageId) : [...project.stages]
+  stages.sort((a, b) => Number(b.id === project.lifecycleStage) - Number(a.id === project.lifecycleStage))
+  return stages
+})
+const sidebarCounts = computed(() => countItems(sidebarScope.value.flatMap(stage => stage.items)))
+const sidebarStages = computed(() => sidebarScope.value.map((stage, index) => {
+  const counts = countItems(stage.items)
+  const items = issuesOnly.value ? stage.items.filter(item => isIssue(item.health)) : stage.items
+  return { ...stage, counts, expanded: index === 0 || counts.delayed + counts.at_risk > 0, artefacts: groupItems(items) }
+}))
 
-function openLifecycleHelp() {
-  lifecycleDialog.value.showModal()
+function issueReason({ daysUntilPlannedEnd: days }) {
+  if (days === 0) return 'Due today and not completed.'
+  const count = Math.abs(days)
+  const duration = `${count} ${count === 1 ? 'day' : 'days'}`
+  return days < 0 ? `${duration} overdue and not completed.` : `Due in ${duration} and not completed.`
+}
+
+function itemReason(item) {
+  if (isIssue(item.health)) return issueReason(item)
+  if (item.health === 'completed') {
+    if (!item.plannedEnd || !item.actualEnd) return 'Marked complete in Gantt.'
+    return item.actualEnd > item.plannedEnd ? 'Completed after Planned End.' : 'Completed by Planned End.'
+  }
+  return item.health === 'not_planned' ? 'No planned dates in Gantt.' : issueReason(item)
+}
+
+function groupItems(items) {
+  const artefacts = new Map()
+  for (const issue of [...items].sort((a, b) => healthRank[a.health] - healthRank[b.health]
+    || a.daysUntilPlannedEnd - b.daysUntilPlannedEnd)) {
+    if (!artefacts.has(issue.artefactId)) {
+      artefacts.set(issue.artefactId, { id: issue.artefactId, name: issue.artefact, milestones: new Map() })
+    }
+    const { milestones } = artefacts.get(issue.artefactId)
+    if (!milestones.has(issue.milestoneId)) {
+      milestones.set(issue.milestoneId, { id: issue.milestoneId, name: issue.milestone, items: [] })
+    }
+    milestones.get(issue.milestoneId).items.push(issue)
+  }
+  return [...artefacts.values()].map(artefact => ({ ...artefact, milestones: [...artefact.milestones.values()] }))
+}
+
+async function openSidebar(project, stageId = '') {
+  issuesOnly.value = false
+  sidebar.value = { project, stageId }
+  await nextTick()
+  sidebarEl.value?.showModal()
 }
 
 watch([() => props.active, retry], async ([active], _, onCleanup) => {
-  if (!active) return
+  if (!active) {
+    sidebar.value = null
+    return
+  }
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   loading.value = true
   loadError.value = ''
   try {
-    const { data } = await axios.get('/api/migration-dashboard/health/', { signal: controller.signal })
+    const data = import.meta.env.DEV && demoMode
+      ? (await import('./healthDemo.js')).buildHealthDemo()
+      : (await axios.get('/api/migration-dashboard/health/', { signal: controller.signal })).data
     if (!Array.isArray(data?.projects)) throw new Error('Invalid project health response')
     if (controller.signal.aborted) return
     projects.value = data.projects
+    if (!timelineYears.value.includes(timelineYear.value)) timelineYear.value = currentYear
+    if (Number.isFinite(data.atRiskDays)) atRiskDays.value = data.atRiskDays
     for (const [key] of fields) {
       if (filters[key] && !options.value[key].some(option => option.value === filters[key])) filters[key] = ''
     }
@@ -213,11 +424,9 @@ function setFilter(key, value) {
   if (filters[key] === value) return
   filters[key] = value
   if (key === 'region' && !areas.value.includes(filters.area)) filters.area = ''
-  showAll.value = false
 }
 
 function reset() {
   Object.assign(filters, defaults)
-  showAll.value = false
 }
 </script>

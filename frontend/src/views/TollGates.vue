@@ -463,8 +463,7 @@ const ARTEFACT_STAGES = [
     items: [
       { label: 'Gantt', source: 'gantt', ganttStage: 'execute' },
       { label: 'Access and enablement requirements', source: 'access_enablement' },
-      { label: 'Knowledge transfer', source: 'knowledge-transfer' },
-      { label: 'Baseline & KPIs', source: 'baseline_kpis' }
+      { label: 'Knowledge transfer', source: 'knowledge-transfer' }
     ]
   },
   {

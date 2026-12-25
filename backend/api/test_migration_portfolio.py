@@ -1,3 +1,4 @@
+from datetime import date
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -16,6 +17,7 @@ from api.models import (
 )
 from api.services.lifecycle_stage import INITIATE_PHASES, project_lifecycle_status
 from api.services.migration_dashboard import build_dashboard_summary, serialize_project_overview
+from api.services.project_stage_health import health_status, project_stage_health
 
 
 class LeadershipHealthTests(TestCase):
@@ -24,7 +26,7 @@ class LeadershipHealthTests(TestCase):
     def test_requires_sign_in(self):
         self.assertEqual(self.client.get(self.url).status_code, 401)
 
-    def test_returns_visible_intake_projects_and_saved_stakeholder_roles(self):
+    def test_returns_all_platform_projects_and_saved_stakeholder_roles(self):
         project = MigrationIntakeSubmission.objects.create(
             migration_request_id="HEALTH-VISIBLE",
             requestor="requestor@example.com",
@@ -69,7 +71,7 @@ class LeadershipHealthTests(TestCase):
         response = self.client.get(self.url, HTTP_X_USER_EMAIL=project.requestor)
         self.assertEqual(response.status_code, 200)
         projects = {row["program"]: row for row in response.json()["projects"]}
-        self.assertEqual(set(projects), {"Shared Program", "Legacy Project"})
+        self.assertEqual(set(projects), {"Shared Program", "Hidden Program", "Legacy Project"})
         self.assertEqual(projects["Legacy Project"]["manager"], [])
         row = projects["Shared Program"]
         self.assertEqual((row["products"], row["region"], row["areas"]), (["Ocean", "Air"], "APA", ["SEA", "NEA"]))
@@ -80,6 +82,60 @@ class LeadershipHealthTests(TestCase):
         self.assertEqual(row["manager"][0]["email"], manager.email)
         self.assertEqual(row["lifecycleStage"], "initiate")
         self.assertIs(row["lifecycleCompleted"], False)
+        self.assertEqual(row["health"], "not_planned")
+        self.assertEqual([stage["id"] for stage in row["stages"]],
+                         ["initiate", "plan", "execute", "monitor_control", "close_realize_value"])
+
+
+class StageHealthTests(TestCase):
+    def test_threshold_boundaries(self):
+        today = date(2026, 12, 26)
+        self.assertEqual(health_status("2027-01-02", False, today), "at_risk")
+        self.assertEqual(health_status("2027-01-03", False, today), "on_track")
+        self.assertEqual(health_status("2026-12-26", False, today), "at_risk")
+        self.assertEqual(health_status("2026-12-25", False, today), "delayed")
+        self.assertEqual(health_status("2026-12-25", True, today), "completed")
+        self.assertEqual(health_status(None, False, today), "not_planned")
+
+    def test_stage_uses_collapsed_planned_end_and_lists_item_issues(self):
+        project = MigrationIntakeSubmission.objects.create(migration_request_id="HEALTH-STAGE", project_name="Stage")
+        plan = lambda start, end: {"plan": {"start": start, "end": end}}
+        ProjectGanttPlan.objects.create(project=project, milestones={"version": 1, "items": {
+            "resources-hr-joined::C1": plan("2026-12-01", "2026-12-31"),
+            "access-enablement-completed": plan("2026-12-01", "2026-12-10"),
+            "kt-gsc-training-scores::C1": plan("2026-12-14", "2026-12-31"),
+            "kt-gsc-training-scores::C2": plan("2027-01-04", "2027-02-28"),
+            "kt-gsc-training-scores::C3": plan("2026-12-01", "2026-12-25"),
+            "kt-area-training-scores::C2": plan("2026-12-01", "2026-12-20"),
+        }})
+        completed_late = {"complete": True, "completedAt": "2026-12-23T09:00:00+08:00"}
+        with patch("api.views.project_gantt._gantt_cohort_configuration", return_value=("cohorts", ["C1", "C2", "C3"])), \
+                patch("api.services.gantt_derived.derived_states", return_value={"kt-area-training-scores::C2": completed_late}):
+            stages = {s["id"]: s for s in project_stage_health(project, date(2026, 12, 26))}
+
+        self.assertEqual(stages["initiate"]["health"], "not_planned")
+        self.assertEqual((stages["plan"]["plannedEnd"], stages["plan"]["health"]), ("2026-12-31", "at_risk"))
+        execute = stages["execute"]
+        # One overdue milestone does not make the stage late while the collapsed end is still ahead.
+        self.assertEqual((execute["plannedStart"], execute["plannedEnd"], execute["health"]),
+                         ("2026-12-01", "2027-02-28", "on_track"))
+        self.assertEqual(execute["actualEnd"], "2026-12-23")
+        issues = [item for item in execute["items"] if item["health"] in ("at_risk", "delayed")]
+        self.assertEqual(
+            [(i["artefactId"], i["milestoneId"], i["cohort"], i["health"], i["daysUntilPlannedEnd"])
+             for i in issues],
+            [("access-enablement", "access-enablement-completed", "", "delayed", -16),
+             ("knowledge-transfer", "kt-gsc-training-scores", "C1", "at_risk", 5),
+             ("knowledge-transfer", "kt-gsc-training-scores", "C3", "delayed", -1)],
+        )
+        issue = issues[1]
+        self.assertEqual((issue["plannedStart"], issue["plannedEnd"], issue["actualEnd"]),
+                         ("2026-12-14", "2026-12-31", None))
+        completed = next(i for i in execute["items"] if i["milestoneId"] == "kt-area-training-scores" and i["cohort"] == "C2")
+        self.assertEqual((completed["health"], completed["plannedEnd"], completed["actualEnd"]),
+                         ("completed", "2026-12-20", "2026-12-23"))
+        on_track = next(i for i in execute["items"] if i["milestoneId"] == "kt-gsc-training-scores" and i["cohort"] == "C2")
+        self.assertEqual(on_track["health"], "on_track")
 
 
 class LifecycleStageTests(TestCase):
