@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from api.models import (
-    BusinessImpactAnalysis, BusinessImpactAnalysisComment, MigrationIntakeSubmission, OpportunityAssessment,
+    BusinessImpactAnalysis, BusinessImpactAnalysisComment, MigrationIntakeSubmission, MigrationTeam, OpportunityAssessment,
     ProjectAttributesAccess, ScopeStatement, ScopeStatementLine, StakeholderRegistration,
 )
 from api.test_page_edit_helpers import PageEditTestMixin
@@ -142,9 +142,18 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         self.assertEqual(self.post("reopen", reason="Update service window").status_code, 403)
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
+        self.assertFalse(self.get()["permissions"]["unlock"])
+        self.assertEqual(self.post("reopen", reason="Update service window").status_code, 403)
+        ProjectAttributesAccess.objects.create(email="superadmin@example.com", is_super_admin=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="superadmin@example.com")
+        self.assertTrue(self.get()["permissions"]["unlock"])
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        self.registry.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.id}"]}
+        self.registry.save(update_fields=["assignments"])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
         self.assertEqual(self.post("reopen", reason="").status_code, 400)
         reopened = self.post("reopen", reason="Update service window")
-        self.assertEqual(reopened.status_code, 200)
+        self.assertEqual(reopened.status_code, 200, reopened.data)
         self.assertEqual(reopened.data["questionnaires"][0]["reviews"], {})
         self.assertEqual(reopened.data["questionnaires"][0]["status"], "draft")
         self.assertEqual(gantt(), (False, False))

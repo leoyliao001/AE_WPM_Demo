@@ -14,7 +14,7 @@
           <div class="bc-actions bc-no-print compact-actions">
             <ProjectEditSessionBar :session="session" inline />
             <mc-button appearance="neutral" variant="outlined" fit="small" label="Save draft" :loading="pending" :disabled="!editable || blocked" @click="persist('save')" />
-            <mc-button appearance="primary" fit="small" label="Complete / submit" :disabled="!record.canSubmit || !editable || blocked || dirty || record.reviewRequired || record.sourceChanged" @click="persist('submit')" />
+            <mc-button appearance="primary" fit="small" label="Complete Artefact" :disabled="!record.canSubmit || !editable || blocked || dirty || record.reviewRequired || record.sourceChanged" @click="persist('submit')" />
             <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="blocked || !leaseCanEdit" @click="showUnlock = !showUnlock" />
             <mc-menu position="bottom-right">
               <mc-button slot="trigger" class="icon-only" appearance="neutral" variant="plain" fit="small" icon="ellipsis-vertical" hiddenlabel label="More actions" title="More actions" />
@@ -48,7 +48,7 @@
       </nav>
       <p v-if="record.locked" class="bc-note">This record is locked. An assigned Migration Manager or Super Admin can unlock it with a reason.</p>
       <p v-else-if="!record.canEdit" class="bc-note">This record is read-only for your role.</p>
-      <p v-if="dirty" class="bc-note bc-no-print">Save / refresh your changes before Complete / submit. The displayed financial result is the last server calculation.</p>
+      <p v-if="dirty" class="bc-note bc-no-print">Save your changes before selecting <strong>Complete Artefact</strong>. The displayed financial result is the last server calculation.</p>
 
       <section class="bc-section" :class="{ 'bc-section--editing': editIntake }" aria-labelledby="bc-overview">
         <div class="bc-section-heading">
@@ -163,7 +163,7 @@
         <p v-if="!record.canSubmit" class="bc-warning">Submission is not currently available. Save / refresh to recheck source data and permissions; resolve the financial errors shown above.</p>
         <div class="bc-toolbar">
           <p v-if="record.locked">Approval: {{ approvalLabel }}</p>
-          <p v-else class="bc-note">Complete / submit starts the existing approval chain. No separate Business Case approval process is created.</p>
+          <p v-else class="bc-note"><strong>Complete Artefact</strong> starts the existing approval chain. No separate Business Case approval process is created.</p>
           <router-link class="bc-no-print" :to="{ name: 'ApprovalCycle', query: { from: 'business-case', project: record.projectId, request: record.migrationRequestId } }">Open existing Approval Cycle ↗</router-link>
         </div>
         <div v-if="record.legacyFile">

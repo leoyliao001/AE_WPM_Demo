@@ -44,6 +44,13 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
             "state": state, "revision": revision, **extra,
         })
 
+    def complete_as_admin(self, state, revision=0):
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        try:
+            return self.save(state, revision=revision, action="lock")
+        finally:
+            self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
+
     def test_first_load_has_unlocked_permissions_without_creating_a_record(self):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
@@ -52,7 +59,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.data["lockedBy"], "")
         self.assertEqual(response.data["unlockHistory"], [])
         self.assertTrue(response.data["permissions"]["edit"])
-        self.assertTrue(response.data["permissions"]["lock"])
+        self.assertFalse(response.data["permissions"]["lock"])
         self.assertFalse(response.data["permissions"]["unlock"])
         self.assertEqual(response.data["migrationManagerEmails"], [])
         self.assertFalse(OpportunityAssessmentScope.objects.exists())
@@ -236,7 +243,8 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         message = saved.data["blockers"][0]["message"]
         for expected in ("Row 1", "Task Description", "Volume must be greater than 0", "Exceptions"):
             self.assertIn(expected, message)
-        rejected = self.save(saved.data["state"], revision=1, action="lock")
+        self.assertEqual(self.save(saved.data["state"], revision=1, action="lock").status_code, 403)
+        rejected = self.complete_as_admin(saved.data["state"], revision=1)
         self.assertEqual(rejected.status_code, 400)
         self.assertEqual(rejected.data["blockers"], saved.data["blockers"])
         scope = OpportunityAssessmentScope.objects.get(project=self.project)
@@ -252,14 +260,14 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         self.assertEqual(saved.status_code, 200, saved.data)
         self.assertEqual(saved.data["state"]["task"][0]["hrs"], "0")
         self.assertEqual(OpportunityAssessment.objects.get().fte_calculation, "")
-        rejected = self.save(saved.data["state"], revision=1, action="lock")
+        rejected = self.complete_as_admin(saved.data["state"], revision=1)
         self.assertEqual(rejected.status_code, 400)
         self.assertIn("Productive hrs / FTE / month must be greater than 0", rejected.data["blockers"][0]["message"])
 
         task["hrs"] = "-1"
         self.assertEqual(self.save(state, revision=1).status_code, 400)
         task["hrs"] = "112.5"
-        locked = self.save(state, revision=1, action="lock")
+        locked = self.complete_as_admin(state, revision=1)
         self.assertEqual(locked.status_code, 200, locked.data)
         self.assertTrue(locked.data["lockedAt"])
         row = OpportunityAssessment.objects.get()
@@ -274,10 +282,10 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         saved = self.save(state)
         self.assertEqual(saved.data["blockers"], [])
         self.assertEqual(phase(), "in_progress")
-        locked = self.save(saved.data["state"], revision=1, action="lock")
+        locked = self.complete_as_admin(saved.data["state"], revision=1)
         self.assertEqual(locked.status_code, 200, locked.data)
         self.assertEqual(phase(), "secured")
-        self.assertEqual(self.save(locked.data["state"], revision=2, action="lock").status_code, 409)
+        self.assertEqual(self.complete_as_admin(locked.data["state"], revision=2).status_code, 409)
         legacy = f"/api/migration-dashboard/projects/{self.project.pk}/opportunity-assessment/"
         row_id = OpportunityAssessment.objects.get().pk
         self.assertEqual(self.edit_post(f"{legacy}data/", {"uniqueData": [{"id": row_id}]}).status_code, 409)
@@ -297,7 +305,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         self.assertEqual(unlocked.data["unlockHistory"][-1]["reason"], "Correction")
 
     def test_catalogue_checks_every_country_group_and_empty_mode_cannot_lock(self):
-        empty = self.save({"mode": "task", "task": [], "cat": None, "seq": 1}, action="lock")
+        empty = self.complete_as_admin({"mode": "task", "task": [], "cat": None, "seq": 1})
         self.assertEqual(empty.status_code, 400)
         self.assertIn("at least one", empty.data["blockers"][0]["message"])
         groups = [
@@ -308,10 +316,35 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         groups[1]["rows"][0]["hrs"] = "0"
         state = {"mode": "cat", "cat": groups[0]["rows"], "catGroups": groups,
                  "activeCatGroup": "g1", "task": [], "seq": 1}
-        response = self.save(state, action="lock")
+        response = self.complete_as_admin(state)
         self.assertEqual(response.status_code, 400)
         self.assertTrue(any("Malaysia - Row 1" in issue["message"] and "Task Description" in issue["message"] for issue in response.data["blockers"]))
         self.assertTrue(any("Malaysia - Row 1" in issue["message"] and "Productive hrs / FTE / month" in issue["message"] for issue in response.data["blockers"]))
+
+    def test_assigned_manager_can_complete_saved_draft_but_cannot_change_it(self):
+        email = "manager@example.com"
+        StakeholderRegistration.objects.create(
+            project=self.project,
+            team_members=[{"id": "manager", "email": email, "fullName": "Manager"}],
+            assignments={"migration_manager": {"personIds": ["manager"]}},
+        )
+        ref = next(index for index, item in enumerate(_catalogue()) if all(item[i] for i in (0, 1, 2, 3, 4, 6)))
+        state = {"cat": None, "task": [self.row(ref)], "seq": 2, "mode": "task"}
+        saved = self.save(state)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.client.credentials(HTTP_X_USER_EMAIL=email)
+        lease_url = f"/api/migration-dashboard/projects/{self.project.pk}/edit-lease/opportunity-assessment/"
+        self.assertTrue(self.client.get(lease_url).data["canEdit"])
+        permissions = self.client.get(self.url).data["permissions"]
+        self.assertTrue(permissions["lock"])
+        self.assertFalse(permissions["edit"])
+        state["task"][0]["desc"] = "Unsaved manager change"
+        self.assertEqual(self.save(state, revision=1).status_code, 403)
+        completed = self.save(state, revision=1, action="lock")
+        self.assertEqual(completed.status_code, 200, completed.data)
+        self.assertEqual(completed.data["lockedBy"], email)
+        self.assertEqual(completed.data["state"]["task"][0]["desc"], "Details")
+        self.assertEqual(OpportunityAssessment.objects.get().task_description, "Details")
 
     def test_untouched_generated_catalogue_does_not_start_assessment(self):
         item = _catalogue()[0]

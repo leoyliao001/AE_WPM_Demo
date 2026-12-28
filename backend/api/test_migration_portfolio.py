@@ -202,7 +202,10 @@ class LifecycleStageTests(TestCase):
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="STAGE-1", requestor="requestor@example.com", project_name="Stage", program="Stage",
         )
-        self.source = {"ready": True, "population": 2, "version": "v1"}
+        self.source = {
+            "ready": True, "population": 2, "version": "v1", "scopeRevision": 0, "status": "submitted",
+            "reviewRequired": False, "finalFteByLevel": {},
+        }
         self.rows = [
             {"hiringType": "External", "hiringStatus": "Onboarded", "requisitionId": "R1", "cohort": "Cohort A"},
             {"hiringType": "Internal", "hiringStatus": "", "requisitionId": "", "cohort": "Cohort A"},

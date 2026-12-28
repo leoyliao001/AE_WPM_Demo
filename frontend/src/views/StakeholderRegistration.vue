@@ -37,7 +37,7 @@
                 <ul>
                   <li>Select <strong>Edit</strong> to start an edit session. Only one person can edit this page at a time; others see who is editing and the page refreshes automatically.</li>
                   <li>A session lasts up to 10 minutes. Save before it ends; closing the page releases the session shortly afterwards. Select <strong>Finish editing</strong> to release it immediately.</li>
-                  <li><strong>Save draft</strong> and <strong>Lock Page</strong> appear only while you hold the session.</li>
+                  <li>Use the role editor to save drafts. Assigned Migration Managers and Super Admins can complete or unlock the page while holding an edit session.</li>
                   <li>A Super Admin can <strong>Override</strong> another user's session with a reason; the override is recorded in the audit log.</li>
                 </ul>
               </section>
@@ -48,7 +48,7 @@
                   <li>Migration Team Managers and Members are Project Team defaults.</li>
                   <li><strong>Migration Manager</strong> is optional and defaults to Migration Team records with Role=Manager. Assigned WPM Focals, Migration Managers and Super Admins can change it here; WPM Focals and Super Admins can also change it from Migration Portfolio, which keeps existing locks.</li>
                   <li><strong>WPM Focals</strong> default to Migration Team records with Role=Wpm_Focal and are locked automatically at project creation. Unlock the role before changing it.</li>
-                  <li>Select <strong>Save draft</strong> to persist changes. Selections in the role panel are not saved until then. Changes here never modify the Migration Team table.</li>
+                  <li>Select <strong>Save draft</strong> or <strong>Save and lock</strong> in the role editor to persist changes. Changes here never modify the Migration Team table.</li>
                 </ol>
               </section>
               <section>
@@ -67,16 +67,16 @@
                 <ul>
                   <li><strong>Save and lock</strong> saves a role and confirms it. A locked role's people, notes and applicability cannot change until it is <strong>Unlocked</strong>.</li>
                   <li>Unlocking a role does not grant permission to change a restricted assignment.</li>
-                  <li>Required roles need at least one person and cannot be marked <strong>Not applicable</strong>. Optional roles (Migration Manager, Business Resilience) may be marked Not applicable and need not be locked.</li>
+                  <li>Required roles need an assignment and cannot be marked <strong>Not applicable</strong>. For optional roles, assign someone or mark <strong>Not applicable</strong>, then save and lock the role.</li>
                   <li><strong>MSP Focals</strong>: add at least one MSP with a unique name and exactly one focal person each.</li>
                 </ul>
               </section>
               <section>
-                <h3>Lock Page and completion</h3>
+                <h3>Complete Artefact</h3>
                 <ul>
-                  <li>When every required role is filled and locked, select <strong>Lock Page</strong>. Status changes to <strong>Secured</strong> on Project Phases.</li>
+                  <li>When every role is individually locked, select <strong>Complete Artefact</strong>. This locks the whole page and changes its status to <strong>Secured</strong> on Project Phases.</li>
                   <li>The Gantt milestone <strong>Registration complete</strong> takes its Actual date from the time the page was locked.</li>
-                  <li>While the page is locked, only <strong>Unlock Page</strong> or unlocking a required role is allowed. Unlocking a required role also unlocks the page and clears its completion.</li>
+                  <li>While the page is locked, only an assigned Migration Manager or Super Admin can use <strong>Unlock Page</strong> or unlock a required role. Either action clears page completion.</li>
                   <li>There is no separate submit or approval step. Stakeholder registration is not a Business Case approval.</li>
                   <li>Save, lock and unlock actions are recorded with who acted and when in the Change Log. Use <strong>⋯ &gt; Export</strong> to download the registration.</li>
                 </ul>
@@ -85,8 +85,7 @@
             <span v-if="error" class="feedback feedback--error" role="alert">{{ error }}</span>
             <span v-if="success" class="feedback feedback--success" role="status">{{ success }}</span>
             <ProjectEditSessionBar :session="session" inline />
-            <mc-button v-if="leaseToken && registration.permissions?.edit" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock Page' : 'Lock Page'" :icon="pageLocked ? 'lock-unlocked' : 'lock'" :disabled="!leaseCanEdit || Boolean(busy) || (!pageLocked && !canLockPage)" :title="!pageLocked && !canLockPage ? 'Fill and lock every required role first.' : ''" @click="togglePageLock" />
-            <mc-button v-if="leaseToken" appearance="primary" fit="small" :label="busy === 'save' ? 'Saving…' : 'Save draft'" :disabled="Boolean(busy) || !canEditPage" @click="saveDraft" />
+            <mc-button v-if="leaseToken && canManagePageLock" :appearance="pageLocked ? 'neutral' : 'primary'" :variant="pageLocked ? 'outlined' : 'filled'" fit="small" :label="pageLocked ? 'Unlock Page' : 'Complete Artefact'" :icon="pageLocked ? 'lock-unlocked' : 'lock'" :disabled="!leaseCanEdit || Boolean(busy) || (!pageLocked && !canLockPage)" :title="!pageLocked && !canLockPage ? 'Lock every role first, including optional roles marked Not applicable.' : ''" @click="togglePageLock" />
             <mc-menu position="bottom-right" class="more-menu">
               <mc-button slot="trigger" class="icon-only" appearance="neutral" variant="plain" fit="small" icon="ellipsis-vertical" hiddenlabel label="More actions" title="More actions" />
               <mc-list>
@@ -125,7 +124,7 @@
             <span><i class="legend-dot legend-dot--manual" /> Manual assignment</span>
             <span><i class="legend-dot legend-dot--source" /> Migration Team defaults</span>
             <span><i class="legend-dot legend-dot--locked" /> Locked and confirmed</span>
-            <small>Fill and lock required roles, then select Lock Page to secure this artefact.</small>
+            <small>Lock every role, including optional roles marked N/A, then select Complete Artefact.</small>
           </div>
 
           <div class="role-groups">
@@ -136,7 +135,7 @@
                   <span class="role-accent" />
                   <span class="role-card__body">
                     <span class="role-card__top"><strong>{{ role.label }}</strong>
-                      <span v-if="isNotApplicable(role.code)" class="role-state role-state--na">N/A</span>
+                      <span v-if="isNotApplicable(role.code)" class="role-state role-state--na">{{ isLocked(role.code) ? 'N/A · LOCKED' : 'N/A' }}</span>
                       <span v-else-if="isLocked(role.code)" class="role-state role-state--locked">LOCKED</span>
                       <span v-else-if="isRoleFilled(role)" class="role-state role-state--draft">DRAFT</span>
                       <span v-else class="role-state role-state--empty">{{ role.required ? 'TO ASSIGN' : 'OPTIONAL' }}</span>
@@ -274,7 +273,7 @@
           </div>
           <footer class="drawer-footer">
             <button class="button button--outline" type="button" :disabled="Boolean(busy)" @click="closeRole">Cancel</button>
-            <button v-if="isLocked(activeRole.code)" class="button button--outline" type="button" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (pageLocked && !activeRole.required)" @click="unlockRole">Unlock</button>
+            <button v-if="isLocked(activeRole.code)" class="button button--outline" type="button" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (pageLocked && (!activeRole.required || !canManagePageLock))" @click="unlockRole">Unlock</button>
             <button class="button button--outline" type="button" :disabled="Boolean(busy) || isLocked(activeRole.code) || !canEditActiveRole" @click="saveDraft">Save draft</button>
             <button v-if="!isLocked(activeRole.code)" class="button button--primary" type="button" :disabled="Boolean(busy) || !canEditActiveRole || !isRoleFilled(activeRole, activeAssignment)" @click="saveAndLock">Save and lock</button>
           </footer>
@@ -339,7 +338,10 @@ const unassignedCount = computed(() => requiredCount.value - filledCount.value)
 const unlockedCount = computed(() => filledCount.value - lockedRequiredCount.value)
 const pageLocked = computed(() => Boolean(registration.value?.pageLockedAt))
 const canEditPage = computed(() => leaseCanEdit.value && Boolean(registration.value?.permissions?.edit) && !pageLocked.value)
-const canLockPage = computed(() => requiredCount.value > 0 && lockedRequiredCount.value === requiredCount.value)
+const canManagePageLock = computed(() => Boolean(registration.value?.permissions?.assignAllRoles))
+const incompleteRoles = computed(() => allRoles.value.filter(role => !isRoleFilled(role)))
+const unlockedRoles = computed(() => allRoles.value.filter(role => isRoleFilled(role) && !isLocked(role.code)))
+const canLockPage = computed(() => allRoles.value.length > 0 && !incompleteRoles.value.length && !unlockedRoles.value.length)
 const mspRows = computed(() => registration.value?.assignments?.msp_focals?.mspRows || [])
 const directoryMatchEmails = computed(() => new Set(roleDirectoryResults.value.map((person) =>
   (person.mail || '').trim().toLowerCase()
@@ -395,7 +397,7 @@ const availableDirectoryPeople = computed(() => {
 })
 const activeAssignment = computed(() => roleDraft.value || { personIds: [], mspRows: [], notes: '', notApplicable: false })
 const assignmentPermissions = computed(() => registration.value?.assignmentPermissions || {})
-const canEditActiveRole = computed(() => canEditPage.value && (
+const canEditActiveRole = computed(() => canEditPage.value && busy.value !== 'save_and_lock' && (
   activeRole.value?.assignmentRule || activeRole.value?.code === 'migration_manager'
     ? assignmentPermissions.value[activeRole.value.code] === true
     : true
@@ -406,13 +408,11 @@ const statusKey = computed(() => {
 })
 const statusLabel = computed(() => statusKey.value === 'locked' ? 'LOCKED' : statusKey.value === 'progress' ? 'IN PROGRESS' : 'NOT STARTED')
 useTopbarNotice(computed(() => {
-  if (!registration.value || loading.value) return null
-  const missing = requiredRoles.value.filter(role => !isRoleFilled(role))
-  const unlocked = requiredRoles.value.filter(role => isRoleFilled(role) && !isLocked(role.code))
+  if (!registration.value || loading.value || pageLocked.value) return null
   const blockers = []
-  if (missing.length) blockers.push({ key: 'missing', message: `Assign required roles: ${missing.map(role => role.label).join(', ')}.` })
-  if (unlocked.length) blockers.push({ key: 'unlocked', message: `Lock required roles: ${unlocked.map(role => role.label).join(', ')}.` })
-  if (!blockers.length && !pageLocked.value) blockers.push({ key: 'page', message: 'Select Lock Page to complete this registration.' })
+  if (incompleteRoles.value.length) blockers.push({ key: 'missing', message: `Assign each role or mark optional roles Not applicable: ${incompleteRoles.value.map(role => role.label).join(', ')}.` })
+  if (unlockedRoles.value.length) blockers.push({ key: 'unlocked', message: `Lock these roles: ${unlockedRoles.value.map(role => role.label).join(', ')}.` })
+  if (!blockers.length) blockers.push({ key: 'page', message: 'An assigned Migration Manager or Super Admin can now select Complete Artefact.' })
   return blockers.length ? { heading: 'Stakeholder Registration needs attention', blockersHeading: 'Requirements for completion', blockers } : null
 }))
 
@@ -567,12 +567,16 @@ function removeMspRow(index) {
   resetRoleDirectory()
 }
 
-function commitRoleDraft() {
-  if (!activeRole.value || !roleDraft.value) return
-  const selectedIds = new Set(activeRole.value.code === 'msp_focals'
+function selectedRoleMemberIds() {
+  return new Set(activeRole.value.code === 'msp_focals'
     ? roleDraft.value.mspRows.flatMap((row) => row.personIds)
     : roleDraft.value.personIds)
-  registration.value.teamMembers.push(...pendingRoleMembers.value.filter((person) => selectedIds.has(person.id)))
+}
+
+function commitRoleDraft() {
+  if (!activeRole.value || !roleDraft.value) return
+  const selected = selectedRoleMemberIds()
+  registration.value.teamMembers.push(...pendingRoleMembers.value.filter((person) => selected.has(person.id)))
   pendingRoleMembers.value = []
   registration.value.assignments[activeRole.value.code] = clone(roleDraft.value)
 }
@@ -642,16 +646,17 @@ async function saveDraft() {
   }
 }
 
-async function runRoleAction(action, roleCode = '') {
+async function runRoleAction(action, roleCode = '', changes = {}) {
   if (!leaseCanEdit.value || busy.value) return
-  if ((action === 'lock' || action === 'lock_page') && !(await saveDraft())) return
   busy.value = action
   error.value = ''
+  success.value = ''
   try {
-    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, roleCode, revision: registration.value.revision })
+    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, roleCode, revision: registration.value.revision, ...changes })
     applyRegistration(data)
     if (activeRole.value) roleDraft.value = clone(assignmentFor(activeRole.value.code))
-    success.value = action === 'unlock' ? 'Role unlocked and logged.' : action === 'lock_page' ? 'Page locked.' : action === 'unlock_page' ? 'Page unlocked.' : 'Role locked and logged.'
+    if (action === 'save_and_lock') pendingRoleMembers.value = []
+    success.value = action === 'unlock' ? 'Role unlocked and logged.' : action === 'lock_page' ? 'Artefact complete. Page locked.' : action === 'unlock_page' ? 'Page unlocked.' : 'Role locked and logged.'
   } catch (caught) {
     error.value = caught?.response?.data?.error || caught?.response?.data?.detail || caught.message || 'Unable to update lock status.'
   } finally {
@@ -660,7 +665,15 @@ async function runRoleAction(action, roleCode = '') {
 }
 
 function saveAndLock() {
-  return runRoleAction('lock', activeRole.value?.code)
+  const role = activeRole.value
+  if (!role || !roleDraft.value || !canEditActiveRole.value || isLocked(role.code) || !isRoleFilled(role, roleDraft.value)) return
+  const { notes, notApplicable, personIds, mspRows } = roleDraft.value
+  const assignment = role.code === 'msp_focals'
+    ? { notes, notApplicable, mspRows: mspRows.map(({ mspName, personIds }) => ({ mspName, personIds })) }
+    : { notes, notApplicable, personIds }
+  const selected = selectedRoleMemberIds()
+  const addedTeamMembers = pendingRoleMembers.value.filter((person) => selected.has(person.id))
+  return runRoleAction('save_and_lock', role.code, { assignment, addedTeamMembers })
 }
 
 function unlockRole() {
@@ -668,6 +681,7 @@ function unlockRole() {
 }
 
 function togglePageLock() {
+  if (!canManagePageLock.value || (!pageLocked.value && !canLockPage.value)) return
   return runRoleAction(pageLocked.value ? 'unlock_page' : 'lock_page')
 }
 

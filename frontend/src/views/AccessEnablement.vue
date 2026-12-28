@@ -10,9 +10,10 @@
             <div><p class="pa-eyebrow">Initiate / Operational readiness</p><h1>Access &amp; Enablement</h1><span class="pa-status" :class="`pa-status--${record.status}`">{{ record.status.replaceAll('_', ' ') }}</span></div>
             <div class="pa-actions compact-actions">
               <ProjectEditSessionBar :session="session" inline />
+              <mc-button v-if="record.frozen && record.permissions.reopen" appearance="neutral" variant="outlined" label="Unlock" :disabled="!leaseCanEdit || !!busy" @click="openUnlockDialog" />
               <mc-button appearance="neutral" variant="outlined" label="Export" :disabled="!!busy" @click="exportData" />
               <mc-button v-if="!record.frozen" appearance="neutral" variant="outlined" label="Save draft" :disabled="!editable || (!record.permissions.edit && !record.permissions.it)" @click="save()" />
-              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Submit for confirmation" :disabled="!editable || !ready" @click="save('submit')" />
+              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Complete Artefact" :disabled="!editable || !ready" @click="save('submit')" />
             </div>
           </div>
           <div class="pa-project-meta"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span><span>{{ dirty ? 'Unsaved changes' : record.updatedAt ? `Last saved ${dateTime(record.updatedAt)}` : 'Not yet saved' }}</span></div>
@@ -69,11 +70,20 @@
             <div class="pa-actions"><a v-if="record.itContacts.length" class="pa-link" :href="itUpdateLink">Request IT update (email draft)</a><span v-else class="pa-note">Assign and lock GSC leaders in Stakeholder Registration to request an IT update.</span><mc-button v-if="record.permissions.it && !record.frozen" appearance="primary" label="Confirm IT readiness" :disabled="!editable || population === null || itComplete !== 5" @click="confirmIt" /></div>
           </div>
         </section>
-        <section v-if="record.frozen && record.permissions.edit" class="pa-panel">
-          <h2>Reopen for revision</h2><label class="pa-field">Reason<textarea v-model="reason" maxlength="2000" rows="2" :disabled="!leaseCanEdit || !!busy" /></label><mc-button appearance="neutral" variant="outlined" label="Reopen" :disabled="!leaseCanEdit || !!busy || !reason.trim()" @click="reopen" />
-        </section>
         <details class="pa-audit"><summary>Audit history · {{ record.auditLog.length }} events</summary><div class="pa-scroll"><table class="pa-table"><thead><tr><th>Revision</th><th>Action</th><th>User</th><th>Timestamp</th><th>Reason</th></tr></thead><tbody><tr v-for="entry in [...record.auditLog].reverse()" :key="entry.revision"><td>{{ entry.revision }}</td><td>{{ entry.action }}</td><td>{{ entry.by }}</td><td>{{ dateTime(entry.at) }}</td><td>{{ entry.reason }}</td></tr></tbody></table></div></details>
       </template>
+      <mc-dialog :open="unlockDialogOpen" heading="Unlock Access & Enablement" dimension="small" showclosebutton @closing="closeUnlockDialog">
+        <p>Unlocking returns Access &amp; Enablement to draft and clears the IT readiness confirmation. Enter a reason; it will be saved in the audit history.</p>
+        <label class="pa-field">
+          <span>Reason for unlocking <span aria-hidden="true">*</span></span>
+          <textarea v-model="reason" rows="4" maxlength="2000" required :disabled="!leaseCanEdit || !!busy" />
+        </label>
+        <p v-if="reasonError" class="ae-unlock-error" role="alert">{{ reasonError }}</p>
+        <div class="ae-unlock-actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeUnlockDialog" />
+          <mc-button type="button" appearance="primary" label="Unlock" :disabled="!leaseCanEdit || !!busy" @click="reopen" />
+        </div>
+      </mc-dialog>
     </div>
   </PageShell>
 </template>
@@ -86,9 +96,12 @@ import { useProjectArtefact } from '../composables/useProjectArtefact.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { exportArtefact } from '../utils/projectArtefactExport.js'
 import '@maersk-global/mds-components-core/mc-button'
+import '@maersk-global/mds-components-core/mc-dialog'
 import '../styles/projectArtefacts.css'
 
 const reason = ref('')
+const reasonError = ref('')
+const unlockDialogOpen = ref(false)
 const confirmationComment = ref('')
 const { record, projectId, backTo, loading, busy, error, success, dirty, editable, load, save, session } = useProjectArtefact('access-enablement', {
   extraDirty: () => Boolean(reason.value.trim() || confirmationComment.value.trim()),
@@ -110,15 +123,15 @@ useTopbarNotice(computed(() => {
   const blockers = []
   const warnings = []
   if (current.frozen) {
-    warnings.push({ key: 'frozen', message: current.permissions.edit ? 'This confirmed record is frozen. Enter a reason in Reopen for revision to edit it.' : 'This confirmed record is frozen. Ask an authorised editor to reopen it.' })
+    warnings.push({ key: 'frozen', message: current.permissions.reopen ? 'This completed record is locked. Select Unlock and enter a reason to edit it.' : 'This completed record is locked. Ask the Migration Manager or a Super Admin to unlock it.' })
   } else {
     if (!current.source.ready) blockers.push({ key: 'scope', message: 'A fully locked Scope Statement is needed to establish population and confirm readiness. You can prepare a draft now.', to: `/migration-dashboard/${projectId.value}/scope-statement`, linkLabel: 'Open Scope' })
-    if (!allSecured.value) blockers.push({ key: 'systems', message: 'Add the required systems and secure access for each system before submitting.' })
-    if (!itConfirmed.value) blockers.push({ key: 'it', message: 'IT readiness must be confirmed for all five items before submitting.' })
+    if (!allSecured.value) blockers.push({ key: 'systems', message: 'Add the required systems and secure access for each system before completing.' })
+    if (!itConfirmed.value) blockers.push({ key: 'it', message: 'IT readiness must be confirmed for all five items before completing.' })
     if (current.systems.some(line => !line.accessType.trim() || !Number.isInteger(line.usersNeeded) || line.usersNeeded <= 0)) blockers.push({ key: 'system-details', message: 'Enter an access or licence type and a positive whole number of users for each system.' })
   }
   if (current.sourceChanged) warnings.push({ key: 'source-changed', message: 'Scope has changed since this record was saved. Review users and IT quantities against the new population. Previous IT confirmation is no longer valid.' })
-  return blockers.length || warnings.length ? { heading: 'Access & Enablement needs attention', blockersHeading: 'Before submitting', blockers, warnings } : null
+  return blockers.length || warnings.length ? { heading: 'Access & Enablement needs attention', blockersHeading: 'Before completing', blockers, warnings } : null
 }))
 const itUpdateLink = computed(() => `mailto:${(record.value?.itContacts || []).map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(`IT readiness update: ${record.value?.migrationRequestId}`)}&body=${encodeURIComponent(`Please review the IT readiness checklist for ${record.value?.projectName}.\n${location.href}`)}`)
 const dateTime = value => value ? new Date(value).toLocaleString('en-GB') : ''
@@ -152,8 +165,23 @@ function scrollToBarriers() {
 function reminderLink(barrier) {
   return `mailto:${encodeURIComponent(barrier.owner)}?subject=${encodeURIComponent(`Access barrier: ${record.value.migrationRequestId}`)}&body=${encodeURIComponent(`${systemName(barrier.systemLineId)}\nTarget: ${barrier.targetDate}\n${barrier.description}\n${location.href}`)}`
 }
+function openUnlockDialog() {
+  reason.value = ''
+  reasonError.value = ''
+  unlockDialogOpen.value = true
+}
+function closeUnlockDialog() {
+  unlockDialogOpen.value = false
+  reason.value = ''
+  reasonError.value = ''
+}
 async function reopen() {
-  if (await save('reopen', { reason: reason.value })) reason.value = ''
+  if (!reason.value.trim()) {
+    reasonError.value = 'Enter a reason to unlock Access & Enablement.'
+    return
+  }
+  reasonError.value = ''
+  if (await save('reopen', { reason: reason.value.trim() })) closeUnlockDialog()
 }
 async function confirmIt() {
   if (await save('confirm_it', { confirmationComment: confirmationComment.value })) confirmationComment.value = ''
@@ -173,3 +201,8 @@ function exportData() {
   }
 }
 </script>
+
+<style scoped>
+.ae-unlock-error { color: #a3332c; font-size: 12px; margin: 8px 0 0; }
+.ae-unlock-actions { align-items: center; display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+</style>

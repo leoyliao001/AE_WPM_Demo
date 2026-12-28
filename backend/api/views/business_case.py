@@ -8,7 +8,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from api.models import ApprovalWorkflow, BusinessCase, BusinessCaseCostRate, MigrationIntakeSubmission, StakeholderRegistration
-from api.permissions.approval_access import roles_for
+from api.permissions.approval_access import project_approval_rows, roles_for
 from api.permissions.attributes_access import can_access_table, get_request_email, is_super_admin, normalize_email, require_attributes_access
 from api.services.business_case import (
     DETAIL_FIELDS, INTAKE_FIELDS, LEVELS, approval_progress, build_business_case,
@@ -38,7 +38,8 @@ def _permissions(project, email):
         and email in migration_manager_emails(project, registration)
     )
     unlocker = is_super_admin(email) or assigned_manager
-    return editor, editor or unlocker or bool(roles_for(email, project.function_name, project.products)), owner, unlocker
+    return editor, editor or unlocker or bool(roles_for(email, project.function_name, project.products,
+                                                        project_approval_rows(project))), owner, unlocker
 
 
 def _serialize(project, record, email):
@@ -305,8 +306,8 @@ def save_business_case(request, project_id):
             record.save()
             if action == "submit":
                 from api.views.approval_cycle import _notify_next_approvers
-                from api.permissions.approval_access import load_approval_input_rows
-                transaction.on_commit(lambda: _notify_next_approvers(project, approval_progress(project), load_approval_input_rows(), "submit"))
+                from api.permissions.approval_access import project_approval_rows
+                transaction.on_commit(lambda: _notify_next_approvers(project, approval_progress(project), project_approval_rows(project), "submit"))
         return Response(_serialize(project, record, email))
     except ValueError as exc:
         return Response({"error": str(exc)}, status=400)

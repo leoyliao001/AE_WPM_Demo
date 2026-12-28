@@ -48,12 +48,12 @@
                     <p>Cohorts group resource positions that belong to the same hiring or onboarding group. Positions stay as separate resource rows.</p>
                     <strong>How to create one</strong>
                     <ol>
-                      <li>Select <b>Create Cohort</b> and enter a cohort name. The total number of cohorts determines the Gantt cohort options and rows after Resources is confirmed and locked.</li>
+                      <li>Select <b>Create Cohort</b> and enter a cohort name. The cohort appears in Gantt after its Execution milestone is marked complete.</li>
                       <li>Tick one or more unassigned positions in the Execution table.</li>
                       <li>Select <b>Create Cohort</b> again. The cohort is saved to this project automatically.</li>
                     </ol>
                     <strong>Manage cohorts</strong>
-                    <p>Each position can belong to one cohort. After Resources is confirmed, cohort-tracked Gantt milestones get one row per cohort. If the project does not use cohorts, select <b>No cohorts required</b> before confirming Resources to plan each milestone once. After changing the cohort setup, confirm Resources again and refresh Gantt. Removing or renaming a cohort discards its existing Gantt Plan rows.</p>
+                    <p>Each position can belong to one cohort. Select <b>Complete Milestone</b> in Execution for each cohort separately, then refresh Gantt to see its rows. If the project does not use cohorts, select <b>No cohorts required</b> before confirming Resources to plan each milestone once.</p>
                   </span>
                 </span>
               </div>
@@ -263,7 +263,7 @@
           <p>The {{ cohortDialog.label }} fields of this cohort will be locked, and today's date will be recorded as the Actual of the Gantt milestone <b>{{ cohortDialog.label === 'Execution' ? 'Execution hiring details provided & Requisition created' : 'HR/TAA: Resources mobilization' }}</b> for this cohort.</p>
         </template>
         <template v-else-if="cohortDialog">
-          <p>Reopen <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>? Its fields become editable again and the Gantt Actual for this cohort is cleared.</p>
+          <p>Reopen <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>? Its fields become editable again and the Gantt Actual is cleared. <template v-if="cohortDialog.tab === 'execution'">Its Gantt rows are hidden until Execution is completed again.</template></p>
           <label class="unlock-dialog__field">
             <span>Reason for reopening <span aria-hidden="true">*</span></span>
             <textarea v-model="cohortDialogReason" rows="4" maxlength="2000" required :disabled="!!busy" />
@@ -277,7 +277,7 @@
       </mc-dialog>
       <mc-dialog :open="createCohortDialogOpen" heading="Create Cohort" dimension="small" showclosebutton @closing="closeCreateCohortDialog">
         <p>There are currently <strong>{{ cohorts.length }}</strong> Resource cohort{{ cohorts.length === 1 ? '' : 's' }}. Creating this cohort will bring the total to <strong>{{ cohorts.length + 1 }}</strong>.</p>
-        <p>Once Resources is confirmed and locked, each cohort creates one row in Plan, Execute, Monitor &amp; Control, and Close &amp; Realize Value; Initiate is unchanged.</p>
+        <p>Once you select Complete Milestone in Execution for this cohort, Gantt shows a row for it under each cohort-tracked milestone.</p>
         <p>After continuing, enter a cohort name, select positions in the Execution table, then select <b>Create Cohort</b>.</p>
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" @click="closeCreateCohortDialog" />
@@ -286,14 +286,14 @@
       </mc-dialog>
       <mc-dialog :open="!!pendingDeleteCohort" heading="Delete Cohort" dimension="small" showclosebutton @closing="closeDeleteCohortDialog">
         <p v-if="pendingDeleteCohort">Delete <strong>{{ pendingDeleteCohort.name }}</strong>? Its {{ pendingDeleteCohort.rows.length }} position{{ pendingDeleteCohort.rows.length === 1 ? '' : 's' }} will become unassigned; the resource positions will not be deleted.</p>
-        <p>After Resources is confirmed again, its Gantt rows and Plans will be removed and the cohort structure rebuilt.</p>
+        <p>This cohort will no longer appear in Gantt.</p>
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeDeleteCohortDialog" />
           <mc-button type="button" appearance="error" label="Delete Cohort" :disabled="!canEdit || !!busy" @click="confirmDeleteCohort" />
         </div>
       </mc-dialog>
       <mc-dialog :open="renameDialogOpen" heading="Rename Cohort" dimension="small" showclosebutton @closing="closeRenameDialog">
-        <p>Renaming {{ renameSource }} will rebuild its Gantt cohort rows after Resources is confirmed again. Existing Gantt Plans for the old cohort name will be removed.</p>
+        <p>The old cohort name will no longer appear in Gantt. Complete Execution for the renamed cohort to show it in Gantt.</p>
         <label class="unlock-dialog__field">
           <span>New cohort name <span aria-hidden="true">*</span></span>
           <input v-model="renameDraftName" type="text" maxlength="120" required :disabled="!canEdit" @keydown.enter.prevent="submitRenameCohort" />
@@ -446,12 +446,9 @@ async function save(action = 'save', extra = {}) {
   if (saved) {
     generatedRowsPending.value = 0
     if (action === 'submit') {
-      const cohortCount = cohorts.value.length
       const ganttMessage = record.value.noCohortsRequired
         ? 'Gantt milestones can now be planned once at project level.'
-        : cohortCount
-          ? `Refresh Gantt to see the ${cohortCount} confirmed Resource cohort${cohortCount === 1 ? '' : 's'}.`
-          : 'Cohort planning is still unconfirmed. Add cohorts or select No cohorts required.'
+        : 'Only cohorts marked complete in Execution appear in Gantt.'
       success.value = `${success.value} ${ganttMessage}`
     }
   }
@@ -870,7 +867,9 @@ async function confirmCohortDialog() {
   if (dialog.action === 'complete') {
     const done = await save('complete_cohort', { tab: dialog.tab, cohort: dialog.cohort })
     cohortDialog.value = null
-    if (done) success.value = `${dialog.label} completed for ${dialog.cohort}. Gantt Actual updated.`
+    if (done) success.value = dialog.tab === 'execution'
+      ? `Execution completed for ${dialog.cohort}. Refresh Gantt to see its milestones.`
+      : `${dialog.label} completed for ${dialog.cohort}. Gantt Actual updated.`
     return
   }
   const reason = cohortDialogReason.value.trim()
@@ -1058,7 +1057,7 @@ async function createCohort() {
     return
   }
   cancelCohortCreation()
-  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. There are now ${cohorts.value.length} Resource cohorts; this count determines Gantt cohort options and rows after Resources is confirmed and locked.`
+  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. Complete its Execution milestone to show it in Gantt.`
 }
 function openRenameDialog(cohortName) {
   renameSource.value = cohortName
@@ -1124,7 +1123,7 @@ async function confirmDeleteCohort() {
     cohort.rows.forEach(row => { row.cohort = cohort.name })
     return
   }
-  success.value = `${cohort.name} deleted; its positions are unassigned. Confirm Resources again to rebuild the Gantt cohort structure and remove this cohort's rows and Plans.`
+  success.value = `${cohort.name} deleted; its positions are unassigned and it will no longer appear in Gantt.`
 }
 async function reopenArea() {
   if (await save('reopen_area', { reason: areaReason.value })) areaReason.value = ''

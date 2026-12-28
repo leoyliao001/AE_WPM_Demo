@@ -5,14 +5,14 @@ Approval Cycle page (frontend/src/views/ApprovalCycle.vue).
 Requests come straight from migration_intake_submission; approval progress is
 persisted on approval_workflow (keyed by migration_request_id); who is allowed
 to decide each stage is resolved from approval_input (function + product ->
-approver email per role).
+approver email per role), except ELT / GSC Head, which come from the project's
+locked Stakeholder Registration roles.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
-from copy import copy
 from decimal import Decimal
 from random import choices, randrange
 from string import ascii_uppercase
@@ -41,6 +41,7 @@ from api.services.migration_dashboard import serialize_assigned_wpm_focals, seri
 from api.permissions.approval_access import (
     get_request_email,
     load_approval_input_rows,
+    project_approval_rows,
     recipients_for_role,
     roles_for,
 )
@@ -198,12 +199,12 @@ def _is_wpm_focal(project, email, options=None):
 
 
 def _project_rows(project, workflow, rows):
-    """Keep the server-provisioned test reviewer local to this workflow."""
+    """Resolve project approvers; a server-provisioned test reviewer stays local to this workflow."""
+    scoped = project_approval_rows(project, rows)
     state = getattr(workflow, "project_approval", None) or {}
     reviewer = state.get("testFinalReviewer")
     if not reviewer or not project.project_name.startswith("[TEST] "):
-        return rows
-    scoped = [copy(row) for row in rows]
+        return scoped
     for row in scoped:
         row.elt = row.gsc_head = reviewer
     return scoped

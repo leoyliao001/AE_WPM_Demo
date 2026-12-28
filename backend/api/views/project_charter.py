@@ -167,7 +167,6 @@ def save_project_charter(request, project_id):
             blockers = [check["label"] for check in sources["completeness"] if not check["complete"]]
             if not vision:
                 blockers.append("Vision")
-            blockers.extend(f"{label} note" for key, label, *_ in DELIVERABLES if not notes.get(key))
             if not criteria:
                 blockers.append("At least one additional success criterion")
             if blockers:

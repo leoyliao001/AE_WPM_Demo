@@ -8,7 +8,7 @@ from django.core.validators import validate_email
 
 from api.models import OpportunityAssessment, ScopeStatement, StakeholderRegistration
 from api.permissions.attributes_access import build_access_snapshot, normalize_email
-from api.services.project_artefacts import date_value, rows_list, scope_source, text
+from api.services.project_artefacts import date_value, migration_manager_emails, rows_list, scope_source, text
 
 REVIEW_ROLES = {
     "migration": {"label": "Migration", "codes": ["wpm_focals"]},
@@ -44,12 +44,16 @@ def context(project, email):
             {"id": person["id"], "name": person["fullName"], "email": normalize_email(person["email"])}
             for person in members if person["id"] in ids
         ]
-    admin = bool(build_access_snapshot(email)["tables"].get("business_impact_analysis"))
+    access = build_access_snapshot(email)
+    admin = bool(access["tables"].get("business_impact_analysis"))
     lead = email == normalize_email(project.requestor) or any(person["email"] == email for person in reviewers["migration"])
     area = any(person["email"] == email for person in reviewers["area"])
+    # Reopening a submitted / signed-off questionnaire is limited to these two roles.
+    unlock = bool(email) and (bool(access.get("is_super_admin")) or email in migration_manager_emails(project, registration))
     permissions = {
-        "admin": admin, "view": admin or lead or any(normalize_email(person.get("email")) == email for person in members),
+        "admin": admin, "view": admin or lead or unlock or any(normalize_email(person.get("email")) == email for person in members),
         "edit": area,
+        "unlock": unlock,
         "reviewRoles": [role for role, people in reviewers.items() if any(person["email"] == email for person in people)],
     }
     scope = ScopeStatement.objects.filter(project=project).first()

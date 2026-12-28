@@ -52,7 +52,7 @@
           Continue with <strong>{{ modeSwitchTo }}</strong>? When you save, its assessment rows will replace the current active rows.
           Data from <strong>{{ modeSwitchFrom }}</strong> will not be included in the active submission.
         </p>
-        <p>Your changes will not be saved to the database until you click Save.</p>
+        <p>Use Save Draft or Complete Artefacts to save your changes to the database.</p>
       </div>
       <mc-button
         slot="secondaryAction"
@@ -83,7 +83,7 @@
       <div class="oa-dialog-copy">
         <p>Continue restoring <strong>{{ restoreCatalogueGroup }}</strong> to the default catalogue?</p>
         <p>All assessment data entered for this country group will be cleared. This action cannot be undone.</p>
-        <p>The reset will be saved to the database only when you click Save.</p>
+        <p>Use Save Draft or Complete Artefacts to save the reset to the database.</p>
       </div>
       <mc-button
         slot="secondaryAction"
@@ -259,7 +259,7 @@ function buildDocument(data) {
     .replace(/<button class="btn" onclick="history\.back\(\)">[\s\S]*?<\/button>/, '')
     .replace(
       '<footer class="foot"><span id="dirty"></span><span class="spacer"></span><button class="btn" id="reload">↻ Reload</button><button class="btn pri" id="save" disabled>Save</button></footer>',
-      '<footer class="foot"><span id="dirty"></span><span id="lockStatus"></span><span class="spacer"></span><button class="btn" id="reload">↻ Reload</button><button class="btn pri" id="save" disabled>Save</button><button class="btn" id="lock">Lock</button></footer>'
+      '<footer class="foot"><span id="dirty"></span><span id="lockStatus"></span><span class="spacer"></span><button class="btn" id="reload">↻ Reload</button><button class="btn pri" id="save" disabled>Save Draft</button><button class="btn" id="lock">Complete Artefacts</button></footer>'
     )
     .replace('setDirty(ok>0);render();', 'if(ok)setDirty(true);render();')
     .replace('$("save").onclick=()=>{localStorage.setItem(STORE,JSON.stringify(S));setDirty(false);toast("Saved")};', '')
@@ -274,7 +274,7 @@ let sessionEditable=false;
 const oaLockButton=$("lock");
 if(oaLockButton){
   const permissions=window.OA_CONFIG.permissions||{};
-  oaLockButton.textContent=OA_LOCKED?"Unlock":"Lock";
+  oaLockButton.textContent=OA_LOCKED?"Unlock":"Complete Artefacts";
   oaLockButton.hidden=OA_LOCKED?!permissions.unlock:!permissions.lock;
   oaLockButton.onclick=()=>parent.postMessage({type:"oa-lock-click"},HOST_ORIGIN);
 }
@@ -509,7 +509,7 @@ $("file").onchange=event=>{
       S.task.push(...result.additions);S.seq=result.nextSeq;
       $("csvFeedback").hidden=true;
       setDirty(true);render();
-      toast("Bulk upload: "+(result.updates.length+result.additions.length)+" rows updated/added. Save to persist.");
+      toast("Bulk upload: "+(result.updates.length+result.additions.length)+" rows updated/added. Use Save Draft to persist.");
     }catch(error){
       $("csvFeedbackDetails").textContent=error.message;
       $("csvFeedback").hidden=false;
@@ -621,7 +621,7 @@ function openUnlockReason() {
 }
 
 async function submitLockAction(action, reason = '') {
-  if (!session.canEdit.value || saving.value) return
+  if (!session.canEdit.value || saving.value || !assessmentLockPermissions.value[action]) return
   saving.value = true
   error.value = ''
   lockFeedback.value = ''
@@ -632,7 +632,7 @@ async function submitLockAction(action, reason = '') {
       migration_request_id: assessmentMigrationRequestId.value,
     }
     if (action === 'unlock') payload.reason = reason
-    if (action === 'lock') payload.state = await getFrameState()
+    if (action === 'lock' && assessmentLockPermissions.value.edit) payload.state = await getFrameState()
     const { data } = await session.write('post', endpoint.value, payload)
     revision = data.revision
     assessmentLocked.value = Boolean(data.lockedAt)
@@ -715,8 +715,11 @@ async function onMessage(event) {
   const message = event.data
   if (message?.type === 'oa-lock-click') {
     if (!leaseCanEdit.value) return
-    if (assessmentLocked.value) openUnlockReason()
-    else void submitLockAction('lock')
+    if (assessmentLocked.value) {
+      if (assessmentLockPermissions.value.unlock) openUnlockReason()
+    } else {
+      void submitLockAction('lock')
+    }
     return
   }
   if (message?.type === 'oa-scope-dirty') {

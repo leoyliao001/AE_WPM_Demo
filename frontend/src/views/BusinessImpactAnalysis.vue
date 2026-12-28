@@ -10,6 +10,7 @@
             <div><p class="pa-eyebrow">Initiate / Safety &amp; resilience</p><h1>Safety &amp; Resilience</h1><p class="pa-subtitle">BCP questionnaire · Understand the impact. Build continuity into the move.</p></div>
             <div class="pa-actions compact-actions">
               <ProjectEditSessionBar :session="session" inline />
+              <mc-button v-if="canUnlock" appearance="neutral" variant="outlined" label="Unlock" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save or discard changes before unlocking.' : undefined" @click="openUnlockDialog" />
               <mc-button appearance="neutral" variant="outlined" label="Export Excel" :disabled="!!busy" @click="exportData" />
               <mc-button v-if="canEdit" appearance="primary" label="Save draft" :disabled="!!busy" @click="act('save')" />
             </div>
@@ -166,16 +167,24 @@
                 <mc-button v-if="questionnaire.status === 'submitted' && (record.permissions.admin || record.permissions.reviewRoles.some(role => ['area', 'execution'].includes(role)))" appearance="primary" label="Sign off" :disabled="!leaseCanEdit || !!busy || dirty || Object.keys(questionnaire.reviews).length !== 4" @click="act('sign_off')" />
               </div>
               <div v-if="questionnaire.status === 'signed_off'" class="pa-feedback pa-feedback--success">Signed off by {{ questionnaire.signedOffBy }} · {{ dateTime(questionnaire.signedOffAt) }}. This process is secured for the current source version.</div>
-              <div v-if="record.permissions.edit && ['submitted', 'signed_off', 'needs_review'].includes(questionnaire.status)" class="bia-reopen">
-                <label>Reason to reopen<textarea v-model="reopenReason" maxlength="2000" rows="2" placeholder="Explain why answers or reviews must be revised." :disabled="!!busy" /></label>
-                <mc-button appearance="neutral" variant="outlined" label="Reopen questionnaire" :disabled="!leaseCanEdit || !!busy || !reopenReason.trim()" @click="act('reopen', { reason: reopenReason })" />
-              </div>
               </fieldset>
             </section>
             <details class="pa-audit"><summary>Change history · {{ record.auditLog.length }} events</summary><p v-if="!record.auditLog.length">No saved changes yet.</p><p v-for="entry in [...record.auditLog].reverse()" :key="entry.revision">Revision {{ entry.revision }} · {{ label(entry.action) }} · {{ entry.by }} · {{ dateTime(entry.at) }}<span v-if="entry.reason"> · {{ entry.reason }}</span></p><p>Excel includes complete source snapshots and answer changes.</p></details>
           </main>
         </div>
       </template>
+      <mc-dialog :open="unlockDialogOpen" heading="Unlock questionnaire" dimension="small" showclosebutton @closing="closeUnlockDialog">
+        <p>Unlocking <strong>{{ questionnaire?.process.name }}</strong> returns it to draft and clears all recorded joint reviews and sign-off. Enter a reason; it will be saved in the change history.</p>
+        <label class="pa-field">
+          <span>Reason for unlocking <span aria-hidden="true">*</span></span>
+          <textarea v-model="reopenReason" rows="4" maxlength="2000" required :disabled="!leaseCanEdit || !!busy" />
+        </label>
+        <p v-if="reopenError" class="bia-unlock-error" role="alert">{{ reopenError }}</p>
+        <div class="bia-unlock-actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeUnlockDialog" />
+          <mc-button type="button" appearance="primary" label="Unlock" :disabled="!leaseCanEdit || !!busy" @click="confirmUnlock" />
+        </div>
+      </mc-dialog>
     </div>
   </PageShell>
 </template>
@@ -188,6 +197,7 @@ import { useProjectArtefact } from '../composables/useProjectArtefact.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { exportArtefact } from '../utils/projectArtefactExport.js'
 import { biaExportSections, questionnaireProgress } from '../utils/businessImpactAnalysis.js'
+import '@maersk-global/mds-components-core/mc-dialog'
 import '../styles/projectArtefacts.css'
 
 const selectedId = ref('')
@@ -195,6 +205,8 @@ const processSearch = ref('')
 const applicationSearch = ref('')
 const reviewComment = ref('')
 const reopenReason = ref('')
+const reopenError = ref('')
+const unlockDialogOpen = ref(false)
 const { record, projectId, backTo, loading, busy, error, success, dirty, load, save, session } = useProjectArtefact('business-impact-analysis', {
   extraDirty: () => reviewComment.value !== (storedComment.value?.comment || '') || Boolean(reopenReason.value.trim()),
   resetLocal: () => { applicationSearch.value = ''; reopenReason.value = '' },
@@ -207,6 +219,7 @@ const operatingDays = computed({ get: () => answers.value.operatingDays || [], s
 const canEdit = computed(() => leaseCanEdit.value && record.value?.permissions.edit && ['draft', 'needs_review'].includes(questionnaire.value?.status) && !busy.value)
 const storedComment = computed(() => record.value?.comments?.[selectedId.value]?.general)
 const canReviewResilience = computed(() => record.value?.permissions.reviewRoles.includes('resilience'))
+const canUnlock = computed(() => Boolean(record.value?.permissions.unlock) && ['submitted', 'signed_off', 'needs_review'].includes(questionnaire.value?.status))
 const filteredProcesses = computed(() => record.value.questionnaires.filter(item => item.process.path.toLowerCase().includes(processSearch.value.toLowerCase())))
 const progressFor = item => questionnaireProgress(item, record.value.source)
 const progress = computed(() => questionnaire.value ? progressFor(questionnaire.value) : { answered: 0, blockers: [] })
@@ -273,6 +286,25 @@ async function act(action, extra = {}) {
   if (ok && action !== 'save_comment') { reopenReason.value = ''; reviewComment.value = '' }
   return ok
 }
+function openUnlockDialog() {
+  reopenReason.value = ''
+  reopenError.value = ''
+  unlockDialogOpen.value = true
+}
+function closeUnlockDialog() {
+  unlockDialogOpen.value = false
+  reopenReason.value = ''
+  reopenError.value = ''
+}
+async function confirmUnlock() {
+  const reason = reopenReason.value.trim()
+  if (!reason) {
+    reopenError.value = 'Enter a reason to unlock this questionnaire.'
+    return
+  }
+  reopenError.value = ''
+  if (await act('reopen', { reason })) closeUnlockDialog()
+}
 function exportData() {
   error.value = ''
   try { exportArtefact(record.value, 'business-impact-analysis', biaExportSections(record.value)) }
@@ -281,6 +313,8 @@ function exportData() {
 </script>
 
 <style scoped>
+.bia-unlock-error { color: #a3332c; font-size: 12px; margin: 8px 0 0; }
+.bia-unlock-actions { align-items: center; display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
 .bia-review-controls { border: 0; margin: 0; min-width: 0; padding: 0; }
 .bia-page { width: 100%; max-width: none; margin: 0; }
 .bia-hero { padding: 28px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
@@ -353,8 +387,6 @@ function exportData() {
 .bia-review-card--done { border-color: #b9ddcd; background: #f8fcfa; }
 .bia-footer { display: flex; align-items: center; gap: 20px; justify-content: space-between; border-top: 1px solid #dfe7ec; margin-top: 26px; padding-top: 22px; }
 .bia-footer .pa-note { max-width: 560px; }
-.bia-reopen { display: flex; gap: 16px; align-items: end; border-top: 1px solid #dfe7ec; padding-top: 20px; margin-top: 24px; }
-.bia-reopen label { flex: 1; }
 .bia-comment-meta { display: flex; align-items: center; gap: 16px; margin: -6px 0 18px; }
 .bia-comment-meta .pa-note { margin: 0; }
 .bia-audit, .pa-audit p { overflow-wrap: anywhere; }
@@ -374,7 +406,7 @@ function exportData() {
   .bia-overview small { display: block; line-height: 1.7; }
   .bia-grid, .bia-review-grid, .bia-risk-row { grid-template-columns: minmax(0, 1fr); }
   .bia-question-group { padding: 20px 18px; }
-  .bia-app-picker, .bia-footer, .bia-reopen { flex-direction: column; align-items: stretch; }
+  .bia-app-picker, .bia-footer { flex-direction: column; align-items: stretch; }
   .bia-choices button { padding: 10px 14px; }
 }
 </style>

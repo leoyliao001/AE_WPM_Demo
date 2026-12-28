@@ -94,7 +94,7 @@ def _gantt_stage_status(tree, cohort_mode, stage_id):
         for row in (milestone["cohorts"] if milestone["cohortTracked"] else [milestone])
     ]
     planned = sum(1 for row in leaves if (row.get("plan") or {}).get("start"))
-    if leaves and planned == len(leaves) and cohort_mode != "pending":
+    if leaves and planned == len(leaves) and cohort_mode in ("cohorts", "project"):
         return SECURED
     return IN_PROGRESS if planned else NOT_STARTED
 

@@ -37,6 +37,7 @@ def send_next_stage_notification(submission: MigrationIntakeSubmission, role: st
         return False, []
 
     role_label = ROLE_LABELS[role]
+    source = "Stakeholder Registration" if role in {"elt", "gsc_head"} else "Input for Approval"
     approval_url = _approval_url(submission, role)
     subject = f"Approval required: {submission.migration_request_id} - {role_label} review"
     text_body = "\n".join([
@@ -91,7 +92,7 @@ def send_next_stage_notification(submission: MigrationIntakeSubmission, role: st
                             <tr><td style="padding:12px 4px;color:#5d6b76;vertical-align:top;">Proposed Scope</td><td style="padding:12px 4px;font-weight:600;line-height:1.45;">{escape(submission.proposed_scope)}</td></tr>
                         </table>
                     </td></tr>
-                    <tr><td style="padding:4px 32px 30px;"><a href="{escape(approval_url, quote=True)}" style="background:#0073ab;border-radius:3px;color:#ffffff;display:inline-block;font-size:14px;font-weight:700;padding:12px 18px;text-decoration:none;">Open Migration Approval</a><p style="color:#71808c;font-size:11px;line-height:1.5;margin:20px 0 0;">You received this email because you are configured as the {escape(role_label)} approver in Input for Approval. This is an automated notification; please do not reply directly.</p></td></tr>
+                    <tr><td style="padding:4px 32px 30px;"><a href="{escape(approval_url, quote=True)}" style="background:#0073ab;border-radius:3px;color:#ffffff;display:inline-block;font-size:14px;font-weight:700;padding:12px 18px;text-decoration:none;">Open Migration Approval</a><p style="color:#71808c;font-size:11px;line-height:1.5;margin:20px 0 0;">You received this email because you are configured as the {escape(role_label)} approver in {source}. This is an automated notification; please do not reply directly.</p></td></tr>
                 </table>
             </td></tr></table>
         </body></html>"""

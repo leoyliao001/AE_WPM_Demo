@@ -2,7 +2,7 @@ from django.db import transaction
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import MigrationIntakeSubmission, OpportunityAssessmentScope, ProjectPageEditLease, StakeholderRegistration
+from api.models import MigrationIntakeSubmission, ProjectPageEditLease, StakeholderRegistration
 from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
 from api.services.business_impact_analysis import context as impact_context
 from api.services.project_artefacts import project_permissions
@@ -43,8 +43,8 @@ def _permission_flags(request, project, page, email):
         is_requestor = email == normalize_email(project.requestor)
         admin = is_super_admin(email)
         manager = email in _migration_manager_emails(project, registration)
-        can_unlock = manager and OpportunityAssessmentScope.objects.filter(project=project, locked_at__isnull=False).exists()
-        return is_requestor or admin or manager, is_requestor or admin or can_unlock
+        allowed = is_requestor or admin or manager
+        return allowed, allowed
     if page == "people-consultation-compliance":
         _, error = authorize_consultation(request, project)
         return error is None, error is None
@@ -56,7 +56,7 @@ def _permission_flags(request, project, page, email):
         permissions = project_permissions(project, email, kind)
         can_edit = (
             permissions["view"] if page == "bau-controls" else
-            permissions["edit"] or (permissions["area"] or permissions["reopen"] if page == "resources" else permissions["it"])
+            permissions["edit"] or permissions["reopen"] or (permissions["area"] if page == "resources" else permissions["it"])
         )
         return permissions["view"], can_edit
     return True, True  # Gantt has no project-role restriction.

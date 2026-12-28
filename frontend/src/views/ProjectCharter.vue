@@ -16,7 +16,7 @@
           <ProjectEditSessionBar :session="session" inline />
           <mc-button appearance="neutral" variant="outlined" fit="small" label="Reload latest" :disabled="busy" @click="reload" />
           <mc-button v-if="charter.canEdit" appearance="neutral" variant="outlined" fit="small" label="Save draft" :disabled="busy || !leaseCanEdit" @click="save('save')" />
-          <mc-button v-if="charter.canSubmit" appearance="primary" fit="small" label="Submit" :disabled="busy || !leaseCanEdit" @click="submit" />
+          <mc-button v-if="charter.canSubmit" appearance="primary" fit="small" label="Complete Artefact" :disabled="busy || !leaseCanEdit" @click="submit" />
           <mc-button v-if="charter.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="busy || !leaseCanEdit" @click="showUnlock = !showUnlock" />
         </div>
       </header>
@@ -91,7 +91,7 @@
         <p class="charter-muted">Task completion is shown below, not a formal tollgate approval outcome. Dates require a saved plan.</p>
         <div class="charter-table-scroll">
           <table>
-            <thead><tr><th>Phase &gt; tollgate</th><th>Migration deliverables</th><th>Timeline</th><th>Task progress</th><th>Charter note</th></tr></thead>
+            <thead><tr><th>Phase &gt; tollgate</th><th>Migration deliverables</th><th>Timeline</th><th>Task progress</th><th>Charter note (optional)</th></tr></thead>
             <tbody><tr v-for="item in charter.sources.deliverables" :key="item.id">
               <th scope="row">{{ item.phase }}</th><td>{{ item.description }}</td>
               <td>{{ item.timeline || 'Source not provided' }}</td>
@@ -111,24 +111,45 @@
         </section>
         <section class="charter-panel" aria-labelledby="charter-criteria">
           <div class="charter-section-head"><h2 id="charter-criteria"><span class="charter-number">7</span>Success criteria &amp; sign-off</h2></div>
-          <span class="charter-source charter-source--editable">Automatic + additional</span>
-          <ul><li v-for="criterion in charter.sources.autoCriteria" :key="criterion">{{ criterion }} <small>(automatic)</small></li>
-            <li v-for="(criterion, index) in criteria" :key="index">
-              <template v-if="canEditContent"><input v-model="criteria[index]" :aria-label="`Additional success criterion ${index + 1}`" maxlength="1000" :disabled="busy" /><button type="button" :disabled="busy" @click="criteria.splice(index, 1)">Remove</button></template>
-              <template v-else>{{ criterion }}</template>
-            </li></ul>
-          <p v-if="!charter.sources.autoCriteria.length" class="charter-muted">Automatic criteria will appear when final FTE is locked. Benefit and target-date criteria await structured source data.</p>
-          <label v-if="canEditContent" class="charter-new-criterion">Additional success criterion
-            <input v-model="newCriterion" maxlength="1000" :disabled="busy" @keydown.enter.prevent="addCriterion" />
-          </label>
-          <button v-if="canEditContent" type="button" :disabled="busy || !newCriterion.trim()" @click="addCriterion">+ Add criterion</button>
+          <span v-if="criteriaRequired" class="charter-source charter-tag--warn">Action required</span>
+          <span v-else class="charter-source charter-source--editable">Automatic + additional</span>
+          <div class="charter-criteria-group">
+            <h3>Automatic</h3>
+            <ul class="charter-auto"><li v-for="criterion in charter.sources.autoCriteria" :key="criterion">{{ criterion }}</li></ul>
+            <p v-if="!charter.sources.autoCriteria.length" class="charter-muted">Automatic criteria will appear when final FTE is locked. Benefit and target-date criteria await structured source data.</p>
+          </div>
+          <div id="charter-additional" ref="additionalRef" class="charter-criteria-group" tabindex="-1">
+            <div class="charter-criteria-head">
+              <h3>Additional</h3>
+              <span v-if="hasCriteria" class="charter-tag charter-tag--ok">✓ {{ criteriaCount }} added</span>
+              <span v-else class="charter-tag charter-tag--warn">Required · 0 added</span>
+            </div>
+            <ul v-if="criteria.length" class="charter-additional-list">
+              <li v-for="(criterion, index) in criteria" :key="index">
+                <template v-if="canEditContent"><input v-model="criteria[index]" :aria-label="`Additional success criterion ${index + 1}`" maxlength="1000" :disabled="busy" /><button type="button" :disabled="busy" @click="criteria.splice(index, 1)">Remove</button></template>
+                <template v-else>{{ criterion }}</template>
+              </li>
+            </ul>
+            <div v-if="canEditContent" :class="['charter-add-row', { 'charter-empty-box': !criteria.length }]">
+              <p v-if="!criteria.length">No additional criterion yet. Add at least one measurable criterion before Complete Artefact.</p>
+              <div>
+                <input v-model="newCriterion" maxlength="1000" aria-label="New additional success criterion" placeholder="e.g. Receiving team meets SLA for 2 consecutive months" :disabled="busy" @keydown.enter.prevent="addCriterion" />
+                <button type="button" :disabled="busy || !newCriterion.trim()" @click="addCriterion">Add</button>
+              </div>
+            </div>
+            <p v-else-if="!criteria.length" class="charter-empty-box">
+              No additional criterion yet — select <strong>Edit</strong> to add at least one before Complete Artefact.
+            </p>
+          </div>
           <h3>Completeness checks</h3>
           <ul class="charter-checks"><li v-for="check in charter.sources.completeness" :key="check.source" :class="{ 'charter-missing': !check.complete }">
             {{ check.complete ? 'Ready: ' : 'Missing: ' }}<RouterLink :to="sourceLink(check.source)">{{ check.label }}</RouterLink>
-          </li></ul>
+          </li>
+            <li :class="{ 'charter-missing': !hasCriteria }">{{ hasCriteria ? 'Ready: ' : 'Missing: ' }}<a href="#charter-additional" @click.prevent="focusAdditional">At least one additional success criterion</a></li>
+          </ul>
           <h3>Sign-off roles · from Stakeholder Registration</h3>
           <ul><li v-for="role in charter.sources.signatories" :key="role.role">{{ roleLabels[role.role] }}: {{ role.people.map(person => person.name).join(', ') || 'Not assigned / not locked' }}</li></ul>
-          <p class="charter-muted">Submit locks the Charter; it does not start a separate approval or sign-off.</p>
+          <p class="charter-muted"><strong>Complete Artefact</strong> locks the Charter; it does not start a separate approval or sign-off.</p>
         </section>
       </div>
       <details class="charter-panel"><summary>Draft change history ({{ charter.auditLog.length }})</summary>
@@ -158,6 +179,14 @@ const vision = ref('')
 const notes = ref({})
 const criteria = ref([])
 const newCriterion = ref('')
+const criteriaCount = computed(() => criteria.value.filter(item => item.trim()).length)
+const hasCriteria = computed(() => criteriaCount.value > 0)
+const criteriaRequired = computed(() => charter.value && !charter.value.locked && !hasCriteria.value)
+const additionalRef = ref(null)
+function focusAdditional() {
+  additionalRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  additionalRef.value?.focus({ preventScroll: true })
+}
 const unlockReason = ref('')
 const showUnlock = ref(false)
 const editingVision = ref(false)
@@ -173,10 +202,7 @@ const missingItems = computed(() => {
   if (!charter.value) return []
   const missing = charter.value.sources.completeness.filter(check => !check.complete).map(check => check.label)
   if (!vision.value.trim()) missing.push('Vision')
-  charter.value.sources.deliverables.forEach(item => {
-    if (!String(notes.value[item.id] || '').trim()) missing.push(`${item.phase} note`)
-  })
-  if (!criteria.value.some(item => item.trim())) missing.push('At least one additional success criterion')
+  if (!hasCriteria.value) missing.push('At least one additional success criterion')
   return missing
 })
 useTopbarNotice(computed(() => {
@@ -384,7 +410,22 @@ td:last-child { min-width: 180px; }
 .charter-missing, .charter-error { color: #be3030 !important; }
 .charter-warning { background: #fff6dd; border: 1px solid #f3d288; padding: 12px; }
 .charter-storage-link { color: #006bb8; font-size: 13px; font-weight: 600; }
-.charter-new-criterion { display: block; font-size: 12px; margin-bottom: 6px; }
+.charter-criteria-group { margin-top: 12px; }
+.charter-criteria-group:focus { outline: none; }
+.charter-criteria-group h3 { margin: 0 0 6px; }
+.charter-criteria-head { align-items: center; display: flex; gap: 8px; margin-bottom: 6px; }
+.charter-criteria-head h3 { margin: 0; }
+.charter-auto { color: #5a6b7b; }
+.charter-tag { border-radius: 10px; font-size: 11px; font-weight: 600; padding: 2px 8px; }
+.charter-tag--ok { background: #e6f4ea; color: #16763b; }
+.charter-tag--warn { background: #fff4d6; border-radius: 10px; color: #8a5a00; font-weight: 600; }
+.charter-additional-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.charter-additional-list li { align-items: center; display: flex; gap: 8px; margin-bottom: 6px; }
+.charter-additional-list input { flex: 1; }
+.charter-add-row > div { display: flex; gap: 8px; }
+.charter-add-row input { flex: 1; }
+.charter-empty-box { background: #fffbf0; border: 1px dashed #e0b450; border-radius: 4px; color: #5c4400; font-size: 13px; margin: 0; padding: 12px; }
+.charter-empty-box p { margin: 0 0 8px; }
 .charter-empty-chart { align-items: center; background: #f6f9fc; color: #718096; display: flex; font-size: 13px; line-height: 1.6; margin-top: 16px; min-height: 150px; padding: 18px; }
 ul { padding-left: 18px; }
 .charter-checks a { color: inherit; }

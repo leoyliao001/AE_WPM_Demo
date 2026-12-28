@@ -111,7 +111,7 @@
 
       <mc-accordion-item id="gantt-rules-planning" heading="Planning, Owner and editing" icon="mi-calendar" fit="medium" expanded>
         <ul slot="body" class="rules-list">
-          <li>The Gantt can be edited only after Resources is completed and locked. Add cohorts in Resources, or select <strong>No cohorts required</strong> to plan each milestone once at project level. Until that choice is confirmed, the reminder at the top of the Gantt links to Resources.</li>
+          <li>Project-level milestones can be edited before Resources is confirmed. For each cohort, select <strong>Complete Milestone</strong> in <strong>Resources → Execution</strong>, then refresh Gantt to see its milestones. The top-bar reminder links to Resources when cohort confirmation is pending. If the project does not use cohorts, select <strong>No cohorts required</strong> and confirm Resources to plan each milestone once at project level.</li>
           <li>Any signed-in user can edit Plans and Owners; the Gantt has no project-role restriction.</li>
           <li>Click <strong>Edit</strong> to take the edit session; only one person can edit the Gantt at a time. A session lasts up to 10 minutes and <strong>Finish editing</strong> releases it; a Super Admin can <strong>Override</strong> another user's session with a reason. Changes are kept locally until <strong>Save</strong>; <strong>Discard changes</strong> reloads the saved plan.</li>
           <li>Click a milestone name or its Gantt bar to open the side panel. Planned Start / End can be picked as exact dates or as calendar weeks (Monday to Sunday). Wk52 includes any extra week before the next year's Wk01. Planned End must be on or after Planned Start. <strong>Apply</strong> keeps the change in the page; <strong>Clear Plan</strong> removes it.</li>
@@ -169,7 +169,7 @@ const STAGES = [
     rows: [
       {
         ...pageLock('Stakeholder Registration', 'Registration complete', 'Stakeholder Registration'),
-        notes: ['Lock Page is available only after every required role is filled and individually locked. Unlocking a required role also unlocks the page.'],
+        notes: ['Complete Artefact requires every role to be individually locked, including optional roles marked Not applicable. Unlocking a required role also unlocks the page.'],
       },
       pageLock('Opportunity Assessment', 'OA finalized', 'Opportunity Assessment'),
       pageLock('Scope Statement', 'Scope finalized', 'Scope Statement'),

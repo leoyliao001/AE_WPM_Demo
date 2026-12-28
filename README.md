@@ -59,8 +59,9 @@ Owner comes from the project's saved Stakeholder Registration Migration Managers
 
 The assessment page reuses `refer doc/WPM_Pulse_OA_Task_Scoping.html`, including its complete 1,670-task catalogue and both scoping methods. Keep that file in the deployed repository: Vite bundles the UI, and the backend reads its catalogue to validate immutable task taxonomy. Restart the backend and rebuild the frontend together when changing the template.
 
-Save persists drafts and synchronizes the active task rows for downstream pages.
-Lock validates every row of the active method and requires at least one task.
+**Save Draft** persists the entire assessment without locking and synchronizes
+the active task rows for downstream pages. **Complete Artefacts** validates every
+row of the active method, requires at least one task, and saves and locks the page.
 Location, task details, readiness, frequency, unit, positive volume and task
 time, and the migration decision must be complete; a No decision also requires
 an exception. Catalogue groups are all checked. Saved draft and failed-lock
@@ -71,7 +72,7 @@ not start the assessment. Existing locked records remain locked.
 
 Apply migration `0056_opportunity_assessment_scope` before deploying the new page. `opportunity_assessment_scope` stores both method datasets, the active method and a revision per project. Saving also synchronizes the active method into `opportunity_assessment`; the other method remains in the project snapshot to avoid double counting in downstream consumers. New row fields, including country, migration decision and exception, are retained in `scope_details`. Existing task rows and their legacy details are retained on first load.
 
-Save and Reload use the authenticated project `opportunity-assessment/task-scope/` API, not browser local storage. The intake requestor, assigned Migration Managers and Super Admins can open the assessment; only the requestor and Super Admins can edit and lock it. Assigned Migration Managers and Super Admins can unlock it with a reason. The lock notice shows the saved Migration Manager email addresses used for this permission. Stale revisions are rejected instead of silently overwriting another edit. CSV import/export uses the supplied template format and locks uploads to the project's migration request ID.
+Save Draft and Reload use the authenticated project `opportunity-assessment/task-scope/` API, not browser local storage. The intake requestor, assigned Migration Managers and Super Admins can open the assessment. Only the requestor and Super Admins can edit and save drafts; only assigned Migration Managers and Super Admins can complete the page or unlock it with a reason. The lock notice shows the saved Migration Manager email addresses used for this permission. Stale revisions are rejected instead of silently overwriting another edit. CSV import/export uses the supplied template format and locks uploads to the project's migration request ID.
 
 Download template and Export include every row in the active scoping method,
 including all catalogue country groups, regardless of filters or selections.
@@ -85,7 +86,7 @@ reference and hierarchy; catalogue uploads update existing country groups only.
 Missing editable columns leave their values unchanged, while blank editable
 cells clear them. Calculated fields are not imported. The whole file is checked
 before any draft changes are applied; errors identify the CSV lines to correct.
-A successful upload still requires Save or Lock to persist and synchronize it.
+A successful upload still requires Save Draft or Complete Artefacts to persist and synchronize it.
 
 FTE follows the supplied template: `volume * monthly frequency * minutes per unit / 60 / 140`. The 140 productive hours per month is the template's current assumption; confirm it before adopting a different organization-wide FTE standard.
 
@@ -311,7 +312,11 @@ comments, returns, rejections and the separate final review, do not require
 this session. The workflow version check still applies to project-side saves.
 
 The standalone personal review trays are `/approval-cycle/gsc-head-1` and
-`/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). Regular users see
+`/approval-cycle/elt` (queue scopes `gsc_head` and `elt`). The project's
+reviewers are the people in the locked **GSC Head-1** and **ELT** roles in
+Stakeholder Registration; Approval Input ELT / GSC Head columns are not used for
+project routing. Unlocked or N/A roles have no reviewer. BPM still comes from
+Approval Input. Regular users see
 only projects assigned to them for that tray's role, including when viewing
 their own past decisions. Super Admins see all pending, approved and returned
 projects in each tray, regardless of the assigned reviewer. Only the current
@@ -330,7 +335,7 @@ while forms are open, changes are unsaved or a write is in progress.
 For a `[TEST] ` project only, an operator can provision `testFinalReviewer`
 in that workflow's `project_approval` JSON to assign both online reviews
 to one tester. This is not an API input. Remove the key after testing to
-restore shared Approval Input routing. The normal review order still applies.
+restore Stakeholder Registration routing. The normal review order still applies.
 
 Resources cannot be confirmed or reopened while a Gantt edit session is active,
 because these actions change the availability of the saved cohort plan.
@@ -500,10 +505,11 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   data. Saving stores Charter-owned vision, notes and editable additional criteria
   without locking. Regenerate changes the local vision only until saved.
 - Only the original requestor can submit. The draft must first be saved against
-  current sources, with vision, all five phase notes and at least one additional
+  current sources, with vision and at least one additional
   criterion, plus locked complete Scope, an approved Business Case and all four
-  sign-off roles locked. Missing items are shown without submitting.
-- Submit locks a complete page snapshot without starting a separate approval or
+  sign-off roles locked. Phase notes are optional. Missing required items are
+  shown without submitting.
+- **Complete Artefact** locks a complete page snapshot without starting a separate approval or
   sign-off. Critical source changes mark the locked snapshot Needs review; normal
   Gantt task progress alone does not. Unlock requires a reason and is restricted
   to the assigned Migration Manager or a Super Admin. It discards the snapshot,
@@ -523,7 +529,7 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   evidence files are saved immediately on upload. A confirmed item
   requires a completion date and evidence or an outcome; saving it freezes that
   item until it is reopened with a reason.
-- Confirm checklist locks the entire page without starting an approval. Open
+- Complete Artefact locks the entire page without starting an approval. Open
   items are allowed only after an explicit warning is acknowledged; they remain
   visible as warnings on Project Phases and Gantt.
 - Only the assigned Migration Manager or a Super Admin can unlock the page,
@@ -642,7 +648,7 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   Apply migration **0094** before release. BPM, FBP and super admins can download
   evidence. PID updates use the project Approvals lease; uploading the three-column
   CSV only fills the form, and Submit is required to save.
-- Complete/submit validates submitted Scope, all locked FTE, financial readiness,
+- **Complete Artefact** validates submitted Scope, all locked FTE, financial readiness,
   business owner, dates and required narrative, then sends the project to BPM
   Budget Review. Area Head, PMO, FBP and WPM no longer receive new project
   approval tasks; their existing records are retained. The project Request
@@ -753,16 +759,20 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   Editors can search
   the people directory by name or email to assign a Migration Manager, even
   if the person is not a Migration Team Manager. The assignment applies only
-  to the project. Lock each required role, then manually select
-  **Lock Page** to mark the registration Secured in Project Phases and Gantt.
+  to the project. Save drafts or lock assignments from the role editor.
+  Save and lock sends only the selected role and its new team members in a
+  single request; other role assignments are unchanged. After
+  every role is locked, an assigned Migration Manager or Super Admin can select
+  **Complete Artefact** to lock the page and mark it Secured in Project Phases
+  and Gantt.
   At intake, non-empty WPM Focals defaults are automatically locked and
   logged by System. Empty defaults remain unlocked. Explicit unlocks are
-  respected; subsequent changes use Save and lock. Lock Page remains manual.
-  Optional roles need not be locked, but the page must be unlocked before
-  changing them. The header counts filled roles across all cards (N/A is
-  not filled). Progress and outstanding actions count required roles only.
-  Unlocking a required role also clears page completion. Existing
-  registrations require a manual Lock Page after deploying migration 0089.
+  respected; subsequent changes use Save and lock.
+  Optional roles can be assigned or marked Not applicable before locking.
+  The header counts filled roles across all cards (N/A is not filled).
+  Assignment progress counts required roles only. Only an assigned Migration
+  Manager or Super Admin can unlock the whole page, either directly or by
+  unlocking a required role. Existing page locks are not changed.
 - Portfolio Overview shows the effective Migration Manager assignment from
   Stakeholder Registration, including Migration Team defaults before the
   registration is saved. The Projects tab summarizes portfolio health and
@@ -946,16 +956,22 @@ marked No. The headcount agreement has one shared **Attachement** upload and
 download list (PDF, DOCX, MSG or XLSX, up to 20 MB per file). Existing job-level
 files are retained and linked to their statement by migration 0052.
 
-Authorised editors can save incomplete drafts and use a single **Lock / Unlock**
-control. Save does not lock the page, and the top bar lists outstanding lock
-requirements. Lock saves the current changes and requires complete JL1–JL4
-values and manually confirmed Migratable FTE. Assumptions and attachments are
-optional. Lock freezes all editable fields and uploads; downloads remain
-available. Unlock requires a reason and preserves values and files. Existing
+**Permissions & editing rules** is the first control in the page header.
+**Save draft** saves incomplete input without locking. GSC Leaders and Area
+POCs whose assignments are locked in Stakeholder Registration can edit Scope
+details, upload attachments, and use **Complete Artefact** or **Unlock**.
+Only Super Admins can enter and confirm the top-level Migratable FTE; being a
+Super Admin does not by itself grant access to the other edit or lock actions.
+The top bar lists outstanding completion requirements. **Complete Artefact**
+saves the current changes and requires complete JL1–JL4 values and manually
+confirmed Migratable FTE. Assumptions and attachments are optional. Completion
+locks editable fields and uploads; downloads remain available. **Unlock**
+requires a reason and preserves values and files. Existing
 partially locked statements can be unlocked in one action. Existing submitted
 and locked statements remain locked with their history intact. Unlocking Scope
 can flag a submitted Business Case for review. A changed Intake can require
-Scope review without changing the page lock; unlock, review and lock again.
+Scope review without changing the page lock; unlock, review and select
+**Complete Artefact** again.
 The top bar warns if Opportunity Assessment is not locked; this does not block
 Scope, and its displayed OA totals continue to follow the current OA data.
 Save/upload errors remain inline without hiding the form.
@@ -963,7 +979,7 @@ Save/upload errors remain inline without hiding the form.
 **Migratable FTE** is an independent manual Scope total, initially prefilled from
 the JL final agreement total, not an automatically authoritative aggregate.
 The user must explicitly confirm it; editing its value clears confirmation.
-Drafts may be saved before confirmation, but Lock requires confirmation.
+Drafts may be saved before confirmation, but **Complete Artefact** requires it.
 The saved manual value is never replaced by subsequent JL changes. Reconciliation
 uses this manual total plus exceptions against Intake ambition. Business Case and
 Charter read the confirmed manual total from Scope; new Business Case snapshots
@@ -1006,7 +1022,10 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   of an assigned role are visibly marked and audited. Review actor/time are
   server-generated. All four reviews are required for final sign-off by Area,
   Execution or a BIA administrator.
-- A reasoned reopen clears current reviews while preserving history. Changes to
+- Only the assigned **Migration Manager** or a Platform **Super Admin** can
+  **Unlock** a submitted / signed-off questionnaire (button before Export Excel).
+  A reason is required; unlocking returns the process to draft and clears current
+  reviews while preserving history. Changes to
   Intake source fields, Scope, process coverage or reviewer assignments invalidate
   existing reviews/sign-off. GET shows current source data without writing;
   the next mutation logs old/new source snapshots and invalidates affected reviews.
@@ -1031,6 +1050,11 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   permissions, Scope changes and the locked state. It may link to Scope;
   after confirmation it identifies who can help with an unlock. Other Initiate
   artefacts use the same presentation for their own applicable requirements.
+  Gantt project-level milestones can be edited before Resources is confirmed.
+  Each cohort appears in Gantt after **Complete Milestone** is selected for it in
+  **Resources → Execution**. The Gantt reminder links to Resources while cohort
+  confirmation is pending. **No cohorts required** still takes effect after
+  final Resources confirmation.
   Approval and Gantt reminders reached from Project Phases are scoped to that
   navigation context; their existing contextual messages remain available.
 - Plan, Execute, Monitor & Control, and Close & Realise Value reuse these
@@ -1063,8 +1087,11 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
 - Area PIDs can be submitted separately and are then immutable until reopened
   with a reason. Final Resources confirmation requires a row count matching Scope
   and complete Area / onboarding details. Confirmation freezes all views;
-  reopening requires a reason. A subsequent Scope change removes Secured status
-  until reviewed and reconfirmed.
+  reopening requires a reason. A subsequent Scope change to its status, review
+  flag, population or per-JL Final FTE removes Secured status and shows **Needs
+  review** in Project Phases until reviewed and reconfirmed. Unlocking and
+  re-completing Scope with the same population / FTE does not (the Scope revision
+  is not part of the Resources / Access & Enablement source version).
 - Resources Excel export includes all positions, Area data, HR / TAA data and
   audit history. Import accepts the exported **Execution** sheet, upserts by
   Position ID and imports only Execution-owned columns. It preserves saved Area
@@ -1082,8 +1109,10 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   open barriers are highlighted. Five standard IT items (laptop, headset,
   monitor, VPN, MFA) use Scope population as required quantity. All must match
   before IT confirmation. Changing quantities or Scope invalidates confirmation.
-  Submit requires all access secured and explicit IT confirmation; the confirmed
-  record freezes and can be reopened only with a reason.
+  Complete Artefact requires all access secured and explicit IT confirmation; the confirmed
+  record freezes. Only the assigned Migration Manager or a Platform Super Admin
+  can unlock it (Unlock, before Export) with a reason; unlocking returns it to
+  draft and clears the IT confirmation.
 - Read access: Requestor, project roster members, or the relevant artefact
   administrator. Requestor / locked WPM Focal can edit Resources and system /
   barrier records and submit. A locked Area POC can update and submit Area

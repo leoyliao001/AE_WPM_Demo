@@ -37,12 +37,11 @@
       </mc-tab-bar>
       <GanttRulesGuide v-if="activeTab === 'rules'" />
       <div v-show="activeTab === 'gantt'">
-      <div v-if="ganttCohortMode !== 'project'" class="gantt-phase-filter">
+      <div v-if="cohortNames.length" class="gantt-phase-filter">
         <mc-multi-select
           id="gantt-project-phase"
           label="Project Phase"
           :value.prop="selectedCohortValues"
-          :disabled="!resourcesReady"
           listsearch
           fit="medium"
           width="full-width"
@@ -98,7 +97,7 @@
               variant="filled"
               fit="small"
               label="Save"
-              :disabled="saving || loading || !editMode || !resourcesReady"
+              :disabled="saving || loading || !editMode"
               @click="saveGantt"
             />
           </div>
@@ -561,7 +560,6 @@ const weeks = computed(() => timelineWeeks.value.map(week => ({
   ...week,
   calendarWeek: `Wk${String(ganttWeekNumber(week.calendarWeekNumber)).padStart(2, '0')}`
 })))
-const resourcesReady = ref(false)
 const ganttCohortMode = ref('pending')
 const tree = ref({ stages: [], ownerOptions: [] })
 /** Editable Plan/Owner per milestone item id; savedItems is the last persisted copy. */
@@ -570,15 +568,15 @@ const savedItems = ref({})
 const cohortNames = ref([])
 
 useTopbarNotice(computed(() => {
-  if (loading.value || loadError.value || ganttCohortMode.value !== 'pending') return null
+  if (loading.value || loadError.value || !['pending', 'partial'].includes(ganttCohortMode.value)) return null
   return {
     heading: 'Gantt needs attention',
-    blockersHeading: 'Cohorts are not confirmed in Resources',
+    blockersHeading: ganttCohortMode.value === 'partial'
+      ? 'Some cohorts are not confirmed in Resources'
+      : 'Cohorts are not confirmed in Resources',
     blockers: [{
       key: 'resources-cohorts',
-      message: resourcesReady.value
-        ? 'Reopen Resources, add cohorts or select No cohorts required, then confirm Resources again. Until then, the Gantt artefacts in Project Phases cannot be secured.'
-        : 'In Resources, add cohorts or select No cohorts required, then confirm Resources. Gantt editing is disabled until Resources is confirmed.',
+      message: 'In Resources → Execution, select Complete Milestone for each cohort, then refresh Gantt. Only completed cohorts appear here. You can still edit the milestones shown. If the project does not use cohorts, select No cohorts required and confirm Resources.',
       to: `/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`,
       linkLabel: 'Open Resources',
     }],
@@ -755,7 +753,6 @@ const applyWeeks = (data, projectData) => {
 }
 
 const applyGanttPayload = (data, projectData = null) => {
-  resourcesReady.value = data?.resources_ready === true
   ganttCohortMode.value = data?.cohort_mode ?? (data?.cohort_names?.length ? 'cohorts' : 'pending')
   updateCohortOptions(data?.cohort_names)
   tree.value = data?.milestoneTree || { stages: [], ownerOptions: [] }
@@ -1056,7 +1053,6 @@ const loadAll = async () => {
   closeDrawer()
   project.value = null
   isDirty.value = false
-  resourcesReady.value = false
   ganttCohortMode.value = 'pending'
   cohortNames.value = []
   selectedCohorts.value = null
@@ -1094,7 +1090,6 @@ const refreshPhaseStatus = async () => {
     if (isDirty.value) {
       // Refresh statuses and Actual dates but keep unsaved Plan/Owner edits.
       const edits = items.value
-      resourcesReady.value = data?.resources_ready === true
       ganttCohortMode.value = data?.cohort_mode ?? (data?.cohort_names?.length ? 'cohorts' : 'pending')
       updateCohortOptions(data?.cohort_names)
       tree.value = data?.milestoneTree || tree.value
@@ -1157,7 +1152,7 @@ const persistGantt = async () => {
 }
 
 const saveGantt = async () => {
-  if (!resourcesReady.value || !editMode.value || saving.value || loading.value || reasonDialogOpen.value) return
+  if (!editMode.value || saving.value || loading.value || reasonDialogOpen.value) return
   const changes = getPlanChangesRequiringReason()
   if (changes.length && !draftCoversPlanChanges(changes)) {
     pendingPlanChanges.value = changes
@@ -1173,12 +1168,12 @@ const saveGantt = async () => {
 
 const pending = computed(() => loading.value || saving.value || refreshing.value)
 useUnsavedChanges(isDirty, pending)
-const session = useArtefactEditSession('gantt', { reload: loadAll, dirty: isDirty, pending, eligible: () => resourcesReady.value })
+const session = useArtefactEditSession('gantt', { reload: loadAll, dirty: isDirty, pending })
 const ownerSearch = useDirectorySearch(
   computed(() => `/api/migration-dashboard/projects/${encodeURIComponent(route.params.id)}/gantt/people/`),
   { headers: () => ({ 'X-Project-Edit-Token': session.token.value }) },
 )
-const editMode = computed(() => session.canEdit.value && resourcesReady.value)
+const editMode = session.canEdit
 onMounted(loadAll)
 watch(() => route.params.id, loadAll)
 </script>

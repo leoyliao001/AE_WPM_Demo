@@ -44,7 +44,7 @@ from api.services.business_impact_analysis import (
     context as business_impact_context,
     effective_questionnaire,
 )
-from api.services.project_artefacts import access_summary, resource_ready, scope_source
+from api.services.project_artefacts import access_summary, resource_ready, scope_source, scope_version_matches
 from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.people_directory import search_people
 from api.services.project_page_edit_lease import require_write
@@ -143,14 +143,17 @@ def _resource_cohort_names(project):
 
 
 def _gantt_cohort_configuration(project, resources_ready):
-    if not resources_ready:
-        return "pending", []
     names = _resource_cohort_names(project)
     if names:
-        return "cohorts", names
-    if ProjectResources.objects.filter(project=project, no_cohorts_required=True).exists():
+        from api.services.gantt_derived import resource_tab_completions
+
+        completions = resource_tab_completions(project)
+        confirmed = [name for name in names if ("execution", name) in completions]
+        if confirmed:
+            return ("cohorts" if len(confirmed) == len(names) else "partial"), confirmed
+    elif resources_ready and ProjectResources.objects.filter(project=project, no_cohorts_required=True).exists():
         return "project", names
-    return "pending", names
+    return "pending", []
 
 
 def _cohort_task_id(stage, cohort_name):
@@ -257,23 +260,29 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
 
     resources = ProjectResources.objects.filter(project=project).first()
     scope_data = scope_source(project)
+    resources_current = bool(resources and scope_version_matches(resources.source_version, scope_data))
     set_state(
         "phase-resources",
         complete=bool(
             resources
             and resources.status == "confirmed"
-            and resources.source_version == scope_data["version"]
+            and resources_current
             and resource_ready(resources.rows, scope_data)
         ),
         started=bool(resources),
         completed_at=resources.updated_at if resources else None,
     )
+    # Confirmed against Scope population / FTE that has since changed.
+    states["phase-resources"]["needsReview"] = bool(
+        resources and resources.status == "confirmed" and not resources_current
+    )
 
     access = AccessEnablement.objects.filter(project=project).first()
+    access_current = bool(access and scope_version_matches(access.source_version, scope_data))
     access_is_ready = bool(
         access
         and access.status == "confirmed"
-        and access.source_version == scope_data["version"]
+        and access_current
         and access_summary(
             access.systems, access.barriers, access.it_items, access.it_confirmation, scope_data
         )["ready"]
@@ -295,6 +304,9 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
             else access.updated_at if access else None
         ),
         completed_by=(access_confirmation or {}).get("by") or (access.updated_by if access else ""),
+    )
+    states["phase-access-enablement"]["needsReview"] = bool(
+        access and access.status == "confirmed" and not access_current
     )
 
     impact = BusinessImpactAnalysis.objects.filter(project=project).first()
@@ -930,23 +942,21 @@ def _save_project_gantt(request, project_id):
     if not project:
         return Response({"error": "Project not found."}, status=404)
     try:
-        phase_states = _phase_tracker_states(project)
-        if phase_states.get("phase-resources", {}).get("status") != "secured":
-            return Response(
-                {"error": "Confirm and lock Resources before saving the Gantt."},
-                status=status.HTTP_409_CONFLICT,
-            )
         if blocked := require_write(request, project, "gantt", email):
             return blocked
-        cohort_mode, cohort_names = _gantt_cohort_configuration(project, True)
+        phase_states = _phase_tracker_states(project)
+        resources_ready = phase_states.get("phase-resources", {}).get("status") == "secured"
+        cohort_mode, cohort_names = _gantt_cohort_configuration(project, resources_ready)
         planning_cohorts = [""] if cohort_mode == "project" else cohort_names
         existing = ProjectGanttPlan.objects.filter(project=project).first()
         milestones = None
         if "milestones" in request.data:
             from api.services import gantt_milestones as gm
+            # Convert legacy plans for hidden cohorts as well, so a save cannot erase them.
+            stored_cohorts = [""] if cohort_mode == "project" else _resource_cohort_names(project)
             items = gm.normalize_milestone_payload(
                 request.data.get("milestones"),
-                gm.saved_items(existing, planning_cohorts, project.created_at),
+                gm.saved_items(existing, stored_cohorts, project.created_at),
                 planning_cohorts,
             )
             milestones = {"version": 1, "items": items}
@@ -955,9 +965,16 @@ def _save_project_gantt(request, project_id):
             )
         else:
             tasks = _normalize_tasks(request.data.get("tasks"), cohort_names=cohort_names)
-            # Keep full Plan-comment history per stage (append-only merge with DB).
             if existing:
+                # Keep full Plan-comment history and retain hidden cohort tasks on legacy saves.
                 tasks = _merge_saved_task_comments(existing.tasks, tasks)
+                submitted_ids = {task["id"] for task in tasks}
+                current_cohorts = set(_resource_cohort_names(project))
+                tasks.extend(
+                    task for task in (existing.tasks if isinstance(existing.tasks, list) else [])
+                    if isinstance(task, dict) and task.get("cohortName") in current_cohorts
+                    and task.get("id") and task["id"] not in submitted_ids
+                )
     except ValueError as exc:
         return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

@@ -337,32 +337,25 @@ def opportunity_task_scope(request, project_id):
         action = str(request.data.get("action") or "save").strip().lower()
         if action not in {"save", "lock", "unlock"}:
             return Response({"error": "Unsupported opportunity assessment action."}, status=400)
-        if action in {"save", "lock"} and normalize_email(project.requestor) != email and not super_admin:
-            return Response({"error": "Only the original requestor or a Super Admin can edit and lock this assessment."}, status=403)
-        if action in {"save", "lock"}:
-            try:
-                state = _validate_state(request.data.get("state"), project)
-            except (ValueError, TypeError) as error:
-                return Response({"error": str(error)}, status=400)
-            if action == "lock":
-                blockers = _lock_blockers(state)
-                if blockers:
-                    return Response({"error": "Complete the missing information before locking.", "blockers": blockers}, status=400)
+        if action == "save" and normalize_email(project.requestor) != email and not super_admin:
+            return Response({"error": "Only the original requestor or a Super Admin can save a draft."}, status=403)
+        if action == "lock" and not (super_admin or email in migration_managers):
+            return Response({"error": "Only an assigned Migration Manager or a Platform Super Admin can complete this assessment."}, status=403)
         with transaction.atomic():
             MigrationIntakeSubmission.objects.select_for_update().get(pk=project.pk)
             if blocked := require_write(request, project, "opportunity-assessment", email):
                 return blocked
-            scope, _created = OpportunityAssessmentScope.objects.get_or_create(project=project)
-            if request.data.get("revision") != scope.revision:
-                return Response({"error": "This assessment was changed by another user. Reload before saving."}, status=409)
             registration = StakeholderRegistration.objects.filter(project=project).first()
             super_admin = is_super_admin(email)
             managers = _saved_migration_managers(registration)
             migration_managers = {person["email"] for person in managers}
-            can_unlock = super_admin or email in migration_managers
+            can_manage_lock = super_admin or email in migration_managers
+            if action in {"lock", "unlock"} and not can_manage_lock:
+                return Response({"error": "Only an assigned Migration Manager or a Platform Super Admin can complete or unlock this assessment."}, status=403)
+            scope = OpportunityAssessmentScope.objects.filter(project=project).first() or OpportunityAssessmentScope(project=project)
+            if request.data.get("revision") != scope.revision:
+                return Response({"error": "This assessment was changed by another user. Reload before saving."}, status=409)
             if action == "unlock":
-                if not can_unlock:
-                    return Response({"error": "Only the assigned Migration Manager or a Platform Super Admin can unlock this assessment."}, status=403)
                 if not scope.locked_at:
                     return Response({"error": "Opportunity Assessment is already unlocked."}, status=409)
                 reason = str(request.data.get("reason") or "").strip()
@@ -386,6 +379,17 @@ def opportunity_task_scope(request, project_id):
             else:
                 if scope.locked_at:
                     return Response({"error": "Opportunity Assessment is locked. Unlock it before editing."}, status=409)
+                try:
+                    if action == "lock" and not (super_admin or normalize_email(project.requestor) == email):
+                        state = scope.state if scope.pk else _initial_state(project)
+                    else:
+                        state = _validate_state(request.data.get("state"), project)
+                except (ValueError, TypeError) as error:
+                    return Response({"error": str(error)}, status=400)
+                if action == "lock":
+                    blockers = _lock_blockers(state)
+                    if blockers:
+                        return Response({"error": "Complete the missing information before locking.", "blockers": blockers}, status=400)
                 _sync_rows(project, state, setup, ", ".join(person["name"] for person in managers))
                 scope.state = state
                 scope.revision += 1
@@ -404,12 +408,12 @@ def opportunity_task_scope(request, project_id):
     super_admin = is_super_admin(email)
     managers = _saved_migration_managers(registration)
     migration_managers = [person["email"] for person in managers]
-    can_edit_and_lock = normalize_email(project.requestor) == email or super_admin
+    can_manage_lock = super_admin or email in migration_managers
     locked = bool(scope and scope.locked_at)
     permissions = {
-        "edit": not locked and can_edit_and_lock,
-        "lock": not locked and can_edit_and_lock,
-        "unlock": locked and (super_admin or email in migration_managers),
+        "edit": not locked and (normalize_email(project.requestor) == email or super_admin),
+        "lock": not locked and can_manage_lock,
+        "unlock": locked and can_manage_lock,
         "migrationManager": email in migration_managers,
         "superAdmin": super_admin,
     }

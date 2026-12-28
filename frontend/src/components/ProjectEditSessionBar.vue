@@ -94,6 +94,7 @@ watch(() => props.inline && !token.value && Boolean(status.value.locked), value 
 .session-pill--locked { background: #fdeeee; border-color: #f3c7c4; color: #a3261d; }
 .session-pill--error { background: #fdeeee; border-color: #f3c7c4; color: #b42318; }
 .session-pill--readonly { background: #f2f4f7; border-color: #e1e5ea; color: #475467; }
-.session-inline__message { color: #915100; flex-basis: 100%; font-size: 11px; margin: 0; text-align: right; }
+/* Out of flow so the warning never pushes the header buttons off one row. */
+.session-inline__message { color: #915100; font-size: 11px; margin: 4px 0 0; max-width: 360px; position: absolute; right: 0; text-align: right; top: 100%; width: max-content; z-index: 1; }
 .session-inline__message--error { color: #b42318; }
 </style>

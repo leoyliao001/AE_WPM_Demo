@@ -62,7 +62,7 @@
                 v-if="!record.locked"
                 appearance="primary"
                 fit="small"
-                :label="busy === 'confirm' ? 'Confirming…' : 'Confirm checklist'"
+                :label="busy === 'confirm' ? 'Completing…' : 'Complete Artefact'"
                 :loading="busy === 'confirm'"
                 :disabled="!leaseCanEdit || Boolean(busy)"
                 @click="save('confirm')"
@@ -332,7 +332,7 @@
                   </div>
                 </div>
                 <p v-if="!record.locked && !item.confirmedAt" class="save-hint">
-                  Save draft saves changes across the checklist. Confirm checklist also saves and locks it.
+                  Save draft saves changes across the checklist. Complete Artefact also saves and locks it.
                   Evidence files are saved immediately when uploaded.
                 </p>
                 <div v-if="!record.locked && !item.confirmedAt && !item.ownerName" class="detail-actions">

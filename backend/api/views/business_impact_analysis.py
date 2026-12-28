@@ -103,7 +103,9 @@ def business_impact_analysis(request, project_id):
             record.save(update_fields=["revision", "audit_log", "updated_by", "updated_at"])
             row.save()
             return Response(serialize(project, record, source, permissions))
-        if action in {"save", "submit", "reopen"} and not permissions["edit"]:
+        if action == "reopen" and not permissions["unlock"]:
+            return Response({"error": "Only the assigned Migration Manager or a Platform Super Admin can unlock this questionnaire."}, status=403)
+        if action in {"save", "submit"} and not permissions["edit"]:
             return Response({"error": "Only locked Area POC / Area SME members can edit or submit this questionnaire."}, status=403)
         previous = deepcopy(record.questionnaires) if record else {}
         changed = bool(record and record.source_version != source["version"])

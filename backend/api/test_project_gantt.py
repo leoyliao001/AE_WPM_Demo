@@ -6,7 +6,7 @@ from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from api.models import MigrationIntakeSubmission, ScopeStatement, ScopeStatementLine
+from api.models import MigrationIntakeSubmission, ProjectGanttPlan, ScopeStatement, ScopeStatementLine
 from api.test_page_edit_helpers import PageEditTestMixin
 from api.views.project_gantt import (
     DEFAULT_LIFECYCLE_STAGE_BY_TASK_ID,
@@ -125,7 +125,7 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         with self.assertRaisesRegex(ValueError, "Unknown Project Phase task"):
             _normalize_tasks([{"id": _cohort_task_id("plan", "Unknown")}], cohort_names=["Wave 1"])
 
-    def test_gantt_response_only_initializes_cohorts_after_resources_are_confirmed(self):
+    def test_gantt_response_initializes_execution_completed_cohorts_in_draft(self):
         project = SimpleNamespace(
             id=5,
             migration_request_id="WPM_TEST",
@@ -137,17 +137,19 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         with (
             patch(
                 "api.views.project_gantt._phase_tracker_states",
-                return_value={"phase-resources": {"status": "secured"}},
+                return_value={"phase-resources": {"status": "in_progress"}},
             ),
             patch(
                 "api.views.project_gantt._resource_cohort_names",
-                return_value=["Wave 1"],
+                return_value=["Wave 1", "Wave 2"],
             ),
+            patch("api.services.gantt_derived.resource_tab_completions", return_value={("execution", "Wave 1"): True}),
             patch("api.services.gantt_milestones.build_milestone_tree", return_value={}),
         ):
             response = _serialize_plan(plan, project)
 
-        self.assertTrue(response["resources_ready"])
+        self.assertFalse(response["resources_ready"])
+        self.assertEqual(response["cohort_mode"], "partial")
         self.assertEqual(response["cohort_names"], ["Wave 1"])
         self.assertEqual(len(response["tasks"]), 15 + 4)
         self.assertEqual(
@@ -345,6 +347,7 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         plan = SimpleNamespace(tasks=[], updated_at=None)
 
         with patch("api.views.project_gantt._phase_tracker_states", return_value={}), \
+                patch("api.views.project_gantt._resource_cohort_names", return_value=[]), \
                 patch("api.services.gantt_milestones.build_milestone_tree", return_value={}):
             response = _serialize_plan(plan, project)
 
@@ -377,7 +380,7 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
 
     @patch("api.views.project_gantt._phase_tracker_states", return_value={"phase-resources": {"status": "secured"}})
     def test_mobilization_end_syncs_all_hiring_types_and_clears_only_its_cohort(self, _states):
-        from api.models import ProjectResources
+        from api.models import ProjectMilestoneCompletion, ProjectResources
 
         resources = ProjectResources.objects.create(project=self.project, status="confirmed", rows=[
             {"id": str(i), "cohort": cohort, "hiringType": kind, "actualDoj": "2026-02-02"}
@@ -385,6 +388,11 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
                 ("A", "External"), ("A", "Efficiency"), ("A", "Backfill"), ("B", "IJP"),
             ])
         ])
+        for cohort in ("A", "B"):
+            ProjectMilestoneCompletion.objects.create(
+                project=self.project, milestone_id="resources-execution-complete",
+                cohort=cohort, completed_at=timezone.now(), completed_by=self.project.requestor,
+            )
         self.client = APIClient()
         self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
         url = f"/api/migration-dashboard/projects/{self.project.pk}/gantt/"
@@ -402,15 +410,26 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
             self.assertEqual([r["plannedDoj"] for r in resources.rows], [expected] * 3 + ["2026-02-15"])
             self.assertEqual([r["actualDoj"] for r in resources.rows], ["2026-02-02"] * 4)
 
-    def test_gantt_cannot_be_saved_before_resources_are_confirmed_and_locked(self):
+    def test_project_milestones_can_be_saved_before_resources_exist(self):
         self.client = APIClient()
         self.client.credentials(HTTP_X_USER_EMAIL=self.project.requestor)
+        url = f"/api/migration-dashboard/projects/{self.project.pk}/gantt/"
+        plan = {"start": "2026-01-05", "end": "2026-01-09"}
+        items = {"scope-finalized": {"plan": plan}}
+        self.assertEqual(self.client.put(url, {"milestones": items}, format="json").status_code, 409)
         response = self.edit_request(
-            "put", f"/api/migration-dashboard/projects/{self.project.pk}/gantt/", {"tasks": []},
+            "put", url, {"milestones": items},
         )
 
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("Confirm and lock Resources", response.data["error"])
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["cohort_mode"], "pending")
+        self.assertFalse(response.data["resources_ready"])
+        self.assertEqual(ProjectGanttPlan.objects.get(project=self.project).milestones["items"]["scope-finalized"]["plan"], plan)
+        self.assertFalse(any(
+            milestone["cohortTracked"]
+            for stage in response.data["milestoneTree"]["stages"]
+            for artefact in stage["artefacts"] for milestone in artefact["milestones"]
+        ))
 
     def test_owner_people_search_requires_gantt_lease_and_flags_stakeholders(self):
         from api.models import StakeholderRegistration, UserNameList

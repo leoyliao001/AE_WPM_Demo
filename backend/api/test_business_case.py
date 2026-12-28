@@ -14,6 +14,19 @@ from api.models import (
 from api.test_page_edit_helpers import PageEditTestMixin
 
 
+def assign_final_approvers(project, elt=None, gsc_head=None, locked=True):
+    registration, _ = StakeholderRegistration.objects.get_or_create(project=project)
+    members = {person["id"]: person for person in registration.team_members}
+    for code, email in (("elt", elt), ("gsc_head_1", gsc_head)):
+        if email:
+            members.setdefault(email, {"id": email, "fullName": email, "email": email})
+            registration.assignments[code] = {
+                "personIds": [email], **({"lockedAt": timezone.now().isoformat()} if locked else {}),
+            }
+    registration.team_members = list(members.values())
+    registration.save()
+
+
 class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
     edit_page = "business-case"
 
@@ -669,8 +682,8 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assign_approval_manager()
         self.project.business_case_submission_date = timezone.now()
         self.project.save()
-        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation",
-                                     bpm="bpm@example.com", elt="review@example.com")
+        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation", bpm="bpm@example.com")
+        assign_final_approvers(self.project, elt="review@example.com")
         workflow = ApprovalWorkflow.objects.create(
             migration_request_id=self.project.migration_request_id, area_head_status="approved",
             pmo_status="approved", bpm_status="approved", bpm_budget_status="within", wpm_review_status="approved",
@@ -711,8 +724,11 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         ApprovalInput.objects.create(
             activity_function="Ocean", product="Documentation", area_head="approver@example.com",
             pmo="approver@example.com", bpm="approver@example.com", wpm="approver@example.com",
-            elt="approver@example.com", gsc_head="approver@example.com",
+            elt="stale@example.com", gsc_head="stale@example.com",
         )
+        assign_final_approvers(self.project, elt="approver@example.com", gsc_head="approver@example.com")
+        self.client.credentials(HTTP_X_USER_EMAIL="stale@example.com")
+        self.assertEqual(self.client.get(self.url).status_code, 403)
         self.client.credentials(HTTP_X_USER_EMAIL="approver@example.com")
         for retired_role in ("area_head", "pmo", "fbp", "wpm"):
             result = self.client.post("/api/approval-cycle/decision/", {
@@ -833,10 +849,12 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         registration.save()
         self.project.business_case_submission_date = timezone.now()
         self.project.save()
-        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation",
-                                     elt="elt@example.com", gsc_head="head@example.com")
         ApprovalWorkflow.objects.create(migration_request_id=self.project.migration_request_id,
                                         bpm_status="approved", bpm_budget_status="within")
+        assign_final_approvers(self.project, elt="elt@example.com", gsc_head="head@example.com", locked=False)
+        self.client.credentials(HTTP_X_USER_EMAIL="head@example.com")
+        self.assertEqual(self.client.get("/api/approval-cycle/queue/?scope=mine").data["rows"], [])
+        assign_final_approvers(self.project, elt="elt@example.com", gsc_head="head@example.com")
 
         def tray(user, role):
             self.client.credentials(HTTP_X_USER_EMAIL=f"{user}@example.com")
@@ -1248,8 +1266,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assign_approval_manager()
         self.project.business_case_submission_date = timezone.now()
         self.project.save()
-        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation",
-                                     gsc_head="review@example.com", elt="review@example.com")
+        assign_final_approvers(self.project, elt="review@example.com", gsc_head="review@example.com")
         workflow = ApprovalWorkflow.objects.create(
             migration_request_id=self.project.migration_request_id,
             area_head_status="approved", pmo_status="approved", bpm_status="approved",
@@ -1295,20 +1312,18 @@ class FinalApprovalTrayVisibilityTests(TestCase):
         cls.reviewer = "reviewer@example.com"
         cls.other = "other@example.com"
         cls.admin = "admin@example.com"
-        for product, elt, head in (
-            ("Documentation", cls.reviewer, cls.other),
-            ("Booking", cls.other, cls.reviewer),
-        ):
-            ApprovalInput.objects.create(activity_function="Ocean", product=product, elt=elt, gsc_head=head)
+        cls.approvers = {"Documentation": (cls.reviewer, cls.other), "Booking": (cls.other, cls.reviewer)}
         ProjectAttributesAccess.objects.create(email=cls.reviewer, approval_workflow=True)
         ProjectAttributesAccess.objects.create(email=cls.admin, is_super_admin=True)
 
     def add_review(self, request_id, product, first, **decisions):
-        MigrationIntakeSubmission.objects.create(
+        project = MigrationIntakeSubmission.objects.create(
             migration_request_id=request_id, project_name=request_id, requestor=self.reviewer,
             function_name="Ocean", products=[product], fte_number="10",
             business_case_submission_date=timezone.now(),
         )
+        elt, head = self.approvers[product]
+        assign_final_approvers(project, elt=elt, gsc_head=head)
         ApprovalWorkflow.objects.create(
             migration_request_id=request_id, bpm_status="approved",
             project_approval={"first": first} if first else {}, **decisions,

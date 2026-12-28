@@ -15,7 +15,7 @@ from api.services.project_artefacts import (
     AREA_FIELDS, BARRIER_TYPES, EXECUTION_FIELDS, HIRING_STATUSES, HIRING_TYPES, HR_HIRING_TYPES, JOB_LEVELS,
     HR_FIELDS, IT_ITEMS, LANGUAGES, SYSTEM_CATALOGUE, access_summary, date_value,
     integer, hiring_types_for_site, migration_manager_emails, project_permissions, resource_audit_changes, resource_ready, resource_sites,
-    rows_list, scope_source, text, visible_resource_projects,
+    rows_list, scope_source, scope_version_matches, text, visible_resource_projects,
 )
 from api.views.gsc_site_requests import project_gsc_site_requests
 from api.services.intake_options import all_location_strategy_options
@@ -78,7 +78,7 @@ def _serialize(project, record, kind, email):
             "population": sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if current else None,
         }
     permissions = project_permissions(project, email, kind)
-    changed = bool(record and record.source_version != source["version"])
+    changed = bool(record and not scope_version_matches(record.source_version, source))
     result = {
         "projectId": project.pk, "projectName": project.project_name,
         "migrationRequestId": project.migration_request_id, "requestor": project.requestor,
@@ -426,7 +426,7 @@ def _access_data(payload, record, permissions, source, email):
         for item in items
     ]
     confirmation = deepcopy(record.it_confirmation) if record else {}
-    if changed or (confirmation and confirmation.get("sourceVersion") != source["version"]):
+    if changed or (confirmation and not scope_version_matches(confirmation.get("sourceVersion"), source)):
         confirmation = {}
     if payload.get("action") == "confirm_it":
         if not permissions["it"]:
@@ -473,13 +473,11 @@ def project_artefact(request, project_id, kind):
             return Response({"error": "Unsupported artefact action."}, status=400)
         if action in {"complete_cohort", "reopen_cohort"}:
             return _resource_cohort_completion(request, project, record, permissions, payload, action, email)
-        if kind == "resources" and action == "reopen" and not permissions["reopen"]:
-            return Response({"error": "Only the assigned Migration Manager or a Platform Super Admin can unlock Resources."}, status=403)
-        if not permissions["edit"] and not (kind == "access_enablement" and permissions["it"] and action in {"save", "confirm_it"}) and not (
-            kind == "resources" and (
-                permissions["area"] and action in {"save", "submit_area", "reopen_area"}
-                or permissions["reopen"] and action == "reopen"
-            )
+        if action == "reopen" and not permissions["reopen"]:
+            label = "Resources" if kind == "resources" else "Access & Enablement"
+            return Response({"error": f"Only the assigned Migration Manager or a Platform Super Admin can unlock {label}."}, status=403)
+        if action != "reopen" and not permissions["edit"] and not (kind == "access_enablement" and permissions["it"] and action in {"save", "confirm_it"}) and not (
+            kind == "resources" and permissions["area"] and action in {"save", "submit_area", "reopen_area"}
         ):
             return Response({"error": "You do not have permission for this action."}, status=403)
         if record and record.status == "confirmed" and action != "reopen":
@@ -659,7 +657,7 @@ def resource_projects(request):
                 bool(learning_record and learning_record.evidence),
             ),
             "saved": bool(resource),
-            "status": ("confirmed" if resource.source_version == source["version"] else "needs_review")
+            "status": ("confirmed" if scope_version_matches(resource.source_version, source) else "needs_review")
                       if resource and resource.status == "confirmed" else "draft" if resource else "not_started",
         })
     return Response({"rows": rows, "count": len(rows)})

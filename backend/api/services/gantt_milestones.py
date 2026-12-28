@@ -471,6 +471,8 @@ def build_milestone_tree(project, plan_record, phase_states, cohort_names):
     for stage in STAGES:
         artefacts = []
         for milestone in (m for m in MILESTONES if m["stage"] == stage["id"]):
+            if milestone.get("cohort") and not cohort_names:
+                continue
             artefact = next((a for a in artefacts if a["id"] == milestone["artefact"]), None)
             if not artefact:
                 artefact = {
@@ -565,10 +567,9 @@ def normalize_milestone_payload(raw_items, existing_items, cohort_names):
             "owner": normalize_owner(raw.get("owner")),
             "comments": merge_comments(prior_comments, added),
         }
-    # Keep untouched saved milestones (e.g. other cohorts) as-is.
+    # A cohort can be temporarily hidden when Execution is reopened.
     for key, value in existing_items.items():
-        if key in allowed and key not in normalized:
-            normalized[key] = value
+        normalized.setdefault(key, value)
     return normalized
 
 

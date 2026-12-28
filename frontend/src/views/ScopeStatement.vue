@@ -32,16 +32,14 @@
                 {{ busy ? 'Saving changes...' : dirty ? 'Unsaved changes' : statement.saved ? 'All changes saved' : 'Not yet saved' }}
               </span>
               <div class="hero-actions__buttons compact-actions">
-                <ProjectEditSessionBar :session="session" inline />
-                <mc-button v-if="canManage" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock' : 'Lock'" :disabled="isBusy || !leaseCanEdit" @click="pageLocked ? openUnlockDialog() : saveData('lock')" />
                 <PermissionsRulesHelp title="Scope Statement">
                   <section>
-                    <h3>Who can view and edit?</h3>
+                    <h3>Who can view, edit or complete Scope?</h3>
                     <ul>
-                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> table access, and the locked GSC Leaders / Area POC may view this page.</li>
-                      <li>Only people assigned <strong>and locked</strong> as <strong>GSC Leaders</strong> or <strong>Area POC (Migration Owner)</strong> in Stakeholder Registration can edit assumptions and job-level FTE, upload attachments and Lock / Unlock the page.</li>
-                      <li>A <strong>Super Admin</strong> is temporarily treated as the Migration Manager and may enter and confirm the top-level <strong>Migratable FTE</strong> only. Super Admin does not grant permission to edit other Scope details or to lock the page.</li>
-                      <li>Being in the Project Team, or assigned but not locked, does not grant editing permission.</li>
+                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> table access, and GSC Leaders or Area POC with locked assignments can view this page.</li>
+                      <li>Only people assigned <strong>and locked</strong> as <strong>GSC Leaders</strong> or <strong>Area POC (Migration Owner)</strong> in Stakeholder Registration can edit Assumptions and job-level FTE, upload attachments, and use <strong>Complete Artefact</strong> or <strong>Unlock</strong>.</li>
+                      <li>Only a <strong>Super Admin</strong> can enter and confirm the top-level <strong>Migratable FTE</strong>. Super Admin status alone does not grant permission to edit other Scope details, complete the page, or unlock it.</li>
+                      <li>Being the Requestor, being assigned as Migration Manager, or being on the Project Team does not by itself grant editing or completion rights. An unlocked GSC Leader or Area POC assignment does not grant those rights either.</li>
                     </ul>
                   </section>
                   <section>
@@ -52,35 +50,36 @@
                     </ul>
                   </section>
                   <section>
-                    <h3>Draft, locked and review-required states</h3>
+                    <h3>Save draft and Unlock</h3>
                     <p>Current state: <strong>{{ pageLocked ? 'Locked - read-only' : 'Open for editing' }}</strong><template v-if="statement.reviewRequired">; <strong>Scope review required</strong></template>.</p>
                     <ul>
-                      <li>In a draft, editors update assumptions and job-level FTE, then select <strong>Save draft</strong>.</li>
-                      <li>A locked statement is read-only for everyone, including Super Admins. Select <strong>Unlock</strong> and enter a reason (maximum 2,000 characters) to edit it.</li>
-                      <li>Unlocking preserves all values and attachments. Lock again after completing the changes.</li>
+                      <li><strong>Save draft</strong> saves the fields you have permission to edit. You can leave fields incomplete and continue later without locking the page.</li>
+                      <li>A locked page is read-only for everyone, including Super Admins. An authorized GSC Leader or Area POC must select <strong>Unlock</strong> and enter a reason (up to 2,000 characters). Unlocking preserves all values and attachments.</li>
                     </ul>
                   </section>
                   <section>
-                    <h3>FTE agreement and attachment rules</h3>
+                    <h3>Complete Artefact requirements</h3>
                     <ol>
-                      <li>For each of <strong>JL1, JL2, JL3 and JL4</strong>, enter Migratable FTE and Final agreement as whole numbers. Exception FTE and reasons are summarized automatically from Opportunity Assessment tasks marked No.</li>
-                      <li>The total job-level Migratable FTE cannot exceed the Intake ambition.</li>
-                      <li>The top-level <strong>Migratable FTE</strong> is a whole number, suggested from the Final agreement total until confirmed. The Super Admin must tick <strong>I confirm this Migratable FTE</strong>; changing the value clears the confirmation.</li>
-                      <li>Optionally upload shared files in <strong>Attachement</strong>: <strong>PDF, DOCX, MSG, XLSX</strong>, non-empty and up to <strong>20 MB</strong> each. Uploads are only possible while the page is unlocked; downloads remain available while locked.</li>
+                      <li>A Super Admin must enter a non-negative whole number for the top-level <strong>Migratable FTE</strong> and tick <strong>I confirm this Migratable FTE</strong>. The suggested value comes from the Final agreement total, but the confirmed value is independent. Changing it clears the confirmation.</li>
+                      <li>For each of <strong>JL1, JL2, JL3 and JL4</strong>, enter both <strong>Migratable FTE</strong> and <strong>Final agreement</strong> as non-negative whole numbers. The sum of job-level Migratable FTE cannot exceed the Intake ambition.</li>
+                      <li>Assumptions and attachments are optional. Exception FTE and reasons come from Opportunity Assessment tasks marked <strong>No</strong>; an unlocked Opportunity Assessment shows a warning but does not block completion.</li>
+                      <li><strong>Complete Artefact</strong> checks the required values, saves the current changes and locks the whole page. You do not need to select <strong>Save draft</strong> first.</li>
                     </ol>
                   </section>
                   <section>
-                    <h3>Lock and downstream effects</h3>
+                    <h3>Attachments and downstream effects</h3>
                     <ul>
-                      <li><strong>Lock</strong> requires a confirmed whole-number Migratable FTE and both values for all four job levels. It saves the current values and locks the whole page, including uploads.</li>
+                      <li>While the page is unlocked, selecting an attachment saves your current draft before uploading the file. Accepted files are non-empty <strong>PDF, DOCX, MSG or XLSX</strong> up to <strong>20 MB</strong> each. Locked pages still allow downloads, but not uploads.</li>
                       <li>A locked page shows <strong>Secured</strong> on Project Phases, and the Gantt milestone <strong>Scope finalized</strong> takes its Actual date from the lock time. Unlocking returns it to In Progress.</li>
                       <li>Business Case and Charter read the confirmed Migratable FTE. Financial calculations and delivery commitments use Final agreement by job level; Final project FTE is their sum. Intake ambition is kept as the baseline.</li>
-                      <li>Changes to relevant Intake sources can mark Scope as review required: unlock, review and lock again. Unlocking or changing Scope can mark a submitted Business Case for review.</li>
+                      <li>Changes to relevant Intake data can mark Scope as review required: unlock it, review the changes, then select <strong>Complete Artefact</strong> again. Unlocking or changing Scope can mark a submitted Business Case for review.</li>
                       <li>Save, lock, unlock and uploads are recorded in the audit history; unlocking also records the reason.</li>
                     </ul>
                   </section>
                 </PermissionsRulesHelp>
+                <ProjectEditSessionBar :session="session" inline />
                 <mc-button appearance="neutral" variant="outlined" fit="small" label="Save draft" :disabled="!canSave || isBusy" :loading="busy === 'save'" @click="saveData('save')" />
+                <mc-button v-if="canManage" appearance="neutral" variant="outlined" fit="small" :label="pageLocked ? 'Unlock' : 'Complete Artefact'" :disabled="isBusy || !leaseCanEdit" @click="pageLocked ? openUnlockDialog() : saveData('lock')" />
               </div>
             </div>
           </div>
@@ -120,7 +119,7 @@
                 {{ migratableFte !== '' && !validNumber(migratableFte, true) ? 'Enter a whole number; decimals are not allowed.' : 'Enter a whole number.' }}
               </p>
               <label class="migratable-confirm"><input v-model="migratableFteConfirmed" type="checkbox" :disabled="!canEditMigratableFte || isBusy || !validNumber(migratableFte, true)" />I confirm this Migratable FTE</label>
-              <p>{{ migratableFteConfirmed ? 'Manually confirmed · independent of JL totals' : 'Manual confirmation required' }} · Super Admin (Migration Manager) only · Suggested from Final agreement total: {{ formatNumber(finalTotal) }}</p>
+              <p>{{ migratableFteConfirmed ? 'Manually confirmed · independent of JL totals' : 'Manual confirmation required' }} · Super Admin only · Suggested from Final agreement total: {{ formatNumber(finalTotal) }}</p>
             </article>
             <article class="metric-card metric-card--teal">
               <div class="metric-card__top"><span>Locked final FTE</span><mc-icon icon="mi-shield" size="18" /></div>
@@ -158,7 +157,7 @@
           <div><strong>{{ submissionReminder.title }}</strong><ul><li v-for="message in submissionReminder.messages" :key="message">{{ message }}</li></ul></div>
         </section>
         <div v-if="!pageLocked && !(canEditMigratableFte && !canEdit) && !canManage" class="notice notice--info">
-          <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; Migratable FTE is editable only by the system-wide Super Admin (Migration Manager).</span>
+          <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; the top-level Migratable FTE is editable only by a Super Admin.</span>
         </div>
         <div class="agreement-exceptions-row">
           <section class="agreement-card" aria-labelledby="agreement-title">
@@ -170,7 +169,7 @@
             <span class="source-badge"><span /> Migratable and final FTE manually maintained</span>
           </header>
           <div class="agreement-intro">
-            <p>Confirm all FTE values and assumptions, then use Lock at the top to secure the whole page.</p>
+            <p>Confirm the top-level Migratable FTE and fill in both FTE values for every job level, then select Complete Artefact at the top to secure the page.</p>
             <span>{{ evidenceCount }} file{{ evidenceCount === 1 ? '' : 's' }} attached</span>
           </div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Headcount agreement by job level">
@@ -311,11 +310,11 @@
           <div class="readiness-copy">
             <span class="readiness-icon" :class="{ 'readiness-icon--complete': !statement.reviewRequired && pageLocked }"><mc-icon :icon="!statement.reviewRequired && pageLocked ? 'mi-check' : 'mi-shield'" size="22" /></span>
             <div>
-              <strong>{{ statement.reviewRequired ? 'Scope review required' : pageLocked ? 'Scope commitment secured' : canLockPage ? 'Ready to lock' : 'Build your scope commitment' }}</strong>
-              <p>{{ statement.reviewRequired ? `${pageLocked ? 'Unlock and review' : 'Review'} changed Intake sources, then lock Scope again to restore Business Case readiness.` : pageLocked ? 'Final project FTE is recorded. This statement is locked.' : 'Confirm Migratable FTE and complete all FTE values, then lock the whole page.' }}</p>
+              <strong>{{ statement.reviewRequired ? 'Scope review required' : pageLocked ? 'Scope commitment secured' : canLockPage ? 'Ready to complete' : 'Build your scope commitment' }}</strong>
+              <p>{{ statement.reviewRequired ? `${pageLocked ? 'Unlock and review' : 'Review'} changed Intake sources, then select Complete Artefact to restore Business Case readiness.` : pageLocked ? 'Final project FTE is recorded. This statement is locked.' : 'Confirm Migratable FTE and complete all FTE values, then select Complete Artefact.' }}</p>
             </div>
           </div>
-          <div class="readiness-steps" aria-label="Lock requirements">
+          <div class="readiness-steps" aria-label="Completion requirements">
             <span :class="{ 'readiness-step--done': migratableFteConfirmed }"><span>{{ migratableFteConfirmed ? '✓' : '○' }}</span>Migratable FTE</span>
             <span v-for="line in lines" :key="line.jobLevel" :class="{ 'readiness-step--done': line.lockedAt }"><span>{{ line.lockedAt ? '✓' : '○' }}</span>{{ line.jobLevel }}</span>
           </div>
@@ -435,12 +434,12 @@ const submissionReminder = computed(() => {
   }
 
   if (agreedFteExceedsAmbition.value) messages.push(`The JL Migratable FTE total cannot exceed Intake ambition of ${formatNumber(ambition.value)} FTE.`)
-  if (!canManage.value) messages.push('Only an assigned GSC Leader or Area POC can lock this Scope Statement.')
+  if (!canManage.value) messages.push('Only GSC Leaders or the Area POC with a locked assignment in Stakeholder Registration can complete this Scope Statement.')
 
   if (!messages.length) {
-    return { title: 'Ready to lock', complete: true, messages: ['All lock requirements are met. Select Lock.'] }
+    return { title: 'Ready to complete', complete: true, messages: ['All completion requirements are met. Select Complete Artefact.'] }
   }
-  return { title: 'Before locking Scope', messages }
+  return { title: 'Before completing Scope', messages }
 })
 const sessionPending = computed(() => isBusy.value || loading.value)
 useUnsavedChanges(dirty, sessionPending)
@@ -516,7 +515,7 @@ useTopbarNotice(computed(() => {
     ? reminder.messages.map((message, index) => ({ key: `scope-${index}`, message }))
     : []
   const warnings = statement.value.reviewRequired
-    ? [{ key: 'review', message: `Intake source data has changed. ${pageLocked.value ? 'Unlock Scope and review' : 'Review'} the updated sources, then lock Scope again before Business Case financials or submission can proceed.` }]
+    ? [{ key: 'review', message: `Intake source data has changed. ${pageLocked.value ? 'Unlock Scope and review' : 'Review'} the updated sources, then select Complete Artefact before Business Case financials or submission can proceed.` }]
     : []
   if (!statement.value.opportunityAssessmentLocked) {
     warnings.push({ key: 'oa-unlocked', message: 'Opportunity Assessment is not locked. Its FTE and exception data may still change.', to: `/migration-dashboard/${projectId.value}/opportunity-assessment`, linkLabel: 'Open Opportunity Assessment' })
@@ -655,7 +654,7 @@ async function persist(action, extra = {}) {
 async function saveData(action, extra = {}) {
   if ((action === 'save' ? !canSave.value : !canManage.value) || isBusy.value) return
   if (action === 'lock' && !canLockPage.value) {
-    error.value = 'Complete the required fields listed in the top-bar reminder before locking.'
+    error.value = 'Fill in the required fields listed in the top-bar reminder before selecting Complete Artefact.'
     return
   }
   busy.value = action

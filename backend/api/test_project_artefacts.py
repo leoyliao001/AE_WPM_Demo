@@ -294,6 +294,30 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
             {**self.resource(), "id": "position-2", "cohort": "Cohort 2", "jobLevel": "JL2", "gscPid": "P60068788"},
         ]
         self.assertEqual(self.post("resources", rows=rows).status_code, 200)
+        gantt_url = self.base + "gantt/"
+
+        def visible_cohorts(mode, names):
+            data = self.client.get(gantt_url).data
+            self.assertFalse(data["resources_ready"])
+            self.assertEqual(data["cohort_mode"], mode)
+            self.assertEqual(data["cohort_names"], names)
+            tracked = {
+                milestone["id"]: milestone["cohorts"]
+                for stage in data["milestoneTree"]["stages"]
+                for artefact in stage["artefacts"] for milestone in artefact["milestones"]
+                if milestone["cohortTracked"]
+            }
+            if names:
+                self.assertIn("resources-execution-complete", tracked)
+                self.assertIn("resources-hr-joined", tracked)
+                for leaves in tracked.values():
+                    self.assertEqual([leaf["cohort"] for leaf in leaves], names)
+                self.assertTrue(all(leaf["completedAt"] for leaf in tracked["resources-execution-complete"]))
+            else:
+                self.assertFalse(tracked)
+            return tracked
+
+        visible_cohorts("pending", [])
 
         def gantt():
             states = derived_states(self.project, cohorts)
@@ -304,6 +328,12 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
 
         self.assertEqual(self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1").status_code, 200)
         self.assertEqual(self.post("resources", "complete_cohort", tab="hr", cohort="Cohort 2").status_code, 200)
+        visible_cohorts("partial", ["Cohort 1"])
+        dates = {"start": "2027-01-04", "end": "2027-01-08"}
+        first_item = {"resources-hr-joined::Cohort 1": {"plan": dates}}
+        hidden_item = {"resources-hr-joined::Cohort 2": {"plan": dates}}
+        self.assertEqual(self.edit_request("put", gantt_url, {"milestones": hidden_item}, page="gantt").status_code, 400)
+        self.assertEqual(self.edit_request("put", gantt_url, {"milestones": first_item}, page="gantt").status_code, 200)
         self.assertEqual(self.post("resources", "submit_area", cohort="Cohort 1").status_code, 200)
         self.assertEqual(gantt(), {
             "resources-execution-complete": [True, False],
@@ -311,17 +341,24 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
             "resources-area-pid-release": [True, False],
         })
         self.assertEqual(derived_states(self.project, cohorts)["resources-execution-complete::Cohort 1"]["completedBy"], "owner@example.com")
+        self.assertEqual(self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 2").status_code, 200)
+        self.assertEqual(visible_cohorts("cohorts", cohorts)["resources-hr-joined"][0]["plan"], dates)
 
         self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
         self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1").status_code, 400)
         self.assertEqual(self.post("resources", "reopen_cohort", tab="execution", cohort="Cohort 1", reason="Fix PID").status_code, 200)
+        visible_cohorts("partial", ["Cohort 2"])
+        self.assertEqual(self.edit_request("put", gantt_url, {"milestones": hidden_item}, page="gantt").status_code, 200)
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         self.assertEqual(self.post("resources", "reopen_area", cohort="Cohort 1", reason="Correct area").status_code, 200)
         self.assertEqual(gantt(), {
-            "resources-execution-complete": [False, False],
+            "resources-execution-complete": [False, True],
             "resources-hr-joined": [False, True],
             "resources-area-pid-release": [False, False],
         })
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
+        self.assertEqual(self.post("resources", "complete_cohort", tab="execution", cohort="Cohort 1").status_code, 200)
+        self.assertEqual(visible_cohorts("cohorts", cohorts)["resources-hr-joined"][0]["plan"], dates)
 
     def test_efficiency_does_not_require_recruitment_and_preserves_actual_doj(self):
         response = self.post("resources", rows=[self.resource(True)])
@@ -508,9 +545,22 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["frozen"])
         self.assertEqual(self.post("access-enablement").status_code, 409)
+        self.assertFalse(response.data["permissions"]["reopen"])
+        self.assertEqual(self.post("access-enablement", "reopen", reason="Update equipment").status_code, 403)
+        ProjectAttributesAccess.objects.create(email="admin@example.com", access_enablement=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        self.assertEqual(self.post("access-enablement", "reopen", reason="Update equipment").status_code, 403)
+
+        manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
+        self.registry.assignments["migration_manager"] = {"personIds": [f"migration-team-{manager.id}"]}
+        self.registry.save(update_fields=["assignments"])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertTrue(self.get("access-enablement").data["permissions"]["reopen"])
+        self.assertEqual(self.post("access-enablement", "reopen", reason="").status_code, 400)
         response = self.post("access-enablement", "reopen", reason="Update equipment")
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["itConfirmation"], {})
+        self.assertEqual(response.data["auditLog"][-1]["reason"], "Update equipment")
 
     def test_access_gantt_completion_uses_confirm_action_time_and_user(self):
         from datetime import timedelta
@@ -544,14 +594,43 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.post("access-enablement", systems=[self.system(False)], barriers=[self.barrier()]).status_code, 403)
 
     def test_source_change_invalidates_confirmation_and_secured_status(self):
+        import hashlib
+        import json
+        from api.models import AccessEnablement
+        from api.services.project_artefacts import scope_source
+        from api.views.project_gantt import _phase_tracker_states
+
         self.ready_access()
         self.assertEqual(self.post("access-enablement", "submit").status_code, 200)
+        # Versions stored before the revision was dropped from the hash stay valid.
+        source = scope_source(self.project)
+        legacy = hashlib.sha256(json.dumps({
+            key: source[key] for key in ("scopeRevision", "status", "reviewRequired", "population", "finalFteByLevel")
+        }, sort_keys=True).encode()).hexdigest()
+        record = AccessEnablement.objects.get(project=self.project)
+        AccessEnablement.objects.filter(pk=record.pk).update(
+            source_version=legacy, it_confirmation={**record.it_confirmation, "sourceVersion": legacy},
+        )
+        # Unlocking / re-completing Scope bumps the revision without changing population or FTE.
         self.scope.revision += 1
         self.scope.save()
+        data = self.get("access-enablement").data
+        self.assertEqual(data["status"], "confirmed")
+        self.assertTrue(data["summary"]["itConfirmed"])
+        state = _phase_tracker_states(self.project)["phase-access-enablement"]
+        self.assertEqual(state["status"], "secured")
+        self.assertFalse(state["needsReview"])
+
+        self.scope.lines.filter(job_level="JL3").update(final_fte=1)
         data = self.get("access-enablement").data
         self.assertEqual(data["status"], "needs_review")
         self.assertFalse(data["summary"]["itConfirmed"])
         self.assertTrue(data["frozen"])
+        state = _phase_tracker_states(self.project)["phase-access-enablement"]
+        self.assertEqual(state["status"], "in_progress")
+        self.assertTrue(state["needsReview"])
+        ProjectAttributesAccess.objects.create(email="superadmin@example.com", is_super_admin=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="superadmin@example.com")
         self.assertEqual(self.post("access-enablement", "reopen", reason="Review new Scope").status_code, 200)
 
     def test_stale_revision_and_scope_versions_are_rejected(self):

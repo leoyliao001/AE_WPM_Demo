@@ -1,14 +1,17 @@
 """
 Approval Cycle role resolution — who can act as Area Head / PMO / BPM / FBP /
 ELT / GSC Head for a given function + product, per the approval_input table.
+For a project, ELT and GSC Head come from its locked Stakeholder Registration roles.
 """
 
 import re
+from copy import copy
 
 from api.models import ApprovalInput
 from api.permissions.attributes_access import get_request_email, normalize_email
 
 ROLE_FIELDS = ("area_head", "pmo", "bpm", "fbp", "wpm", "elt", "gsc_head")
+STAKEHOLDER_APPROVER_ROLES = {"elt": "elt", "gsc_head": "gsc_head_1"}
 
 EMAIL_SPLIT_RE = re.compile(r"[;,]")
 
@@ -64,10 +67,47 @@ def recipients_for_role(role: str, function_name: str, products, rows=None) -> l
     return sorted(recipients)
 
 
+def stakeholder_approver_emails(registration, role_code: str) -> list[str]:
+    """Emails assigned to a locked, applicable Stakeholder Registration role."""
+    assignment = (registration.assignments or {}).get(role_code) if registration else None
+    if not isinstance(assignment, dict) or not assignment.get("lockedAt") or assignment.get("notApplicable"):
+        return []
+    person_ids = assignment.get("personIds")
+    person_ids = {str(value) for value in person_ids} if isinstance(person_ids, list) else set()
+    return sorted({
+        normalize_email(person.get("email"))
+        for person in (registration.team_members or [])
+        if isinstance(person, dict) and str(person.get("id") or "") in person_ids
+    } - {""})
+
+
+def project_approval_rows(project, rows=None) -> list:
+    """Approval Input rows for `project`, with ELT / GSC Head taken from Stakeholder Registration."""
+    rows = load_approval_input_rows() if rows is None else rows
+    scoped = []
+    for row in rows:
+        row = copy(row)
+        for role in STAKEHOLDER_APPROVER_ROLES:
+            setattr(row, role, "")
+        scoped.append(row)
+    registration = getattr(project, "stakeholder_registration", None)
+    products = [str(product).strip() for product in (project.products or []) if str(product).strip()]
+    scoped.append(ApprovalInput(
+        activity_function=project.function_name or "",
+        product=products[0] if products else "",
+        **{role: "; ".join(stakeholder_approver_emails(registration, code))
+           for role, code in STAKEHOLDER_APPROVER_ROLES.items()},
+    ))
+    return scoped
+
+
 __all__ = [
     "ROLE_FIELDS",
+    "STAKEHOLDER_APPROVER_ROLES",
     "get_request_email",
     "load_approval_input_rows",
+    "project_approval_rows",
+    "stakeholder_approver_emails",
     "recipients_for_role",
     "roles_for",
 ]

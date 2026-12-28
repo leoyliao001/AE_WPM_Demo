@@ -308,10 +308,10 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
 
     def test_submit_checks_missing_saved_changes_and_stale_sources(self):
         self.ready_sources()
-        self.save()
-        response = self.save(action="submit", revision=1)
+        self.assertEqual(self.save(vision="", extraSuccessCriteria=[]).status_code, 200)
+        response = self.save(action="submit", revision=1, vision="", extraSuccessCriteria=[])
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(len(response.data["blockers"]), 4)
+        self.assertEqual(response.data["blockers"], ["Vision", "At least one additional success criterion"])
         self.assertIsNone(ProjectCharter.objects.get().locked_at)
         notes = {key: f"Note for {key}" for key in ("initiating", "planning", "executing", "monitor-control", "closing")}
         self.assertEqual(self.save(action="submit", revision=1, deliverableNotes=notes).status_code, 409)
@@ -320,6 +320,16 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
         self.project.save()
         self.assertEqual(self.save(action="submit", revision=2, deliverableNotes=notes).status_code, 409)
         self.assertIsNone(ProjectCharter.objects.get().locked_at)
+
+    def test_submit_locks_charter_without_phase_notes(self):
+        self.ready_sources()
+        notes = {"initiating": ""}
+        draft = self.save(deliverableNotes=notes)
+        self.assertEqual(draft.status_code, 200, draft.data)
+        response = self.save(action="submit", revision=draft.data["revision"], deliverableNotes=notes)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["locked"])
+        self.assertEqual(ProjectCharter.objects.get().locked_snapshot["deliverableNotes"], notes)
 
     def test_submit_requires_all_upstream_conditions(self):
         notes = self.complete_draft()

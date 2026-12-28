@@ -6,7 +6,7 @@ from collections import Counter
 
 from api.models import BaselineKpiRecord, LearningCapabilityRecord, ProjectGanttPlan, ProjectResources
 from api.services.learning_capability import learning_progress_summary, training_scores_complete
-from api.services.project_artefacts import HR_HIRING_TYPES, scope_source
+from api.services.project_artefacts import HR_HIRING_TYPES, scope_source, scope_version_matches
 
 LIFECYCLE_STAGES = ("initiate", "plan", "execute", "monitor_control", "close_realize_value")
 
@@ -24,7 +24,7 @@ INITIATE_PHASES = (
 
 def _resources_confirmed(resources, source):
     # Mirrors the Project Phases card: submitted and still based on the current scope.
-    return bool(resources and resources.status == "confirmed" and resources.source_version == source["version"])
+    return bool(resources and resources.status == "confirmed" and scope_version_matches(resources.source_version, source))
 
 
 def _hr_taa_complete(resources, source):

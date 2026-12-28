@@ -128,16 +128,17 @@ def project_permissions(project, email, key):
         code for code, assignment in (registration.assignments if registration else {}).items()
         if assignment.get("lockedAt") and own_ids.intersection(assignment.get("personIds", []))
     }
-    is_migration_manager = key == "resources" and email in migration_manager_emails(project, registration)
-    is_platform_super_admin = bool(access.get("is_super_admin"))
-    can_reopen_resources = is_migration_manager or is_platform_super_admin
+    # Unlocking a confirmed Resources / Access & Enablement record is limited to these two roles.
+    can_reopen = key in {"resources", "access_enablement"} and (
+        bool(access.get("is_super_admin")) or email in migration_manager_emails(project, registration)
+    )
     lead = admin or email == normalize_email(project.requestor) or "wpm_focals" in roles
     return {
-        "view": admin or lead or bool(own_ids) or can_reopen_resources,
+        "view": admin or lead or bool(own_ids) or can_reopen,
         "edit": lead,
         "area": lead or "area_poc" in roles,
         "it": admin or bool(roles.intersection({"gsc_leaders", "gsc_head_1"})),
-        "reopen": key == "resources" and can_reopen_resources,
+        "reopen": can_reopen,
     }
 
 
@@ -167,14 +168,32 @@ def scope_source(project):
     final_fte = locked_final_fte(scope, lines)
     ready = bool(scope and not scope.review_required and final_fte is not None)
     basis = {
-        "scopeRevision": scope.revision if scope else 0,
         "status": scope.status if scope else "missing",
         "reviewRequired": scope.review_required if scope else False,
         "population": final_fte if ready else None,
         "finalFteByLevel": final_fte_by_level,
     }
-    version = hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
-    return {**basis, "ready": ready, "version": version}
+    # The revision is exposed (BIA fingerprints it) but excluded from the version, so
+    # unlocking and re-completing Scope with unchanged FTE does not invalidate dependants.
+    return {**basis, "scopeRevision": scope.revision if scope else 0, "ready": ready, "version": _scope_hash(basis)}
+
+
+def _scope_hash(basis):
+    return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+
+
+def scope_version_matches(stored, source):
+    if not stored:
+        return False
+    if stored == source["version"]:
+        return True
+    # Versions stored before the revision was dropped also hashed scopeRevision; accept
+    # them when every other Scope input is unchanged.
+    basis = {key: source[key] for key in ("status", "reviewRequired", "population", "finalFteByLevel")}
+    return any(
+        _scope_hash({**basis, "scopeRevision": revision}) == stored
+        for revision in range(source["scopeRevision"] + 1)
+    )
 
 
 def text(value, label, limit=500, required=False):
@@ -225,7 +244,7 @@ def access_summary(systems, barriers, items, confirmation, source):
     secured = sum(line["isSecured"] for line in systems)
     complete = sum(item["qtyConfirmed"] == source["population"] for item in items) if source["ready"] else 0
     all_secured = bool(systems) and secured == len(systems)
-    it_confirmed = bool(confirmation.get("at") and confirmation.get("sourceVersion") == source["version"] and complete == len(IT_ITEMS))
+    it_confirmed = bool(confirmation.get("at") and scope_version_matches(confirmation.get("sourceVersion"), source) and complete == len(IT_ITEMS))
     return {
         "secured": secured, "systems": len(systems), "allAccessSecured": all_secured,
         "openBarriers": sum(barrier["status"] == "open" for barrier in barriers),
