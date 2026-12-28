@@ -102,8 +102,8 @@
               <p>For Backfill and Efficiency, Actual DOJ should be the date the FTE was associated to the new PID or onboarded onto the project.</p>
             </div>
             <div class="pa-execution-guidance__note" role="note">
-              <strong>Complete Execution</strong>
-              <p>Complete each cohort separately with <b>Complete Execution</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution hiring details provided &amp; Requisition created</b> for that cohort. Confirming the whole Resources page does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
+              <strong>Complete Milestone</strong>
+              <p>Complete each cohort separately with <b>Complete Milestone</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution hiring details provided &amp; Requisition created</b> for that cohort. Confirming the whole Resources page does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
             </div>
           </div>
           <div v-if="tab === 'execution' && record.gscSiteRequests?.length" class="pa-gsc-requests" aria-label="GSC Site requests">
@@ -141,7 +141,7 @@
                         <span class="pa-status pa-status--confirmed" :title="`Completed by ${cohortCompletion(tab, group.name).by || '—'}`">{{ tab === 'execution' ? 'Execution' : 'HR / TAA' }} complete · {{ dateTime(cohortCompletion(tab, group.name).at) }}</span>
                         <mc-button v-if="record.permissions.reopen" class="pa-cohort-complete__button" appearance="neutral" variant="outlined" fit="small" label="Reopen" :disabled="!leaseCanEdit || !!busy || dirty" @click="reopenCohort(group.name)" />
                       </template>
-                      <mc-button v-else-if="record.permissions.edit" class="pa-cohort-complete__button" appearance="primary" fit="small" :label="`Complete ${tab === 'execution' ? 'Execution' : 'HR / TAA'}`" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save draft before completing this cohort' : ''" @click="completeCohort(group.name)" />
+                      <mc-button v-else-if="record.permissions.edit" class="pa-cohort-complete__button" appearance="primary" fit="small" label="Complete Milestone" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save draft before completing this cohort' : ''" @click="completeCohort(group.name)" />
                     </span>
                     <span v-else-if="!group.unassigned && tab === 'area'" class="pa-cohort-complete" @click.stop>
                       <span v-if="group.rows.length && group.rows.every(row => row.areaLockedAt)" class="pa-status pa-status--confirmed">Area submitted</span>
@@ -257,7 +257,7 @@
           <mc-button type="button" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="confirmUnlock" />
         </div>
       </mc-dialog>
-      <mc-dialog :open="!!cohortDialog" :heading="cohortDialog ? `${cohortDialog.action === 'complete' ? 'Complete' : 'Reopen'} ${cohortDialog.label}` : ''" dimension="small" showclosebutton @closing="closeCohortDialog">
+      <mc-dialog :open="!!cohortDialog" :heading="cohortDialog ? (cohortDialog.action === 'complete' ? 'Complete Milestone' : `Reopen ${cohortDialog.label}`) : ''" dimension="small" showclosebutton @closing="closeCohortDialog">
         <template v-if="cohortDialog?.action === 'complete'">
           <p>Complete <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>?</p>
           <p>The {{ cohortDialog.label }} fields of this cohort will be locked, and today's date will be recorded as the Actual of the Gantt milestone <b>{{ cohortDialog.label === 'Execution' ? 'Execution hiring details provided & Requisition created' : 'HR/TAA: Resources mobilization' }}</b> for this cohort.</p>
@@ -272,7 +272,7 @@
         </template>
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeCohortDialog" />
-          <mc-button type="button" appearance="primary" :label="cohortDialog?.action === 'reopen' ? 'Reopen' : `Complete ${cohortDialog?.label || ''}`" :disabled="!leaseCanEdit || !!busy" @click="confirmCohortDialog" />
+          <mc-button type="button" appearance="primary" :label="cohortDialog?.action === 'reopen' ? 'Reopen' : 'Complete Milestone'" :disabled="!leaseCanEdit || !!busy" @click="confirmCohortDialog" />
         </div>
       </mc-dialog>
       <mc-dialog :open="createCohortDialogOpen" heading="Create Cohort" dimension="small" showclosebutton @closing="closeCreateCohortDialog">
