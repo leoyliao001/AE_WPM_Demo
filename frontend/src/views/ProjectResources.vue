@@ -355,6 +355,7 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { read, utils, writeFile } from 'xlsx'
 import PageShell from '../components/PageShell.vue'
 import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
@@ -373,6 +374,7 @@ const GSC_PID_PATTERN = /^[A-Za-z][0-9]{8}$/
 const GSC_PID_MESSAGE = 'GSC PID must be one alphabet followed by exactly 8 numbers (for example P60068789).'
 const generatedRowsPending = ref(0)
 const MAX_RESOURCE_ROWS = 1000
+const route = useRoute()
 const tab = ref('execution')
 const tabs = [{ id: 'execution', label: 'Execution' }, { id: 'area', label: 'Area' }, { id: 'hr', label: 'HR / TAA' }]
 const query = ref('')
@@ -416,6 +418,9 @@ const { record, projectId, backTo, backLabel, loading, busy, error, success, dir
     areaReason.value = ''
   },
 })
+watch([projectId, () => route.query.from], ([, from]) => {
+  selectTab(from === 'taa' ? 'hr' : 'execution')
+}, { immediate: true })
 const leaseCanEdit = session.canEdit
 const intakeLocationOptions = list => list.map(value => String(value).trim()).filter(Boolean)
 const gscSiteRequestOptions = computed(() => {

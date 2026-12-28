@@ -275,6 +275,10 @@ compatible.
 
 ## 5. Release verification and rollback
 
+For Resources navigation changes, verify that **Action > View** in **TAA View**
+opens the project's **HR / TAA** tab, while **Resources / FTE** opened from
+**Toll Gates** still defaults to **Execution**.
+
 Run these tests locally on the server, then repeat the HTTPS checks from a
 separate client on the production network:
 
