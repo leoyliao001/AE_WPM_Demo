@@ -48,7 +48,7 @@ OA_FIELD_LABELS = {
     "upstream": "Upstream (tasks, events, input)",
     "downstream": "Downstream (task, events, output)",
     "risks_related": "Risks related to the Process/Task",
-    "complexity": "Complexity (Low, Medium, High)",
+    "business_criticality": "Business Criticality",
     "sop_iop_exists": "SOP/IOP Exists?",
     "training_time_needed": "Training Time Needed",
     "recommended_handoff_duration": "Recommended Handoff Duration",

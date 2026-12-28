@@ -36,7 +36,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         return {"id": row_id, "ref": ref, "ctry": "Singapore; Malaysia", "loc": "Manila",
                 "p": item[0], "l1": item[1], "l2": item[2], "l3": item[3], "l4": item[4],
                 "task": "Task", "desc": "Details", "cx": "High", "sop": "Y", "freq": "Daily",
-                "uom": "Cases", "vol": "400", "tpu": "2", "mgsc": "Yes", "exc": "Language Barrier"}
+                "uom": "Cases", "vol": "400", "tpu": "2", "hrs": 140, "mgsc": "Yes", "exc": "Language Barrier"}
 
     def save(self, state, revision=0, **extra):
         return self.edit_post(self.url, {
@@ -63,6 +63,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         row = OpportunityAssessment.objects.get()
         self.assertEqual(row.fte_calculation, "2.0000")
+        self.assertEqual(row.business_criticality, "High")
         self.assertEqual(row.scope_details["exc"], "Language Barrier")
         self.assertEqual(row.scope_details["ctry"], "Singapore; Malaysia")
         loaded = self.client.get(self.url).data
@@ -242,6 +243,29 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         self.assertIsNone(scope.locked_at)
         self.assertEqual(scope.revision, 1)
 
+    def test_productive_hours_defaults_to_zero_and_controls_task_fte_and_lock(self):
+        ref = next(index for index, item in enumerate(_catalogue()) if all(item[i] for i in (0, 1, 2, 3, 4, 6)))
+        task = self.row(ref)
+        task.pop("hrs")
+        state = {"cat": None, "task": [task], "seq": 2, "mode": "task"}
+        saved = self.save(state)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(saved.data["state"]["task"][0]["hrs"], "0")
+        self.assertEqual(OpportunityAssessment.objects.get().fte_calculation, "")
+        rejected = self.save(saved.data["state"], revision=1, action="lock")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("Productive hrs / FTE / month must be greater than 0", rejected.data["blockers"][0]["message"])
+
+        task["hrs"] = "-1"
+        self.assertEqual(self.save(state, revision=1).status_code, 400)
+        task["hrs"] = "112.5"
+        locked = self.save(state, revision=1, action="lock")
+        self.assertEqual(locked.status_code, 200, locked.data)
+        self.assertTrue(locked.data["lockedAt"])
+        row = OpportunityAssessment.objects.get()
+        self.assertEqual(row.scope_details["hrs"], "112.5")
+        self.assertEqual(row.fte_calculation, "2.4889")
+
     def test_lock_unlock_and_shared_phase_status(self):
         ref = next(index for index, item in enumerate(_catalogue()) if all(item[i] for i in (0, 1, 2, 3, 4, 6)))
         state = {"cat": None, "task": [self.row(ref)], "seq": 2, "mode": "task"}
@@ -281,11 +305,13 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
             {"id": "g2", "label": "Malaysia", "countries": ["Malaysia"], "rows": [self.row(1, "g2_1")]},
         ]
         groups[1]["rows"][0]["desc"] = ""
+        groups[1]["rows"][0]["hrs"] = "0"
         state = {"mode": "cat", "cat": groups[0]["rows"], "catGroups": groups,
                  "activeCatGroup": "g1", "task": [], "seq": 1}
         response = self.save(state, action="lock")
         self.assertEqual(response.status_code, 400)
         self.assertTrue(any("Malaysia - Row 1" in issue["message"] and "Task Description" in issue["message"] for issue in response.data["blockers"]))
+        self.assertTrue(any("Malaysia - Row 1" in issue["message"] and "Productive hrs / FTE / month" in issue["message"] for issue in response.data["blockers"]))
 
     def test_untouched_generated_catalogue_does_not_start_assessment(self):
         item = _catalogue()[0]

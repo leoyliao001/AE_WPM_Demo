@@ -9,7 +9,7 @@ FREQUENCIES = {
     "Yearly": Decimal("1") / Decimal("12"),
     "Ad hoc": Decimal("1"),
 }
-PRODUCTIVE_HOURS = Decimal("140")
+LEGACY_PRODUCTIVE_HOURS = "140"
 
 
 def _decimal(value):
@@ -25,10 +25,12 @@ def _decimal(value):
 def calculate_task_fte(row):
     volume = _decimal(row.get("vol"))
     minutes = _decimal(row.get("tpu"))
+    hours = _decimal(row.get("hrs"))
     factor = FREQUENCIES.get(row.get("freq"))
-    if volume is None or minutes is None or volume <= 0 or minutes <= 0 or factor is None:
+    if (volume is None or minutes is None or hours is None
+            or volume <= 0 or minutes <= 0 or hours <= 0 or factor is None):
         return None
-    return volume * minutes * factor / Decimal("60") / PRODUCTIVE_HOURS
+    return volume * minutes * factor / Decimal("60") / hours
 
 
 def calculate_migratable_fte(state):

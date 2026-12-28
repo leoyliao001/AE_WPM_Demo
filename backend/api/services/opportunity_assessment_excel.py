@@ -52,7 +52,8 @@ FIELD_BY_HEADER = {
     "upstream (tasks, events, input)": "upstream",
     "downstream (task, events, output)": "downstream",
     "risks related to the process/task": "risks_related",
-    "complexity (low, medium, high)": "complexity",
+    "business criticality": "business_criticality",
+    "complexity (low, medium, high)": "business_criticality",
     "sop/iop exists?": "sop_iop_exists",
     "training time needed": "training_time_needed",
     "recommended handoff duration": "recommended_handoff_duration",
@@ -294,14 +295,15 @@ def build_opportunity_template(migration_request_id: str) -> BytesIO:
     dv_l4.add(f"F{DATA_START_ROW}:F{end_row}")
     ws.add_data_validation(dv_l4)
 
-    dv_complexity = DataValidation(
+    ws[f"N{HEADER_ROW}"] = "Business Criticality"
+    dv_business_criticality = DataValidation(
         type="list",
         formula1='"Low,Medium,High"',
         allow_blank=True,
         showDropDown=False,
     )
-    dv_complexity.add(f"N{DATA_START_ROW}:N{end_row}")
-    ws.add_data_validation(dv_complexity)
+    dv_business_criticality.add(f"N{DATA_START_ROW}:N{end_row}")
+    ws.add_data_validation(dv_business_criticality)
 
     ws.freeze_panes = "A3"
     ws["A2"].comment = Comment(
@@ -378,7 +380,7 @@ def parse_opportunity_workbook(file_obj, expected_migration_request_id: str) -> 
             "upstream": cell(row_idx, "upstream"),
             "downstream": cell(row_idx, "downstream"),
             "risks_related": cell(row_idx, "risks_related"),
-            "complexity": cell(row_idx, "complexity"),
+            "business_criticality": cell(row_idx, "business_criticality"),
             "sop_iop_exists": cell(row_idx, "sop_iop_exists"),
             "training_time_needed": cell(row_idx, "training_time_needed"),
             "recommended_handoff_duration": cell(row_idx, "recommended_handoff_duration"),
@@ -406,7 +408,7 @@ def parse_opportunity_workbook(file_obj, expected_migration_request_id: str) -> 
             "upstream",
             "downstream",
             "risks_related",
-            "complexity",
+            "business_criticality",
             "training_time_needed",
             "recommended_handoff_duration",
             "task_frequency",

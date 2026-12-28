@@ -241,13 +241,13 @@ class ScopePageTests(PageEditTestMixin, TestCase):
                 "mode": "cat",
                 "catGroups": [
                     {"rows": [
-                        {"vol": "120", "tpu": "8", "freq": "Monthly", "mgsc": "Yes"},
-                        {"vol": "15", "tpu": "25", "freq": "Weekly", "mgsc": "Yes"},
+                        {"vol": "120", "tpu": "8", "hrs": "80", "freq": "Monthly", "mgsc": "Yes"},
+                        {"vol": "15", "tpu": "25", "hrs": "140", "freq": "Weekly", "mgsc": "Yes"},
                     ]},
                     {"rows": [
-                        {"vol": "6", "tpu": "40", "freq": "Quarterly", "mgsc": "Yes"},
-                        {"vol": "1000", "tpu": "60", "freq": "Daily", "mgsc": "No"},
-                        {"vol": "", "tpu": "60", "freq": "Monthly", "mgsc": "Yes"},
+                        {"vol": "6", "tpu": "40", "hrs": "140", "freq": "Quarterly", "mgsc": "Yes"},
+                        {"vol": "1000", "tpu": "60", "hrs": "140", "freq": "Daily", "mgsc": "No"},
+                        {"vol": "1000", "tpu": "60", "hrs": "0", "freq": "Monthly", "mgsc": "Yes"},
                     ]},
                 ],
                 "task": [],
@@ -257,7 +257,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["opportunityAssessmentFte"], "0.32")
+        self.assertEqual(response.data["opportunityAssessmentFte"], "0.40")
 
     def test_scope_summary_falls_back_to_legacy_opportunity_assessment_rows(self):
         OpportunityAssessment.objects.create(
@@ -278,8 +278,8 @@ class ScopePageTests(PageEditTestMixin, TestCase):
             state={
                 "mode": "task",
                 "task": [
-                    {"vol": "400", "tpu": "2", "freq": "Daily", "mgsc": "No", "exc": "Language Barrier"},
-                    {"vol": "60", "tpu": "60", "freq": "Monthly", "mgsc": "", "exc": ""},
+                    {"vol": "400", "tpu": "2", "hrs": "140", "freq": "Daily", "mgsc": "No", "exc": "Language Barrier"},
+                    {"vol": "60", "tpu": "60", "hrs": "120", "freq": "Monthly", "mgsc": "", "exc": ""},
                 ],
                 "catGroups": [{"rows": [{"vol": "1000", "tpu": "60", "freq": "Daily", "mgsc": "Yes"}]}],
             },
@@ -288,7 +288,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["opportunityAssessmentFte"], "2.43")
+        self.assertEqual(response.data["opportunityAssessmentFte"], "2.50")
 
     def test_scope_role_and_super_admin_have_separate_edit_permissions(self):
         StakeholderRegistration.objects.filter(project=self.project).update(

@@ -41,14 +41,14 @@ const OACsv = (() => {
     return records
   }
 
-  function exportFile({ rows, columns, migrationId, productiveHours, fte }) {
+  function exportFile({ rows, columns, migrationId, fte }) {
     const headers = ['migration_request_id', ...columns.map(column => column.h), 'Direction', rowIdHeader, refHeader]
     const cell = value => `"${String(value ?? '').replace(/"/g, '""')}"`
     const lines = rows.map(row => [
       migrationId,
       ...columns.map(column => column.k === 'ctry' ? (row.ctry || 'All')
         : column.t === 'calc' ? (fte(row) == null ? '' : fte(row).toFixed(2))
-          : column.t === 'hrs' ? productiveHours : row[column.k]),
+          : column.k === 'hrs' ? (row.hrs ?? '0') : row[column.k]),
       row.dir, row.id, row.ref ?? '',
     ])
     return [headers, ...lines].map(line => line.map(cell).join(',')).join('\r\n')
@@ -148,11 +148,11 @@ const OACsv = (() => {
         if ((column.k === 'loc' && next && !locations.includes(next)) || (column.o && next && !column.o.includes(next))) {
           fail(`Invalid ${column.h}: ${next}.`); invalid = true; continue
         }
-        const limits = { task: 255, uom: 128, vol: 64, tpu: 64 }
+        const limits = { task: 255, uom: 128, vol: 64, tpu: 64, hrs: 64 }
         if (limits[column.k] && next.length > limits[column.k]) {
           fail(`${column.h} exceeds ${limits[column.k]} characters.`); invalid = true; continue
         }
-        if (['vol', 'tpu'].includes(column.k) && next) {
+        if (['vol', 'tpu', 'hrs'].includes(column.k) && next) {
           if (!/^\+?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?(?:[eE][+-]?\d+)?$|^\+?\.\d+(?:[eE][+-]?\d+)?$/.test(next) || !Number.isFinite(Number(next.replace(/,/g, '')))) {
             fail(`${column.h} must be a finite non-negative number.`); invalid = true; continue
           }

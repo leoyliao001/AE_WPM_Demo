@@ -20,7 +20,7 @@ from api.models import (
     ScopeStatementLine,
     StakeholderRegistration,
 )
-from api.services.opportunity_assessment_fte import calculate_migratable_fte
+from api.services.opportunity_assessment_fte import LEGACY_PRODUCTIVE_HOURS, calculate_migratable_fte
 from api.services.project_page_edit_lease import check_external_write, require_write
 from api.services.scope_status import JOB_LEVELS, scope_status
 from api.permissions.attributes_access import (
@@ -113,11 +113,12 @@ def _opportunity_assessment_fte(project):
     else:
         legacy_rows = OpportunityAssessment.objects.filter(
             migration_request_id=project.migration_request_id
-        ).only("volume_monthly", "task_time_per_unit_min", "task_frequency")
+        ).only("volume_monthly", "task_time_per_unit_min", "task_frequency", "scope_details")
         state = {
             "mode": "task",
             "task": [
-                {"vol": row.volume_monthly, "tpu": row.task_time_per_unit_min, "freq": row.task_frequency}
+                {"vol": row.volume_monthly, "tpu": row.task_time_per_unit_min, "freq": row.task_frequency,
+                 "hrs": row.scope_details.get("hrs", LEGACY_PRODUCTIVE_HOURS)}
                 for row in legacy_rows
             ],
         }

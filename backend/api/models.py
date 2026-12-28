@@ -670,7 +670,7 @@ class OpportunityAssessment(models.Model):
     upstream = models.TextField(blank=True, default="")
     downstream = models.TextField(blank=True, default="")
     risks_related = models.TextField(blank=True, default="")
-    complexity = models.CharField(max_length=64, blank=True, default="")
+    business_criticality = models.CharField(max_length=64, blank=True, default="")
     sop_iop_exists = models.CharField(max_length=128, blank=True, default="")
     training_time_needed = models.CharField(max_length=255, blank=True, default="")
     recommended_handoff_duration = models.CharField(max_length=255, blank=True, default="")

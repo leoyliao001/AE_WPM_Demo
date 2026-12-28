@@ -52,7 +52,7 @@ _SCHEMA_PROMPT = """You are a database query assistant for Maersk's WPM (Work Pl
 
 Tables and key fields:
 - migration_intake_submission: migration_request_id, project_name, status, requestor, region, function_name, products, fte_number, requested_date
-- opportunity_assessment: migration_request_id, product, owner, location, l1, l2, l3, l4, task_name, task_description, complexity, migratable_to_gsc, risks_related, gsc_site, area, training_time_needed, recommended_handoff_duration, task_frequency, volume_monthly
+- opportunity_assessment: migration_request_id, product, owner, location, l1, l2, l3, l4, task_name, task_description, business_criticality, migratable_to_gsc, risks_related, gsc_site, area, training_time_needed, recommended_handoff_duration, task_frequency, volume_monthly
 - approval_workflow: migration_request_id, area_head_status, pmo_status, bpm_budget_status, fbp_status, wpm_review_status, gsc_head_status, elt_status, business_case_submitted_date, area_head_comments, pmo_review_comment, bpm_comment, fbp_comment, wpm_review_comment, gsc_head_comment, elt_comment
 - project_gantt_plan: migration_request_id, tasks (JSON list of {id, name, lifecycleStage, plan:{startWeek,endWeek}, actual}), meta (JSON with phase, scope, FTE, HC totals)
 
@@ -70,7 +70,7 @@ Use this exact structure:
     "function_name__icontains": null
   },
   "assessment_filters": {
-    "complexity__icontains": null,
+    "business_criticality__icontains": null,
     "product__icontains": null,
     "migratable_to_gsc__icontains": null,
     "gsc_site__icontains": null,
@@ -97,7 +97,7 @@ Rules:
 - Use "approval_workflow" for questions about approval status, approvals, reviews, business case, ELT, PMO, BPM, FBP, WPM, GSC head, area head.
 - Use "project_gantt_plan" for questions about timelines, Gantt, schedule, tasks progress, start/end weeks, completion.
 - Use "migration_intake_submission" for project-level questions (status, requestor, region, FTE).
-- Use "opportunity_assessment" for task-level questions (complexity, specific tasks, handoff, training).
+- Use "opportunity_assessment" for task-level questions (business criticality, specific tasks, handoff, training).
 - shared_filters.migration_request_id: set to the exact ID string if mentioned (e.g. "MR-2024-001").
 - migration_intake_submission.status values are lowercase codes such as "new", "in_review", "approved", "rejected". Words like "active", "ongoing", "all" or "current" are NOT status values — leave status__icontains null for them. Only set status__icontains when the user names one of these codes (e.g. "in review" → "in_review").
 - Approval status values are lowercase codes such as "pending", "approved", "rejected"."""
@@ -180,7 +180,7 @@ _ALLOWED_FILTERS = {
         "requestor__icontains", "function_name__icontains",
     },
     "assessment_filters": {
-        "complexity__icontains", "product__icontains", "migratable_to_gsc__icontains",
+        "business_criticality__icontains", "product__icontains", "migratable_to_gsc__icontains",
         "gsc_site__icontains", "area__icontains", "l1__icontains", "l2__icontains", "task_name__icontains",
     },
     "approval_filters": {
@@ -321,7 +321,7 @@ def generate_answer(question: str, history: list, data: dict) -> str:
         "  - For a single project, use a two-column key/value table instead.\n"
         "Opportunity assessments (opportunity_assessment):\n"
         "  - Group tasks by product or area using bold headers.\n"
-        "  - Use a markdown table with columns: Task | Complexity | Migratable to GSC | GSC Site | Handoff Duration | Monthly Volume\n"
+        "  - Use a markdown table with columns: Task | Business Criticality | Migratable to GSC | GSC Site | Handoff Duration | Monthly Volume\n"
         "  - Summarise totals (task count, migratable count) in a sentence after the table.\n\n"
         "Approval workflows (approval_workflow):\n"
         "  - Use a markdown table with columns: Project ID | Area Head | PMO | BPM | FBP | WPM | GSC Head | ELT\n"

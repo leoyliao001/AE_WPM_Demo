@@ -167,6 +167,16 @@ and its parsed JSON payload must each be at most 2 MiB. The upload endpoint
 validates the batch again and inserts it in one transaction. It never updates
 or deduplicates records; importing the same file twice appends both batches.
 
+### Opportunity Assessment productive hours
+
+Both scoping methods default new rows to `0` productive hours per FTE per
+month. Editors can change the value per row or via CSV. Save accepts incomplete
+drafts; Lock (submission) requires positive hours on every active row, in
+addition to the existing completeness checks. FTE uses the entered per-row
+hours and is not calculated at zero. Existing saved hours are preserved.
+This change needs both a frontend build and backend restart, but no database
+migration.
+
 ### Pulse Assistant LLM provider
 
 Pulse Assistant (`/api/migration-chatbot/chat/`) calls the LLM through

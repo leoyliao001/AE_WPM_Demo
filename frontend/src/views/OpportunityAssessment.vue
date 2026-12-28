@@ -483,7 +483,7 @@ const originalCell=cell;cell=function(row,column){
 };
 function catalogueExportRows(){return catalogueGroups().flatMap(group=>group.rows||[])}
 function csvRows(){return mode==="cat"?catalogueExportRows():rows()}
-function csvText(exported){return OACsv.exportFile({rows:exported,columns:COLS,migrationId:MIGRATION_ID,productiveHours:PRODUCTIVE_HRS,fte})}
+function csvText(exported){return OACsv.exportFile({rows:exported,columns:COLS,migrationId:MIGRATION_ID,fte})}
 $("csvFeedbackClose").onclick=()=>{$("csvFeedback").hidden=true};
 $("expBtn").onclick=()=>{
   if(!mode)return toast("Select a scoping method first");

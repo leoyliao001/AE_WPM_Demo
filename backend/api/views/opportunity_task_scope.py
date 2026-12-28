@@ -11,7 +11,7 @@ from rest_framework.response import Response
 
 from api.models import MigrationIntakeSubmission, OpportunityAssessment, OpportunityAssessmentScope, ServiceCatalogue, StakeholderRegistration
 from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
-from api.services.opportunity_assessment_fte import FREQUENCIES, calculate_task_fte
+from api.services.opportunity_assessment_fte import FREQUENCIES, LEGACY_PRODUCTIVE_HOURS, calculate_task_fte
 from api.services.intake_options import INTAKE_OPTIONS
 from api.services.project_page_edit_lease import require_write
 from api.views.opportunity_assessment import _build_setup_context, _deny_unless_requestor, _get_project, _parse_number
@@ -22,7 +22,7 @@ from api.views.stakeholder_registration import _assigned_role_emails, _saved_mig
 FIELD_MAP = {
     "p": "product", "loc": "location", "l1": "l1", "l2": "l2", "l3": "l3", "l4": "l4",
     "task": "task_name", "desc": "task_description", "mig": "migratable_to_gsc",
-    "cx": "complexity", "sop": "sop_iop_exists", "freq": "task_frequency",
+    "cx": "business_criticality", "sop": "sop_iop_exists", "freq": "task_frequency",
     "uom": "unit_of_measure", "vol": "volume_monthly", "tpu": "task_time_per_unit_min",
 }
 LEGACY_FIELDS = ("upstream", "downstream", "risks_related", "training_time_needed", "recommended_handoff_duration")
@@ -83,6 +83,7 @@ def _initial_state(project):
         row["sop"] = {"yes": "Y", "no": "N", "y": "Y", "n": "N"}.get(row["sop"].strip().lower(), row["sop"])
         row.update({"id": f"legacy{item.pk}", "ref": refs.get(tuple(row[key] for key in ("p", "l1", "l2", "l3", "l4"))),
                     "ctry": "All", "dir": "", "mgsc": "", "exc": "", "legacy_id": item.pk,
+                    "hrs": item.scope_details.get("hrs", LEGACY_PRODUCTIVE_HOURS),
                     "legacy_fields": {field: getattr(item, field) for field in LEGACY_FIELDS}})
         tasks.append(row)
     return {"cat": None, "task": tasks, "seq": 1, "mode": "task" if tasks else ""}
@@ -144,7 +145,14 @@ def _validate_state(raw, project):
             for key in ("vol", "tpu"):
                 if row[key] and (_parse_number(row[key]) is None or _parse_number(row[key]) < 0):
                     raise ValueError("Volume and task time must be finite non-negative numbers.")
-            row["hrs"] = 140
+            raw_hours = row.get("hrs", "")
+            if not isinstance(raw_hours, (str, int, float)) or isinstance(raw_hours, bool):
+                raise ValueError("Productive hrs / FTE / month must be a finite non-negative number.")
+            hours = str(raw_hours).strip() or "0"
+            number = _parse_number(hours)
+            if len(hours) > 64 or number is None or number < 0:
+                raise ValueError("Productive hrs / FTE / month must be a finite non-negative number.")
+            row["hrs"] = hours.replace(",", "")
             row_fte = calculate_task_fte(row)
             row["fte"] = f"{row_fte:.4f}" if row_fte is not None else ""
 
@@ -215,7 +223,7 @@ def _lock_blockers(state):
         ("l1", "L1"), ("l2", "L2"), ("l3", "L3"), ("l4", "L4"),
         ("task", "Task Name"), ("desc", "Task Description"),
         ("mig", "Migratable to GSC as per service catalogue"),
-        ("cx", "Complexity"), ("sop", "SOP/IOP Exists"),
+        ("cx", "Business Criticality"), ("sop", "SOP/IOP Exists"),
         ("freq", "Task Frequency"), ("uom", "Unit of measure"),
         ("vol", "Volume"), ("tpu", "Task time per unit"),
         ("mgsc", "Migratable to GSC"),
@@ -228,6 +236,9 @@ def _lock_blockers(state):
                 value = _parse_number(row[key])
                 if value is None or value <= 0:
                     missing.append(f"{label} must be greater than 0")
+        hours = _parse_number(row.get("hrs"))
+        if hours is None or hours <= 0:
+            missing.append("Productive hrs / FTE / month must be greater than 0")
         if row.get("mgsc") == "No" and not str(row.get("exc") or "").strip():
             missing.append("Exceptions")
         if missing:

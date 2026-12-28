@@ -10,7 +10,7 @@ const csv = vm.runInNewContext(`${source}\nOACsv`)
 const columnsSource = template.match(/const COLS=\[[\s\S]*?\];/)[0]
 const locations = ['Manila', 'Pune']
 const columns = vm.runInNewContext(`${columnsSource}\nCOLS`, { LOCATIONS: locations })
-const editFields = ['ctry', 'loc', 'mgsc', 'exc', 'task', 'desc', 'cx', 'sop', 'freq', 'uom', 'vol', 'tpu']
+const editFields = JSON.parse(template.match(/const EDIT=(\[[^\r\n]+\]);/)[1])
 const catalogue = [
   ['P', 'L1', 'L2', 'L3', 'L4', 'In', 'GSC', '', 'Task'],
   ['P', 'L1', 'L2', 'L3', 'L4', 'In', 'Area', '', 'Another task'],
@@ -35,7 +35,7 @@ function options(overrides = {}) {
 }
 
 function file(rows) {
-  return csv.exportFile({ rows, columns, migrationId: 'PROJECT', productiveHours: 140, fte: () => 1.234 })
+  return csv.exportFile({ rows, columns, migrationId: 'PROJECT', fte: () => 1.234 })
 }
 
 function mutateCell(text, from, to) {
@@ -59,6 +59,44 @@ test('duplicate catalogue hierarchies round-trip to their exact scope rows in bo
   assert.equal(catResult.updates[0].target, china.rows[0])
   assert.equal(catResult.updates[1].target, china.rows[1])
   assert.equal(catResult.updates[2].target, japan.rows[0])
+})
+
+test('editable productive hours default to zero and round-trip as per-row values in both modes', () => {
+  const task = row(2, 'one')
+  const catalogueRow = { ...row(0, 'c1', 'China'), hrs: '112.5' }
+  const group = { id: 'china', countries: ['China'], rows: [catalogueRow] }
+  assert.equal(csv.prepareUpload(file([task]), options({ tasks: [task] })).updates[0].values.hrs, '0')
+  const input = file([catalogueRow])
+  const catOptions = options({ mode: 'cat', groups: [group] })
+  assert.equal(csv.prepareUpload(input, catOptions).updates[0].values.hrs, '112.5')
+  assert.throws(() => csv.prepareUpload(mutateCell(input, '112.5', '-1'), catOptions), /Productive hrs .* finite non-negative/)
+})
+
+test('editing productive hours on a new grid row recalculates FTE and marks the draft dirty', () => {
+  const calc = { textContent: '' }
+  const context = vm.createContext({
+    CAT: catalogue, DEFAULT_LOC: 'Manila', esc: String, COLS: columns,
+    tasks: [], rows() { return context.tasks }, view() { return context.tasks }, tiles() {},
+    setDirty(value) { context.dirty = value },
+  })
+  const script = [
+    template.match(/^const PER_MONTH=.*$/m)[0],
+    template.match(/^function rowFromCat.*$/m)[0],
+    template.match(/^function fte.*$/m)[0],
+    template.slice(template.indexOf('function cell(r,c)'), template.indexOf('function render(){')),
+    template.slice(template.indexOf('function onEdit(e)'), template.indexOf('function tiles(v)')),
+  ].join('\n')
+  vm.runInContext(script, context)
+  const draft = { ...context.rowFromCat(0), id: 'draft', vol: '400', tpu: '2', freq: 'Daily' }
+  context.tasks.push(draft)
+  const hours = columns.find(column => column.k === 'hrs')
+  assert.match(context.cell(draft, hours), /<input[^>]+type="number"[^>]+value="0"/)
+  assert.equal(context.fte(draft), null)
+  const target = { dataset: { id: 'draft', k: 'hrs' }, value: '112.5', closest: () => ({ querySelector: () => calc }) }
+  context.onEdit({ target })
+  assert.equal(draft.hrs, '112.5')
+  assert.equal(calc.textContent, '2.49')
+  assert.equal(context.dirty, true)
 })
 
 test('old CSV files work when the hierarchy is unique, but ambiguous matches are rejected', () => {
@@ -129,7 +167,7 @@ test('both buttons export all rows regardless of filtering or selection and rema
   const context = vm.createContext({
     OACsv: csv, mode: 'task', OA_LOCKED: true, sessionEditable: false, CAT: catalogue, S: { task: tasks, seq: 1 },
     window: { OA_CONFIG: { permissions: { edit: true } } },
-    MIGRATION_ID: 'PROJECT', PRODUCTIVE_HRS: 140, COLS: columns, EDIT: editFields,
+    MIGRATION_ID: 'PROJECT', COLS: columns, EDIT: editFields,
     COUNTRIES: ['China', 'Japan'], LOCATIONS: locations, dirty: false,
     $: id => elements[id] ||= { hidden: true },
     catalogueGroups: () => groups, rows: () => tasks, view: () => [tasks[0]],
