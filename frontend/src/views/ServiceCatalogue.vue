@@ -14,7 +14,7 @@
           </router-link>
           <mc-tag appearance="info" fit="small" label="Service Catalogue" />
           <h1 class="page-title">Service Catalogue</h1>
-          <span class="meta-pill">{{ rowCount }} rows</span>
+          <span v-if="hotReady" class="meta-pill">{{ rowCount }} rows</span>
           <button
             type="button"
             class="meta-pill meta-pill--help"
@@ -23,18 +23,36 @@
             How to use
           </button>
           <span v-if="loading" class="meta-pill meta-pill--loading">Loading…</span>
-          <span v-else-if="error" class="meta-pill meta-pill--error">{{ error }}</span>
+          <span v-else-if="error" class="meta-pill meta-pill--error" role="alert" :title="error">{{ error }}</span>
         </div>
         <div class="toolbar-right">
           <span v-if="pendingCount" class="meta-pill meta-pill--pending">
             {{ pendingCount }} pending
           </span>
           <mc-button
+            appearance="neutral"
+            fit="small"
+            label="Download Template"
+            icon="mi-tray-arrow-down"
+            :disabled="downloadingTemplate"
+            @click="downloadTemplate"
+          />
+          <mc-button
+            appearance="neutral"
+            fit="small"
+            :label="uploading ? 'Uploading…' : 'Batch Upload'"
+            icon="mi-tray-arrow-up"
+            :disabled="busy || filtersLoading || pendingCount > 0"
+            :title="pendingCount ? 'Save your grid changes before uploading.' : 'Append rows from an Excel template'"
+            @click="uploadInput?.click()"
+          />
+          <input ref="uploadInput" type="file" accept=".xlsx" hidden @change="uploadCatalogue" />
+          <mc-button
             appearance="primary"
             fit="small"
             :label="saving ? 'Saving…' : 'Save'"
             icon="mi-floppy-disk"
-            :disabled="loading || saving || deleting || pendingCount === 0"
+            :disabled="busy || pendingCount === 0"
             :title="saving ? saveProgressMessage : 'Ctrl + S'"
             @click="saveData"
           />
@@ -44,22 +62,63 @@
             fit="small"
             label="Reload"
             icon="mi-arrow-clockwise"
-            :disabled="loading || saving || deleting"
-            @click="loadData"
+            :disabled="busy || !appliedFilters"
+            @click="reloadResults"
           />
         </div>
       </header>
+      <p v-if="uploadNotice" class="sc-upload-notice" role="status">{{ uploadNotice }}</p>
+
+      <section class="sc-filters" aria-label="Service Catalogue filters">
+        <mc-multi-select
+          v-for="column in FILTER_COLUMNS"
+          :key="column.key"
+          :label="column.label"
+          :value.prop="draftFilters[column.key]"
+          :disabled="busy || filtersLoading"
+          fit="small"
+          width="full-width"
+          optionsheight="280px"
+          placeholder="All"
+          listsearch
+          @optionselected="setFilter(column.key, $event)"
+        >
+          <mc-option
+            v-for="value in filterOptions[column.key]"
+            :key="value"
+            :value="value"
+          >{{ value }}</mc-option>
+        </mc-multi-select>
+        <mc-button
+          appearance="primary"
+          fit="small"
+          label="Search"
+          icon="mi-magnifying-glass"
+          :disabled="busy || filtersLoading || !!filtersError"
+          @click="searchCatalogue"
+        />
+        <div v-if="filtersError" class="sc-filter-error" role="alert">
+          {{ filtersError }}
+          <mc-button variant="plain" appearance="neutral" fit="small" label="Retry" @click="loadFilterOptions" />
+        </div>
+      </section>
 
       <div v-if="loading && !hotReady" class="table-loading">
         <mc-loading-indicator size="large" />
         <span>Loading service catalogue…</span>
       </div>
+      <div v-else-if="!hotReady" class="table-loading" role="status">
+        {{ filtersLoading ? 'Loading filter options…' : 'Choose filters and click Search to load the service catalogue.' }}
+      </div>
+      <p v-if="hotReady && rowCount === 0" class="sc-no-results" role="status">
+        No matching rows. Adjust your filters or enter a new row below.
+      </p>
 
       <div
         id="sc-handsontable"
         ref="hotContainer"
         class="ht-theme-horizon handsontable-host"
-        :class="{ 'is-hidden': loading && !hotReady }"
+        :class="{ 'is-hidden': !hotReady }"
       />
 
       <mc-dialog
@@ -79,6 +138,14 @@
             </p>
           </section>
           <section class="help-section">
+            <h3>Search the catalogue</h3>
+            <p>
+              Search or select multiple values in each filter, then click <strong>Search</strong>.
+              Leaving a filter on <strong>All</strong> applies no restriction for that column.
+              Rows must match at least one selected value in every filtered column.
+            </p>
+          </section>
+          <section class="help-section">
             <h3>Edit and save</h3>
             <ul>
               <li>Edit any cell directly. Pending changes are tracked until you Save.</li>
@@ -86,6 +153,15 @@
               <li>Press <strong>Ctrl + S</strong> (Cmd + S on Mac) to save.</li>
               <li>Use column filters via the ⋮ menu on each header.</li>
             </ul>
+          </section>
+          <section class="help-section">
+            <h3>Batch upload</h3>
+            <p>
+              Use <strong>Download Template</strong> and enter text values below the headers.
+              Keep the headers unchanged and save the file as .xlsx. Blank rows are ignored.
+              <strong>Batch Upload</strong> checks the workbook, then appends new rows after confirmation;
+              it does not overwrite existing records. Uploading the same file again adds those rows again.
+            </p>
           </section>
         </div>
       </mc-dialog>
@@ -103,25 +179,20 @@ import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-tag'
 import '@maersk-global/mds-components-core/mc-loading-indicator'
 import '@maersk-global/mds-components-core/mc-dialog'
+import '@maersk-global/mds-components-core/mc-multi-select'
+import '@maersk-global/mds-components-core/mc-option'
 import {
   hasStoredColumnWidths,
   loadColumnWidths,
   persistColumnWidths,
   resolveColumnWidth
 } from '../utils/handsontableColumnWidths.js'
-
-const ALL_COLUMNS = [
-  { key: 'catalogue', label: 'Catalogue', width: 150 },
-  { key: 'product', label: 'Product', width: 140 },
-  { key: 'l1', label: 'L1: Domain', width: 180 },
-  { key: 'l2', label: 'L2: Process Capability', width: 180 },
-  { key: 'l3', label: 'L3: Processes', width: 160 },
-  { key: 'l4', label: 'L4: Activities', width: 320 },
-  { key: 'current_ownership', label: 'Current Ownership', width: 140 },
-  { key: 'customer', label: 'Customer', width: 140 }
-]
+import {
+  buildCatalogueTemplate, CATALOGUE_COLUMNS as ALL_COLUMNS, MAX_UPLOAD_BYTES, readCatalogueSheet
+} from '../utils/serviceCatalogueExcel.mjs'
 
 const ALL_KEYS = ALL_COLUMNS.map((c) => c.key)
+const FILTER_COLUMNS = ALL_COLUMNS.slice(0, 6)
 const COLUMN_WIDTH_STORAGE_ID = 'service-catalogue'
 
 const hotContainer = ref(null)
@@ -130,13 +201,30 @@ const hotReady = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
+const uploadInput = ref(null)
+const uploading = ref(false)
+const downloadingTemplate = ref(false)
+const uploadNotice = ref('')
 const error = ref('')
 const rowCount = ref(0)
 const allChanges = ref([])
 const saveProgressMessage = ref('')
 const helpDialogOpen = ref(false)
+const draftFilters = ref(Object.fromEntries(FILTER_COLUMNS.map(({ key }) => [key, []])))
+const appliedFilters = shallowRef(null)
+const filterOptions = shallowRef({})
+const filtersLoading = ref(false)
+const filtersError = ref('')
+const requests = new AbortController()
 
 const pendingCount = computed(() => allChanges.value.length)
+const busy = computed(() => loading.value || saving.value || deleting.value || uploading.value)
+
+function setFilter(key, event) {
+  if (Array.isArray(event.detail)) {
+    draftFilters.value[key] = event.detail.map(({ value }) => value)
+  }
+}
 
 function emptyRow() {
   const row = { id: null, _cid: crypto.randomUUID() }
@@ -308,6 +396,13 @@ function initHot(rows) {
     themeName: 'ht-theme-horizon',
     className: 'htLeft htMiddle',
     headerClassName: 'htLeft',
+    beforeChange() {
+      if (busy.value) return false
+    },
+    beforeCreateRow(_index, _amount, source) {
+      if (busy.value && source === 'ContextMenu.rowAbove') return false
+      if (busy.value && source === 'ContextMenu.rowBelow') return false
+    },
     afterChange(changes, source) {
       if (!changes || source === 'loadData' || source === 'api') return
       if (!['edit', 'Autofill.fill', 'CopyPaste.paste', 'UndoRedo.undo', 'UndoRedo.redo'].includes(source)) {
@@ -318,10 +413,7 @@ function initHot(rows) {
       touchedRows.forEach((visualRow) => trackChangedRow(this, visualRow))
     },
     beforeRemoveRow(index, amount, physicalRows) {
-      if (deleting.value) {
-        alert('Delete in progress, please wait…')
-        return false
-      }
+      if (busy.value) return false
 
       const idsToRemove = []
       for (let i = 0; i < amount; i += 1) {
@@ -359,8 +451,86 @@ function onResize() {
   hotInstance.value.refreshDimensions()
 }
 
+async function downloadTemplate() {
+  if (downloadingTemplate.value) return
+  downloadingTemplate.value = true
+  error.value = ''
+  try {
+    const { default: ExcelJS } = await import('exceljs')
+    const buffer = await buildCatalogueTemplate(ExcelJS).xlsx.writeBuffer()
+    const url = URL.createObjectURL(new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'Service Catalogue Template.xlsx'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (e) {
+    console.error(e)
+    error.value = 'Could not download the Excel template.'
+  } finally {
+    downloadingTemplate.value = false
+  }
+}
+
+async function readCatalogueFile(file) {
+  if (!/\.xlsx$/i.test(file.name)) throw new Error('Choose an Excel .xlsx file.')
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error('Choose an Excel file of 2 MB or less.')
+  const { default: ExcelJS } = await import('exceljs')
+  const workbook = new ExcelJS.Workbook()
+  try {
+    await workbook.xlsx.load(await file.arrayBuffer())
+  } catch {
+    throw new Error('Could not read this workbook. Save it as .xlsx using the downloaded template.')
+  }
+  if (workbook.worksheets.length !== 1) throw new Error('The workbook must contain exactly one worksheet.')
+  return readCatalogueSheet(workbook.worksheets[0])
+}
+
+async function uploadCatalogue(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (!file || busy.value || filtersLoading.value || pendingCount.value) return
+  uploading.value = true
+  uploadNotice.value = ''
+  error.value = ''
+  try {
+    const { rows, rowNumbers } = await readCatalogueFile(file)
+    const body = JSON.stringify({ rows })
+    if (new Blob([body]).size > MAX_UPLOAD_BYTES) {
+      throw new Error('The data exceeds 2 MB. Split the workbook into smaller files.')
+    }
+    if (requests.signal.aborted ||
+        !confirm(`Append ${rows.length} new row(s) to the Service Catalogue? Existing rows will not be changed.`)) return
+
+    try {
+      const { data } = await axios.post('/api/service-catalogue/data/batch-upload/', body, {
+        headers: { 'Content-Type': 'application/json' }, signal: requests.signal
+      })
+      uploadNotice.value = `Added ${data.created_count} row(s). ${
+        appliedFilters.value ? 'The table still shows results for the last search.' : 'Click Search to view the results.'
+      }`
+    } catch (e) {
+      const result = e?.response?.data
+      if (result?.error) {
+        const rowNumber = rowNumbers[result.index]
+        throw new Error(rowNumber ? `Row ${rowNumber}: ${result.error}` : result.error)
+      }
+      if (!e.response) throw new Error('Upload result could not be confirmed. Check the catalogue before retrying.')
+      throw e
+    }
+    await Promise.all([loadFilterOptions(), appliedFilters.value && loadData(appliedFilters.value)])
+  } catch (e) {
+    if (requests.signal.aborted) return
+    error.value = `Upload failed: ${e.message}`
+  } finally {
+    uploading.value = false
+  }
+}
+
 async function saveData() {
-  if (saving.value || deleting.value) return
+  if (busy.value || !hotReady.value) return
   if (allChanges.value.length === 0) {
     alert('No changes to save.')
     return
@@ -401,7 +571,7 @@ async function saveData() {
       alert(`Saved: created ${created}, updated ${updated}.`)
     }
     allChanges.value = []
-    await loadData()
+    await Promise.all([loadData(appliedFilters.value), loadFilterOptions()])
   } catch (e) {
     console.error(e)
     const msg =
@@ -433,7 +603,7 @@ async function runDeleteRows(idsToRemove) {
       alert(`Delete done: deleted ${deletedCount} row(s).`)
     }
     allChanges.value = []
-    await loadData()
+    await Promise.all([loadData(appliedFilters.value), loadFilterOptions()])
   } catch (e) {
     console.error(e)
     const msg =
@@ -448,18 +618,49 @@ async function runDeleteRows(idsToRemove) {
   }
 }
 
-async function loadData() {
+async function loadFilterOptions() {
+  if (filtersLoading.value) return
+  filtersLoading.value = true
+  filtersError.value = ''
+  try {
+    const { data } = await axios.get('/api/service-catalogue/filters/', { signal: requests.signal })
+    filterOptions.value = Object.fromEntries(FILTER_COLUMNS.map(({ key }) => [
+      key, [...new Set([...data.options[key], ...draftFilters.value[key]])]
+    ]))
+  } catch (e) {
+    if (requests.signal.aborted) return
+    filtersError.value = e?.response?.data?.error || e?.response?.data?.detail || 'Failed to load filter options.'
+  } finally {
+    filtersLoading.value = false
+  }
+}
+
+function canReplaceResults() {
+  return !busy.value && (!pendingCount.value || confirm('Discard unsaved changes and load results?'))
+}
+
+function searchCatalogue() {
+  if (filtersLoading.value || filtersError.value || !canReplaceResults()) return
+  const filters = Object.fromEntries(FILTER_COLUMNS.map(({ key }) => [key, [...draftFilters.value[key]]]))
+  void loadData(filters)
+}
+
+function reloadResults() {
+  if (appliedFilters.value && canReplaceResults()) void loadData(appliedFilters.value)
+}
+
+async function loadData(filters) {
   loading.value = true
   error.value = ''
   try {
-    const { data } = await axios.get('/api/service-catalogue/')
-    rowCount.value = data.count || 0
-    await nextTick()
-    initHot(data.rows || [])
+    const { data } = await axios.post('/api/service-catalogue/', { filters }, { signal: requests.signal })
+    initHot(data.rows)
+    rowCount.value = data.count
+    appliedFilters.value = filters
   } catch (e) {
+    if (requests.signal.aborted) return
     console.error(e)
-    error.value = e?.response?.data?.detail || e.message || 'Failed to load service catalogue'
-    destroyHot()
+    error.value = e?.response?.data?.error || e?.response?.data?.detail || e.message || 'Failed to load service catalogue'
   } finally {
     loading.value = false
     await nextTick()
@@ -475,12 +676,13 @@ function handleGlobalKeydown(event) {
 }
 
 onMounted(() => {
-  loadData()
+  void loadFilterOptions()
   window.addEventListener('resize', onResize)
   document.addEventListener('keydown', handleGlobalKeydown)
 })
 
 onBeforeUnmount(() => {
+  requests.abort()
   window.removeEventListener('resize', onResize)
   document.removeEventListener('keydown', handleGlobalKeydown)
   destroyHot()
@@ -523,6 +725,45 @@ onBeforeUnmount(() => {
   margin-bottom: 8px;
   min-height: 0;
   padding: 4px 10px;
+}
+
+.sc-filters {
+  align-items: end;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  display: grid;
+  flex-shrink: 0;
+  gap: 8px;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
+  margin-bottom: 8px;
+  padding: 10px;
+}
+
+.sc-filter-error {
+  align-items: center;
+  color: #c4000a;
+  display: flex;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.sc-no-results {
+  color: #425466;
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.sc-upload-notice {
+  color: #21643b;
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+@media (max-width: 1050px) {
+  .sc-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .toolbar-left,

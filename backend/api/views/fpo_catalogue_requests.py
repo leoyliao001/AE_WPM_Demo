@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from api.models import FpoCatalogueRequest, MigrationIntakeSubmission, ServiceCatalogue, StakeholderRegistration
 from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
 from api.services.project_page_edit_lease import require_write
+from api.services.service_catalogue import create_catalogue_row
 from api.views.stakeholder_registration import (
     _assigned_role_emails,
     _authorize,
@@ -256,38 +257,18 @@ def _send_decision_batch_email(items: list[FpoCatalogueRequest]) -> None:
 
 
 def _insert_service_catalogue_entry(item: FpoCatalogueRequest) -> None:
-    now = timezone.now()
-    values = {
-        "catalogue": "Service Catalogue",
-        "product": item.product,
-        "l1": item.l1,
-        "l2": item.l2,
-        "l3": item.l3,
-        "l4": item.l4,
-        "current_ownership": "",
-        "customer": "",
-        "direction": "",
-        "average_handle_time": "",
-        "task_name": item.l4,
-        "created_at": now,
-        "updated_at": now,
-    }
-    table = ServiceCatalogue._meta.db_table
-    with connection.cursor() as cursor:
-        columns = {
-            column.name.casefold(): column.name
-            for column in connection.introspection.get_table_description(cursor, table)
+    create_catalogue_row(
+        {
+            "catalogue": "Service Catalogue",
+            "product": item.product,
+            "l1": item.l1,
+            "l2": item.l2,
+            "l3": item.l3,
+            "l4": item.l4,
+            "current_ownership": "",
+            "customer": "",
         }
-        insert_values = {
-            columns[name]: value for name, value in values.items() if name in columns
-        }
-        quote_name = connection.ops.quote_name
-        column_sql = ", ".join(quote_name(name) for name in insert_values)
-        placeholders = ", ".join(["%s"] * len(insert_values))
-        cursor.execute(
-            f"INSERT INTO {quote_name(table)} ({column_sql}) VALUES ({placeholders})",
-            list(insert_values.values()),
-        )
+    )
 
 
 @api_view(["POST"])

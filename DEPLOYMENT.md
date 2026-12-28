@@ -149,6 +149,24 @@ Connection. Ensure the SQL Server grants the server machine account the required
 database permissions before running migrations. Do not use the repository's
 `backend/db.sqlite3` as a production database.
 
+### Service Catalogue search and inserts
+
+The Service Catalogue grid loads only distinct filter options on entry.
+Clicking **Search** fetches the matching rows; leaving all six filters on
+**All** fetches the entire catalogue. The search filters are applied server-side.
+
+The Service Catalogue grid can save a new row with only `Catalogue` filled in.
+The grid and FPO approval share an insert helper that populates the legacy
+`direction`, `average_handle_time`, and `task_name` columns when present.
+These are not grid fields. No schema change is needed for this compatibility fix.
+
+The **Download Template** and **Batch Upload** actions use a single-sheet `.xlsx`
+with the same eight editable column headers as the grid. Use plain text, keep
+the headers unchanged, and upload up to 2,000 nonempty rows per file. The file
+and its parsed JSON payload must each be at most 2 MiB. The upload endpoint
+validates the batch again and inserts it in one transaction. It never updates
+or deduplicates records; importing the same file twice appends both batches.
+
 ### Pulse Assistant LLM provider
 
 Pulse Assistant (`/api/migration-chatbot/chat/`) calls the LLM through

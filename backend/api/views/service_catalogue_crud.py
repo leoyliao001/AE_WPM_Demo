@@ -6,15 +6,22 @@ Endpoints:
   DELETE /api/service-catalogue/data/delete/  body: { "removedIds": [1, 2, ...] }
 """
 
+import logging
+
+from django.db import DatabaseError, transaction
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from api.models import ServiceCatalogue
 from api.permissions.attributes_access import require_attributes_access
+from api.services.service_catalogue import append_catalogue_rows, create_catalogue_row
 from api.views.service_catalogue import ALL_FIELDS
 
+logger = logging.getLogger(__name__)
 WRITABLE_FIELDS = [key for key, _label in ALL_FIELDS]
+MAX_UPLOAD_ROWS = 2000
+UPLOAD_FIELD_LIMITS = {key: ServiceCatalogue._meta.get_field(key).max_length for key in WRITABLE_FIELDS}
 
 
 def _normalize_value(value) -> str:
@@ -29,6 +36,52 @@ def _extract_payload(item: dict) -> dict:
 
 def _is_new_record(record_id) -> bool:
     return record_id is None or record_id == "" or record_id is False
+
+
+@api_view(["POST"])
+@require_attributes_access("service_catalogue")
+def batch_upload_service_catalogue(request):
+    rows = request.data.get("rows") if isinstance(request.data, dict) else None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_UPLOAD_ROWS:
+        return Response(
+            {"error": f"Upload between 1 and {MAX_UPLOAD_ROWS:,} rows."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    payloads = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or row.keys() - UPLOAD_FIELD_LIMITS.keys():
+            message = "Only Service Catalogue template columns are allowed."
+        else:
+            message = ""
+            payload = {}
+            for key, label in ALL_FIELDS:
+                value = row.get(key, "")
+                if not isinstance(value, str) or "\x00" in value:
+                    message = f"{label} must contain valid text."
+                    break
+                value = value.strip()
+                # SQL Server nvarchar sizes are measured in UTF-16 code units.
+                if len(value.encode("utf-16-le", errors="surrogatepass")) // 2 > UPLOAD_FIELD_LIMITS[key]:
+                    message = f"{label} exceeds {UPLOAD_FIELD_LIMITS[key]} characters."
+                    break
+                payload[key] = value
+            if not message and not any(payload.values()):
+                message = "Enter a value in at least one column."
+        if message:
+            return Response({"error": message, "index": index}, status=status.HTTP_400_BAD_REQUEST)
+        payloads.append(payload)
+
+    try:
+        with transaction.atomic():
+            append_catalogue_rows(payloads)
+    except DatabaseError:
+        logger.exception("Could not append Service Catalogue upload (%s rows)", len(payloads))
+        return Response(
+            {"error": "The upload could not be saved. No rows were added."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    return Response({"created_count": len(payloads)}, status=status.HTTP_201_CREATED)
 
 
 @api_view(["POST"])
@@ -52,23 +105,28 @@ def save_service_catalogue(request):
 
         record_id = item.get("id")
         payload = _extract_payload(item)
+        pk = None
+        if not _is_new_record(record_id):
+            try:
+                pk = int(record_id)
+            except (TypeError, ValueError):
+                errors.append({"id": record_id, "error": "Invalid record ID."})
+                continue
 
         try:
-            if _is_new_record(record_id):
-                obj = ServiceCatalogue.objects.create(**payload)
-                created_ids.append(obj.id)
+            if pk is None:
+                created_ids.append(create_catalogue_row(payload))
             else:
-                obj = ServiceCatalogue.objects.get(pk=int(record_id))
+                obj = ServiceCatalogue.objects.get(pk=pk)
                 for field, value in payload.items():
                     setattr(obj, field, value)
                 obj.save(update_fields=WRITABLE_FIELDS)
                 updated_ids.append(obj.id)
         except ServiceCatalogue.DoesNotExist:
             errors.append({"id": record_id, "error": "Record not found."})
-        except (TypeError, ValueError) as exc:
-            errors.append({"id": record_id, "error": f"Invalid id: {exc}"})
-        except Exception as exc:  # noqa: BLE001
-            errors.append({"id": record_id, "error": str(exc)})
+        except DatabaseError:
+            logger.exception("Could not save Service Catalogue row at batch index %s", index)
+            errors.append({"id": record_id, "error": "Database could not save the row."})
 
     success_count = len(created_ids) + len(updated_ids)
     result_status = "success" if not errors else ("partial_success" if success_count else "error")
@@ -84,6 +142,7 @@ def save_service_catalogue(request):
             "updated_ids": updated_ids,
             "error_count": len(errors),
             "errors": errors,
+            **({"error": errors[0]["error"]} if errors and not success_count else {}),
         },
         status=http_status,
     )
