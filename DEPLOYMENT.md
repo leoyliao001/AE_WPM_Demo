@@ -132,6 +132,9 @@ Production environment values are:
 | `DJANGO_DB_HOST` | `SCRBAEXDEFRM259` |
 | `DJANGO_DB_DRIVER` | `ODBC Driver 18 for SQL Server` |
 | `DJANGO_SENDGRID_API_KEY` | SendGrid secret stored in `.env`, service environment, or an approved secret store |
+| `LLM_PROVIDER` | Pulse Assistant provider: `dify`, `openai` (legacy) or `disabled` (paused; current) |
+| `PULSE_DIFY_API_URL`, `PULSE_DIFY_API_KEY` | Dify service API base and the Pulse Assistant app key (Dify → API Access); used when `LLM_PROVIDER=dify` |
+| `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL_NAME` | Legacy OpenAI-compatible endpoint; used when `LLM_PROVIDER=openai` |
 | `DJANGO_CA_BUNDLE` | Absolute path to the corporate TLS-inspection CA bundle used for SendGrid HTTPS |
 | `DJANGO_DEFAULT_FROM_EMAIL`, `DJANGO_MIGRATION_INTAKE_NOTIFY_TO` | Approved sender and recipients |
 | `DJANGO_HTTPS_PROXY` | Corporate proxy only when required for outbound SendGrid HTTPS |
@@ -145,6 +148,31 @@ The service currently runs as `LocalSystem` and SQL Server uses Windows Trusted
 Connection. Ensure the SQL Server grants the server machine account the required
 database permissions before running migrations. Do not use the repository's
 `backend/db.sqlite3` as a production database.
+
+### Pulse Assistant LLM provider
+
+Pulse Assistant (`/api/migration-chatbot/chat/`) calls the LLM through
+`backend/api/services/llm_service.py`. `LLM_PROVIDER` in `.env` selects the
+backend:
+
+- `dify`: the Dify Chatflow app **Pulse Assistant**
+  (`https://dify-devs.maersk.io`, workspace *GSC - CI - China*). Its start node
+  has a required paragraph input `instructions`, which the LLM node uses as the
+  system prompt; the backend sends its system prompts there and the conversation
+  as the query. Each call is stateless. Keep that input when editing the app,
+  and publish the app after changes.
+- `openai` (legacy): the previous OpenAI-compatible `/chat/completions`
+  endpoint configured by `LLM_API_URL`, `LLM_API_KEY` and `LLM_MODEL_NAME`. Its
+  code and settings are kept for switching back.
+- `disabled` (current in production): Pulse Assistant replies that it is
+  temporarily unavailable. No project data is read and no external request is
+  made. This takes effect on the next question without a restart. Production is
+  paused here until real WPM data on the dev Dify instance
+  (`dify-devs.maersk.io`, model `dev-gpt-5.2-ed-shared`) is approved.
+
+To switch providers, change `LLM_PROVIDER` (make sure the matching key is
+valid), then run `Restart-Service AE_WPM -Force`. No database migration or
+frontend build is needed.
 
 ## 4. Standard release procedure
 

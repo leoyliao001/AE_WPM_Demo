@@ -42,6 +42,7 @@ _MSG_OFF_TOPIC = (
     "approvals, task assessments, and Gantt schedules. "
     "Please ask something related to your migration data."
 )
+_MSG_PAUSED = "Pulse Assistant is temporarily unavailable. Please try again later."
 
 # --------------------------------------------------------------------------- #
 # Schema prompt used in Step 1 (compact — field names only to minimise tokens)
@@ -97,7 +98,9 @@ Rules:
 - Use "project_gantt_plan" for questions about timelines, Gantt, schedule, tasks progress, start/end weeks, completion.
 - Use "migration_intake_submission" for project-level questions (status, requestor, region, FTE).
 - Use "opportunity_assessment" for task-level questions (complexity, specific tasks, handoff, training).
-- shared_filters.migration_request_id: set to the exact ID string if mentioned (e.g. "MR-2024-001")."""
+- shared_filters.migration_request_id: set to the exact ID string if mentioned (e.g. "MR-2024-001").
+- migration_intake_submission.status values are lowercase codes such as "new", "in_review", "approved", "rejected". Words like "active", "ongoing", "all" or "current" are NOT status values — leave status__icontains null for them. Only set status__icontains when the user names one of these codes (e.g. "in review" → "in_review").
+- Approval status values are lowercase codes such as "pending", "approved", "rejected"."""
 
 # Fields to strip from serialised DB rows (not useful for LLM context)
 _EXCLUDE_FIELDS = {"id", "created_at", "updated_at", "area_country_pairs",
@@ -170,16 +173,85 @@ def _clean_row(row: dict) -> dict:
     return cleaned
 
 
-def fetch_data(filter_spec: dict) -> dict:
-    """Query configured tables using extracted filters."""
+_ALLOWED_FILTERS = {
+    "shared_filters": {"migration_request_id"},
+    "intake_filters": {
+        "project_name__icontains", "status__icontains", "region__icontains",
+        "requestor__icontains", "function_name__icontains",
+    },
+    "assessment_filters": {
+        "complexity__icontains", "product__icontains", "migratable_to_gsc__icontains",
+        "gsc_site__icontains", "area__icontains", "l1__icontains", "l2__icontains", "task_name__icontains",
+    },
+    "approval_filters": {
+        "area_head_status__icontains", "pmo_status__icontains", "bpm_budget_status__icontains",
+        "fbp_status__icontains", "wpm_review_status__icontains", "gsc_head_status__icontains",
+        "elt_status__icontains",
+    },
+    "gantt_filters": set(),
+}
+
+
+def _safe_filters(filter_spec: dict, group: str) -> dict:
+    # LLM output is untrusted: only accept known lookups with scalar values.
+    raw = filter_spec.get(group)
+    if not isinstance(raw, dict):
+        return {}
+    allowed = _ALLOWED_FILTERS[group]
+    return {
+        k: v for k, v in raw.items()
+        if k in allowed and v is not None and isinstance(v, (str, int, float)) and str(v).strip()
+    }
+
+
+def _scoped(qs, allowed_ids: set[str] | None):
+    return qs if allowed_ids is None else qs.filter(migration_request_id__in=allowed_ids)
+
+
+def visible_request_ids(email: str) -> set[str] | None:
+    """Migration request IDs the user may query; None means all projects.
+
+    Super admins and Access Control administrators see everything (same rule as
+    the project dashboard). Everyone else sees projects they requested or are
+    assigned to as Migration Manager / WPM focal.
+    """
+    from api.models import MigrationIntakeSubmission
+    from api.permissions.attributes_access import can_access_table, is_super_admin, normalize_email
+    from api.services.migration_dashboard import serialize_assigned_managers, serialize_assigned_wpm_focals
+    from api.views.stakeholder_registration import _migration_team_people
+
+    email = normalize_email(email)
+    if not email:
+        return set()
+    if is_super_admin(email) or can_access_table(email, "access_control"):
+        return None
+
+    managers = _migration_team_people("Manager")
+    focals = _migration_team_people("Wpm_Focal")
+    visible = set()
+    for project in MigrationIntakeSubmission.objects.select_related("stakeholder_registration"):
+        if normalize_email(project.requestor) == email:
+            visible.add(project.migration_request_id)
+            continue
+        registration = getattr(project, "stakeholder_registration", None)
+        assigned = serialize_assigned_managers(registration, managers) + serialize_assigned_wpm_focals(registration, focals)
+        if any(person.get("email") == email for person in assigned):
+            visible.add(project.migration_request_id)
+    return visible
+
+
+def fetch_data(filter_spec: dict, allowed_ids: set[str] | None = None) -> dict:
+    """Query configured tables using extracted filters, limited to allowed_ids (None = all)."""
     from api.models import ApprovalWorkflow, MigrationIntakeSubmission, OpportunityAssessment, ProjectGanttPlan
 
     tables = filter_spec.get("tables", ["migration_intake_submission", "opportunity_assessment", "approval_workflow", "project_gantt_plan"])
-    shared = {k: v for k, v in filter_spec.get("shared_filters", {}).items() if v is not None}
-    intake_f = {k: v for k, v in filter_spec.get("intake_filters", {}).items() if v is not None}
-    assess_f = {k: v for k, v in filter_spec.get("assessment_filters", {}).items() if v is not None}
-    approval_f = {k: v for k, v in filter_spec.get("approval_filters", {}).items() if v is not None}
-    gantt_f = {k: v for k, v in filter_spec.get("gantt_filters", {}).items() if v is not None}
+    if not isinstance(tables, list):
+        tables = _FALLBACK_SPEC["tables"]
+    shared = _safe_filters(filter_spec, "shared_filters")
+    intake_f = _safe_filters(filter_spec, "intake_filters")
+    assess_f = _safe_filters(filter_spec, "assessment_filters")
+    approval_f = _safe_filters(filter_spec, "approval_filters")
+    gantt_f = _safe_filters(filter_spec, "gantt_filters")
 
     result: dict[str, list] = {
         "migration_intake": [],
@@ -189,7 +261,7 @@ def fetch_data(filter_spec: dict) -> dict:
     }
 
     if "migration_intake_submission" in tables:
-        qs = MigrationIntakeSubmission.objects.all()
+        qs = _scoped(MigrationIntakeSubmission.objects.all(), allowed_ids)
         combined = {**shared, **intake_f}
         if combined:
             qs = qs.filter(**combined)[:_FILTERED_CAP]
@@ -198,7 +270,7 @@ def fetch_data(filter_spec: dict) -> dict:
         result["migration_intake"] = [_clean_row(r) for r in qs.values()]
 
     if "opportunity_assessment" in tables:
-        qs = OpportunityAssessment.objects.all()
+        qs = _scoped(OpportunityAssessment.objects.all(), allowed_ids)
         combined = {**shared, **assess_f}
         if combined:
             qs = qs.filter(**combined)[:_FILTERED_CAP]
@@ -207,7 +279,7 @@ def fetch_data(filter_spec: dict) -> dict:
         result["opportunity_assessment"] = [_clean_row(r) for r in qs.values()]
 
     if "approval_workflow" in tables:
-        qs = ApprovalWorkflow.objects.all()
+        qs = _scoped(ApprovalWorkflow.objects.all(), allowed_ids)
         combined = {**shared, **approval_f}
         if combined:
             qs = qs.filter(**combined)[:_FILTERED_CAP]
@@ -216,7 +288,7 @@ def fetch_data(filter_spec: dict) -> dict:
         result["approval_workflow"] = [_clean_row(r) for r in qs.values()]
 
     if "project_gantt_plan" in tables:
-        qs = ProjectGanttPlan.objects.all()
+        qs = _scoped(ProjectGanttPlan.objects.all(), allowed_ids)
         combined = {**shared, **gantt_f}
         if combined:
             qs = qs.filter(**combined)[:_FILTERED_CAP]
@@ -309,8 +381,10 @@ def moderate_question(question: str) -> tuple[bool, bool, str]:
         return True, True, ""
 
 
-def answer_question(question: str, history: list) -> str:
-    """Full pipeline: moderate → extract filters → fetch data → generate answer."""
+def answer_question(question: str, history: list, email: str = "") -> str:
+    """Full pipeline: moderate → extract filters → fetch data (user-scoped) → generate answer."""
+    if llm_service.is_disabled():
+        return _MSG_PAUSED
     is_safe, is_on_topic, _ = moderate_question(question)
     if not is_safe:
         return _MSG_UNSAFE
@@ -318,5 +392,5 @@ def answer_question(question: str, history: list) -> str:
         return _MSG_OFF_TOPIC
 
     filter_spec = extract_query_filters(question)
-    data = fetch_data(filter_spec)
+    data = fetch_data(filter_spec, visible_request_ids(email))
     return generate_answer(question, history, data)
