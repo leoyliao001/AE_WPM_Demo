@@ -13,6 +13,7 @@ from rest_framework.response import Response
 
 from api.models import (
     MigrationIntakeSubmission,
+    MigrationTeam,
     OpportunityAssessment,
     OpportunityAssessmentScope,
     ScopeStatement,
@@ -48,10 +49,11 @@ def _has_scope_statement_access(project, email):
         normalize_email(email) == normalize_email(project.requestor)
         or can_access_table(email, "scope_statement")
         or _can_edit_scope_details(project, email)
+        or _can_edit_migratable_fte(project, email)
     )
 
 
-def _assigned_role_emails(project, role_codes):
+def _assigned_role_emails(project, role_codes, require_locked=True):
     registration = StakeholderRegistration.objects.filter(project=project).first()
     if registration is None:
         return set()
@@ -65,7 +67,7 @@ def _assigned_role_emails(project, role_codes):
     assignments = registration.assignments or {}
     for role_code in role_codes:
         assignment = assignments.get(role_code, {})
-        if not isinstance(assignment, dict) or not assignment.get("lockedAt"):
+        if not isinstance(assignment, dict) or (require_locked and not assignment.get("lockedAt")):
             continue
         person_ids = assignment.get("personIds", [])
         if isinstance(person_ids, list):
@@ -74,15 +76,24 @@ def _assigned_role_emails(project, role_codes):
                 for person_id in map(str, person_ids)
                 if members_by_id.get(person_id)
             )
-    return emails
+            if role_code == "migration_manager":
+                ids = set(map(str, person_ids))
+                emails.update(
+                    normalize_email(manager.email)
+                    for manager in MigrationTeam.objects.filter(role="Manager")
+                    if f"migration-team-{manager.pk}" in ids
+                )
+    return {email for email in emails if email}
 
 
 def _can_edit_scope_details(project, email):
     return normalize_email(email) in _assigned_role_emails(project, {"gsc_leaders", "area_poc"})
 
 
-def _can_edit_migratable_fte(email):
-    return is_super_admin(email)
+def _can_edit_migratable_fte(project, email):
+    return is_super_admin(email) or normalize_email(email) in _assigned_role_emails(
+        project, {"migration_manager", "area_poc"}, require_locked=False,
+    )
 
 
 def _scope_statement_access_denied():
@@ -240,7 +251,7 @@ def _serialize_statement(project, statement, email):
         "saved": bool(statement),
         "canEdit": bool(email and _can_edit_scope_details(project, email)),
         "canReopen": bool(email and _can_edit_scope_details(project, email)) and bool(statement and statement.status == "submitted"),
-        "canEditMigratableFte": bool(email and _can_edit_migratable_fte(email)),
+        "canEditMigratableFte": bool(email and _can_edit_migratable_fte(project, email)),
         "revision": statement.revision if statement else 0,
         "assumptions": statement.assumptions if statement else "",
         "ambitionFte": str(statement.ambition_fte) if statement and statement.ambition_fte is not None else str(project.fte_number or "0"),
@@ -565,13 +576,13 @@ def save_scope_statement(request, project_id):
         return Response({"error": "Unsupported action."}, status=status.HTTP_400_BAD_REQUEST)
 
     can_edit_details = _can_edit_scope_details(project, email)
-    can_edit_fte = _can_edit_migratable_fte(email)
+    can_edit_fte = _can_edit_migratable_fte(project, email)
     if not can_edit_details and action != "save":
         return Response({"error": "Only assigned GSC Leaders or the Area POC can manage Scope details."}, status=403)
     if not can_edit_details and any(key in payload for key in ("assumptions", "lines")):
         return Response({"error": "Only assigned GSC Leaders or the Area POC can edit Scope details."}, status=403)
     if not can_edit_fte and any(key in payload for key in ("migratableFte", "migratableFteConfirmed", "migratableFteManual")):
-        return Response({"error": "Only a Super Admin can enter or confirm Migratable FTE."}, status=403)
+        return Response({"error": "Only the assigned Migration Manager, Area POC or a Super Admin can enter or confirm Migratable FTE."}, status=403)
     if "migratableFteManual" in payload and not isinstance(payload["migratableFteManual"], bool):
         return Response({"error": "Invalid Migratable FTE input marker."}, status=400)
     if not can_edit_details and not can_edit_fte:

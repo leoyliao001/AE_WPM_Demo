@@ -36,10 +36,10 @@
                   <section>
                     <h3>Who can view, edit or complete Scope?</h3>
                     <ul>
-                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> table access, and GSC Leaders or Area POC with locked assignments can view this page.</li>
-                      <li>Only people assigned <strong>and locked</strong> as <strong>GSC Leaders</strong> or <strong>Area POC (Migration Owner)</strong> in Stakeholder Registration can edit Assumptions and job-level FTE, upload attachments, and use <strong>Complete Artefact</strong> or <strong>Unlock</strong>.</li>
-                      <li>Only a <strong>Super Admin</strong> can enter and confirm the top-level <strong>Migratable FTE</strong>. Super Admin status alone does not grant permission to edit other Scope details, complete the page, or unlock it.</li>
-                      <li>Being the Requestor, being assigned as Migration Manager, or being on the Project Team does not by itself grant editing or completion rights. An unlocked GSC Leader or Area POC assignment does not grant those rights either.</li>
+                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> table access, and GSC Leaders, Area POC or Migration Manager with locked assignments can view this page.</li>
+                      <li>Only people assigned as <strong>GSC Leaders</strong> or <strong>Area POC (Migration Owner)</strong> in a completed (locked) Stakeholder Registration can edit Assumptions and job-level FTE, upload attachments, and use <strong>Complete Artefact</strong> or <strong>Unlock</strong>.</li>
+                      <li>People assigned as <strong>Migration Manager</strong> or <strong>Area POC (Migration Owner)</strong> in Stakeholder Registration (whether or not Stakeholder Registration is completed), or a <strong>Super Admin</strong>, can enter and confirm the top-level <strong>Migratable FTE</strong>. This permission alone does not let a Migration Manager or Super Admin edit other Scope details, complete the page, or unlock it.</li>
+                      <li>Being the Requestor or being on the Project Team does not by itself grant editing or completion rights. Unlocked GSC Leader, Area POC or Migration Manager assignments do not grant those rights either.</li>
                     </ul>
                   </section>
                   <section>
@@ -60,7 +60,7 @@
                   <section>
                     <h3>Complete Artefact requirements</h3>
                     <ol>
-                      <li>A Super Admin must enter a non-negative whole number for the top-level <strong>Migratable FTE</strong> and tick <strong>I confirm this Migratable FTE</strong>. The suggested value comes from the Final agreement total, but the confirmed value is independent. Changing it clears the confirmation.</li>
+                      <li>The Migration Manager, Area POC or a Super Admin must enter a non-negative whole number for the top-level <strong>Migratable FTE</strong> and tick <strong>I confirm this Migratable FTE</strong>. The suggested value comes from the Final agreement total, but the confirmed value is independent. Changing it clears the confirmation.</li>
                       <li>For each of <strong>JL1, JL2, JL3 and JL4</strong>, enter both <strong>Migratable FTE</strong> and <strong>Final agreement</strong> as non-negative whole numbers. The sum of job-level Migratable FTE cannot exceed the Intake ambition.</li>
                       <li>Assumptions and attachments are optional. Exception FTE and reasons come from Opportunity Assessment tasks marked <strong>No</strong>; an unlocked Opportunity Assessment shows a warning but does not block completion.</li>
                       <li><strong>Complete Artefact</strong> checks the required values, saves the current changes and locks the whole page. You do not need to select <strong>Save draft</strong> first.</li>
@@ -119,7 +119,7 @@
                 {{ migratableFte !== '' && !validNumber(migratableFte, true) ? 'Enter a whole number; decimals are not allowed.' : 'Enter a whole number.' }}
               </p>
               <label class="migratable-confirm"><input v-model="migratableFteConfirmed" type="checkbox" :disabled="!canEditMigratableFte || isBusy || !validNumber(migratableFte, true)" />I confirm this Migratable FTE</label>
-              <p>{{ migratableFteConfirmed ? 'Manually confirmed · independent of JL totals' : 'Manual confirmation required' }} · Super Admin only · Suggested from Final agreement total: {{ formatNumber(finalTotal) }}</p>
+              <p>{{ migratableFteConfirmed ? 'Manually confirmed · independent of JL totals' : 'Manual confirmation required' }} · Migration Manager, Area POC or Super Admin · Suggested from Final agreement total: {{ formatNumber(finalTotal) }}</p>
             </article>
             <article class="metric-card metric-card--teal">
               <div class="metric-card__top"><span>Locked final FTE</span><mc-icon icon="mi-shield" size="18" /></div>
@@ -157,7 +157,7 @@
           <div><strong>{{ submissionReminder.title }}</strong><ul><li v-for="message in submissionReminder.messages" :key="message">{{ message }}</li></ul></div>
         </section>
         <div v-if="!pageLocked && !(canEditMigratableFte && !canEdit) && !canManage" class="notice notice--info">
-          <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; the top-level Migratable FTE is editable only by a Super Admin.</span>
+          <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; the top-level Migratable FTE is editable only by the assigned Migration Manager, Area POC or a Super Admin.</span>
         </div>
         <div class="agreement-exceptions-row">
           <section class="agreement-card" aria-labelledby="agreement-title">
@@ -418,9 +418,9 @@ const submissionReminder = computed(() => {
   if (migratableFte.value !== '' && !validNumber(migratableFte.value, true)) {
     messages.push('Migratable FTE must be a whole number; decimals are not accepted.')
   } else if (!validNumber(migratableFte.value, true)) {
-    messages.push('A Super Admin must enter a valid Migratable FTE.')
+    messages.push('The Migration Manager, Area POC or a Super Admin must enter a valid Migratable FTE.')
   } else if (!migratableFteConfirmed.value) {
-    messages.push('A Super Admin must confirm the Migratable FTE.')
+    messages.push('The Migration Manager, Area POC or a Super Admin must confirm the Migratable FTE.')
   }
 
   const incompleteLevels = lines.value
@@ -434,7 +434,7 @@ const submissionReminder = computed(() => {
   }
 
   if (agreedFteExceedsAmbition.value) messages.push(`The JL Migratable FTE total cannot exceed Intake ambition of ${formatNumber(ambition.value)} FTE.`)
-  if (!canManage.value) messages.push('Only GSC Leaders or the Area POC with a locked assignment in Stakeholder Registration can complete this Scope Statement.')
+  if (!canManage.value) messages.push('Only GSC Leaders or the Area POC in a completed Stakeholder Registration can complete this Scope Statement.')
 
   if (!messages.length) {
     return { title: 'Ready to complete', complete: true, messages: ['All completion requirements are met. Select Complete Artefact.'] }

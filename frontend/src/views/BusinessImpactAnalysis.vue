@@ -145,7 +145,7 @@
                 <div class="bia-grid bia-grid--three"><label>Owner email<input v-model="action.owner" type="email" :disabled="!canEdit" maxlength="254" /></label><label>Target date<input v-model="action.dueDate" type="date" :disabled="!canEdit" /></label><label>Status<select v-model="action.status" :disabled="!canEdit"><option value="open">Open</option><option value="completed">Completed</option></select></label></div>
               </article>
               <h3 class="bia-mitigation-heading">Joint review <span class="bia-source-tag">From Stakeholder Registration</span></h3>
-              <p class="pa-note">Assign and lock review roles in <router-link class="pa-link" :to="`/migration-dashboard/${projectId}/stakeholder-registration`">Stakeholder Registration</router-link>. Only assigned Business Resilience members can mark this questionnaire Reviewed.</p>
+              <p class="pa-note">Assign review roles and complete <router-link class="pa-link" :to="`/migration-dashboard/${projectId}/stakeholder-registration`">Stakeholder Registration</router-link>. Only assigned Business Resilience members can mark this questionnaire Reviewed.</p>
               <fieldset :disabled="!leaseCanEdit" class="bia-review-controls">
               <label class="pa-field">Comments<textarea v-model="reviewComment" rows="3" maxlength="2000" :disabled="!!busy" placeholder="Add free-text review comments for this process (saved in any status)." /></label>
               <div class="bia-comment-meta">

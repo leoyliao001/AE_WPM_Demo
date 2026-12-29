@@ -617,50 +617,13 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		self.assertEqual(save_response.status_code, 400)
 		self.assertEqual(StakeholderRegistration.objects.get(project=self.project).assignments["migration_manager"]["personIds"], [f"migration-team-{manager.id}"])
 
-	def test_save_and_lock_updates_only_the_selected_role_and_adds_its_new_member(self):
-		original = {"id": "original", "fullName": "Original", "email": "original@example.com"}
-		new_member = {"id": "new", "fullName": "New", "email": "new@example.com"}
-		other_assignment = {"personIds": [original["id"]], "notes": "Preserve", "lockedAt": "2026-01-01"}
-		registration = StakeholderRegistration.objects.create(
-			project=self.project, team_members=[original], migration_team_defaults_applied=True,
-			assignments={"gsc_leaders": other_assignment},
-		)
-		response = self.edit_post(self.save_url, {
-			"action": "save_and_lock", "revision": registration.revision, "roleCode": "area_poc",
-			"assignment": {"personIds": [new_member["id"]], "notes": "New owner"},
-			"addedTeamMembers": [new_member],
-		}, **self.headers)
+	def test_per_role_lock_actions_are_removed(self):
+		StakeholderRegistration.objects.create(project=self.project, assignments={"area_poc": {"personIds": []}})
+		for action in ("save_and_lock", "lock", "unlock"):
+			response = self.edit_post(self.save_url, {"action": action, "roleCode": "area_poc"}, **self.headers)
+			self.assertEqual(response.status_code, 400, action)
 
-		self.assertEqual(response.status_code, 200, response.data)
-		registration.refresh_from_db()
-		self.assertEqual(set(registration.assignments), {"area_poc", "gsc_leaders"})
-		self.assertEqual(registration.assignments["gsc_leaders"], other_assignment)
-		self.assertEqual([person["id"] for person in registration.team_members], ["original", "new"])
-		assignment = registration.assignments["area_poc"]
-		self.assertEqual(assignment["personIds"], [new_member["id"]])
-		self.assertEqual(assignment["notes"], "New owner")
-		self.assertEqual(assignment["lockedBy"], self.headers["HTTP_X_USER_EMAIL"])
-		self.assertTrue(assignment["lockedAt"])
-		self.assertEqual([entry["action"] for entry in registration.audit_log], ["lock"])
-		self.assertIsNone(registration.page_locked_at)
-
-	def test_save_and_lock_rejects_invalid_and_stale_changes_without_saving(self):
-		registration = StakeholderRegistration.objects.create(project=self.project, revision=2)
-		new_member = {"id": "new", "fullName": "New", "email": "new@example.com"}
-		payload = {
-			"action": "save_and_lock", "roleCode": "area_poc",
-			"assignment": {"personIds": [new_member["id"]]}, "addedTeamMembers": [new_member],
-		}
-		stale = self.edit_post(self.save_url, {**payload, "revision": 1}, **self.headers)
-		self.assertEqual(stale.status_code, 409)
-		invalid = self.edit_post(self.save_url, {
-			**payload, "revision": 2, "assignment": {"personIds": [], "notes": "Do not save"},
-		}, **self.headers)
-		self.assertEqual(invalid.status_code, 400)
-		registration.refresh_from_db()
-		self.assertEqual((registration.assignments, registration.team_members, registration.audit_log, registration.revision), ({}, [], [], 2))
-
-	def test_page_lock_requires_manual_confirmation_and_controls_status(self):
+	def test_complete_artefact_validates_and_locks_every_role_and_unlock_releases_all(self):
 		manager = {"id": "manager", "fullName": "Manager", "email": "manager@example.com"}
 		focal = {"id": "focal", "fullName": "Focal", "email": "focal@example.com"}
 		assignments = {
@@ -668,11 +631,8 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 				   if code == "msp_focals" else {"personIds": ["manager"]})
 			for code, role in ROLE_DEFINITIONS.items() if role["required"]
 		}
-		for assignment in assignments.values():
-			assignment["lockedAt"] = timezone.now().isoformat()
 		assignments["wpm_focals"]["personIds"] = ["focal"]
-		assignments["migration_manager"] = {"personIds": ["manager"], "lockedAt": timezone.now().isoformat()}
-		assignments["business_resilience"] = {"notApplicable": True}
+		assignments["migration_manager"] = {"personIds": ["manager"]}
 		registration = StakeholderRegistration.objects.create(
 			project=self.project, team_members=[manager, focal], assignments=assignments,
 		)
@@ -683,33 +643,33 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 
 		blocked = self.edit_post(self.save_url, {"action": "lock_page"}, **headers)
 		self.assertEqual(blocked.status_code, 400)
-		self.assertIn("Business Resilience", blocked.data["error"])
+		self.assertEqual(blocked.data["blockers"], ["Business Resilience"])
 		registration.refresh_from_db()
 		self.assertIsNone(registration.page_locked_at)
-		optional_lock = self.edit_post(self.save_url, {"action": "lock", "roleCode": "business_resilience"}, **headers)
-		self.assertEqual(optional_lock.status_code, 200, optional_lock.data)
+		self.assertFalse(any(item.get("lockedAt") for item in registration.assignments.values()))
+
+		registration.assignments["business_resilience"] = {"notApplicable": True}
+		registration.save()
 		focal_headers = {"HTTP_X_USER_EMAIL": focal["email"]}
 		self.assertEqual(self.client.post(self.save_url, {"action": "lock_page"}, format="json", **focal_headers).status_code, 403)
 
 		locked = self.edit_post(self.save_url, {"action": "lock_page"}, **headers)
-		self.assertEqual(locked.status_code, 200)
+		self.assertEqual(locked.status_code, 200, locked.data)
 		self.assertEqual((get_status(), gantt_status()), ("secured", "secured"))
-		self.assertIsNotNone(locked.data["pageLockedAt"])
+		self.assertTrue(locked.data["pageLockedAt"])
+		self.assertTrue(all(locked.data["assignments"][code]["lockedAt"] for code in ROLE_DEFINITIONS))
+		self.assertEqual(locked.data["assignments"]["area_poc"]["lockedBy"], manager["email"])
 		self.assertEqual(self.client.post(self.save_url, {"action": "unlock_page"}, format="json", **focal_headers).status_code, 403)
-		self.assertEqual(self.client.post(self.save_url, {"action": "unlock", "roleCode": "area_poc"}, format="json", **focal_headers).status_code, 403)
 		self.assertEqual(self.edit_post(self.save_url, {"action": "save"}, **headers).status_code, 409)
-		self.assertEqual(self.edit_post(self.save_url, {"action": "unlock", "roleCode": "migration_manager"}, **headers).status_code, 409)
 
 		unlocked = self.edit_post(self.save_url, {"action": "unlock_page"}, **headers)
 		self.assertEqual(unlocked.status_code, 200)
+		self.assertFalse(unlocked.data["pageLockedAt"])
+		self.assertFalse(any(item["lockedAt"] for item in unlocked.data["assignments"].values()))
+		self.assertTrue(unlocked.data["assignments"]["business_resilience"]["notApplicable"])
 		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
+		self.assertEqual(self.edit_post(self.save_url, {"action": "unlock_page"}, **headers).status_code, 409)
 		self.assertEqual(self.edit_post(self.save_url, {"action": "lock_page"}, **headers).status_code, 200)
-		role_unlock = self.edit_post(self.save_url, {"action": "unlock", "roleCode": "area_poc"}, **headers)
-		self.assertEqual(role_unlock.status_code, 200)
-		registration.refresh_from_db()
-		self.assertIsNone(registration.page_locked_at)
-		self.assertEqual((get_status(), gantt_status()), ("in_progress", "in_progress"))
-		self.assertEqual(self.edit_post(self.save_url, {"action": "lock_page"}, **headers).status_code, 400)
 
 	def test_view_only_and_saved_manager_permissions(self):
 		manager = {"id": "manager", "fullName": "Manager", "email": "manager@example.com"}
@@ -783,10 +743,16 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		for role in ("project_sponsor", "area_sme", "gsc_sme"):
 			self.assertEqual(registration.assignments[role]["personIds"], ["manager"])
 		self.assertEqual(registration.assignments["migration_manager"]["notes"], "Confirmed")
+		# A legacy per-role lock no longer blocks draft edits; the changed role is simply unconfirmed.
 		registration.assignments["project_sponsor"]["lockedAt"] = timezone.now().isoformat()
+		registration.assignments["gsc_sme"]["lockedAt"] = "2026-01-01"
 		registration.save()
-		payload["assignments"]["project_sponsor"]["notes"] = "Locked change"
-		self.assertEqual(self.edit_post(self.save_url, payload, **headers).status_code, 409)
+		payload["assignments"] = self.client.get(self.url, **headers).data["assignments"]
+		payload["assignments"]["project_sponsor"]["notes"] = "Draft change"
+		response = self.edit_post(self.save_url, payload, **headers)
+		self.assertEqual(response.status_code, 200, response.data)
+		self.assertEqual(response.data["assignments"]["project_sponsor"]["lockedAt"], "")
+		self.assertEqual(response.data["assignments"]["gsc_sme"]["lockedAt"], "2026-01-01")
 
 	def test_pending_defaults_exclude_other_roles_and_preserve_existing_members(self):
 		manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
@@ -862,7 +828,7 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 		self.assertEqual(response.status_code, 400)
 		self.assertFalse(StakeholderRegistration.objects.filter(project=self.project).exists())
 
-	def test_save_and_lock_records_manual_project_team_assignments(self):
+	def test_save_records_manual_project_team_assignments(self):
 		team_member = {
 			"id": "person-1",
 			"fullName": "Alex Kim",
@@ -877,21 +843,11 @@ class StakeholderRegistrationTests(PageEditTestMixin, TestCase):
 			"assignments": {"project_sponsor": {"personIds": ["person-1"]}},
 		}
 		save_response = self.edit_post(self.save_url, payload, **self.headers)
-		lock_response = self.edit_post(
-			self.save_url,
-			{"action": "lock", "roleCode": "project_sponsor"},
-			**self.headers,
-		)
 
 		self.assertEqual(save_response.status_code, 200)
-		self.assertEqual(lock_response.status_code, 200)
-		self.assertEqual(lock_response.data["teamMembers"][0]["email"], team_member["email"])
-		self.assertEqual(lock_response.data["assignments"]["project_sponsor"]["lockedBy"], "local.dev@localhost")
-		self.assertEqual(lock_response.data["auditLog"][-1]["action"], "lock")
-
-		payload["assignments"]["project_sponsor"]["personIds"] = []
-		locked_edit = self.edit_post(self.save_url, payload, **self.headers)
-		self.assertEqual(locked_edit.status_code, 409)
+		self.assertEqual(save_response.data["teamMembers"][0]["email"], team_member["email"])
+		self.assertEqual(save_response.data["assignments"]["project_sponsor"]["personIds"], ["person-1"])
+		self.assertEqual(save_response.data["auditLog"][-1]["action"], "save")
 
 	def test_admin_list_requires_stakeholder_registration_permission(self):
 		ProjectAttributesAccess.objects.create(

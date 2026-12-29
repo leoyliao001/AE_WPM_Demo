@@ -1,8 +1,8 @@
 """
 Project Gantt API — tracked Project Phases steps, Resource cohort rows, and Plans.
 
-Fixed task rows follow Project Phases; cohort rows are generated from confirmed
-Resources. Saved Plans retain editable week spans and comments for current rows.
+Fixed task rows follow Project Phases; cohort rows follow the current Resources
+grouping. Saved Plans retain editable week spans and comments for current rows.
 
 GET  /api/migration-dashboard/projects/<id>/gantt/
 PUT  /api/migration-dashboard/projects/<id>/gantt/
@@ -40,6 +40,13 @@ from api.models import (
 )
 from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
 from api.services.gantt_derived import KT_ARTEFACT_COMPLETION_KEY, baseline_artefact_blockers, kt_artefact_blockers
+from api.services.resource_cohorts import (
+    DEFAULT_COHORT,
+    cohort_names as _cohort_names,
+    planning_cohort_names,
+    resource_cohort_rows,
+    uses_custom_cohorts,
+)
 from api.services.business_impact_analysis import (
     context as business_impact_context,
     effective_questionnaire,
@@ -129,31 +136,16 @@ LEGACY_PHASE_TASK_ID_MAP = {
 }
 
 
-def _cohort_names(rows):
-    return list(dict.fromkeys(
-        str(row.get("cohort") or "").strip()
-        for row in rows
-        if isinstance(row, dict) and str(row.get("cohort") or "").strip()
-    ))
-
-
 def _resource_cohort_names(project):
-    resources = ProjectResources.objects.filter(project=project).only("rows").first()
-    return _cohort_names(resources.rows if resources and isinstance(resources.rows, list) else [])
+    return [name for name in planning_cohort_names(ProjectResources.objects.filter(project=project).first()) if name]
 
 
 def _gantt_cohort_configuration(project, resources_ready):
-    names = _resource_cohort_names(project)
-    if names:
-        from api.services.gantt_derived import resource_tab_completions
-
-        completions = resource_tab_completions(project)
-        confirmed = [name for name in names if ("execution", name) in completions]
-        if confirmed:
-            return ("cohorts" if len(confirmed) == len(names) else "partial"), confirmed
-    elif resources_ready and ProjectResources.objects.filter(project=project, no_cohorts_required=True).exists():
-        return "project", names
-    return "pending", []
+    resources = ProjectResources.objects.filter(project=project).first()
+    names = planning_cohort_names(resources)
+    if uses_custom_cohorts(resources):
+        return ("cohorts" if names else "pending"), names
+    return "default", names
 
 
 def _cohort_task_id(stage, cohort_name):
@@ -741,19 +733,38 @@ def _normalize_tasks(raw_tasks, cohort_names=None):
     ]
 
 
-def synchronize_gantt_cohort_rows(project, cohort_names):
-    """Rebuild persisted cohort rows when confirmed Resources change."""
+def synchronize_gantt_cohort_rows(project, previous_cohorts, current_cohorts):
+    """Keep unchanged plans and carry default metadata, but not dates, to new cohorts."""
+    from api.services import gantt_milestones as gm
+
     plan = ProjectGanttPlan.objects.filter(project=project).first()
     if not plan:
         return
-    tasks, _ = merge_gantt_tasks_with_template(
-        plan.tasks,
-        cohort_names=cohort_names,
+    saved = gm.saved_items(plan, previous_cohorts, project.created_at)
+    retained_ids = set(gm.expected_item_ids([name for name in previous_cohorts if name in current_cohorts]))
+    items = {
+        key: value for key, value in saved.items()
+        if key in retained_ids
+    }
+    if DEFAULT_COHORT not in current_cohorts:
+        for milestone in gm.MILESTONES:
+            if not milestone.get("cohort"):
+                continue
+            default_id = gm.item_id(milestone["id"], DEFAULT_COHORT)
+            default = saved.get(default_id) or {}
+            if not (default.get("owner") or default.get("comments")):
+                continue
+            metadata = {"plan": None, "owner": default.get("owner"), "comments": default.get("comments") or []}
+            # Retain this template for cohorts added in later saves.
+            items[default_id] = metadata
+            for name in current_cohorts:
+                if name and name not in previous_cohorts:
+                    items[gm.item_id(milestone["id"], name)] = metadata
+    plan.milestones = {"version": 1, "items": items}
+    plan.tasks = gm.legacy_tasks_from_items(
+        items, current_cohorts, project.created_at, plan.tasks,
     )
-    tasks = _normalize_tasks(tasks, cohort_names=cohort_names)
-    if tasks != plan.tasks:
-        plan.tasks = tasks
-        plan.save(update_fields=["tasks", "updated_at"])
+    plan.save(update_fields=["tasks", "milestones", "updated_at"])
 
 
 def _normalize_comments(raw_comments) -> list[dict]:
@@ -883,7 +894,7 @@ def _serialize_plan(
         phase_states.get("phase-resources", {}).get("status") == "secured"
     )
     cohort_mode, cohort_names = _gantt_cohort_configuration(project, resources_ready)
-    planning_cohorts = [""] if cohort_mode == "project" else cohort_names
+    planning_cohorts = cohort_names
     tasks, template_tasks = merge_gantt_tasks_with_template(
         saved_tasks,
         created_at=project.created_at,
@@ -938,16 +949,14 @@ def _save_project_gantt(request, project_id):
         phase_states = _phase_tracker_states(project)
         resources_ready = phase_states.get("phase-resources", {}).get("status") == "secured"
         cohort_mode, cohort_names = _gantt_cohort_configuration(project, resources_ready)
-        planning_cohorts = [""] if cohort_mode == "project" else cohort_names
+        planning_cohorts = cohort_names
         existing = ProjectGanttPlan.objects.filter(project=project).first()
         milestones = None
         if "milestones" in request.data:
             from api.services import gantt_milestones as gm
-            # Convert legacy plans for hidden cohorts as well, so a save cannot erase them.
-            stored_cohorts = [""] if cohort_mode == "project" else _resource_cohort_names(project)
             items = gm.normalize_milestone_payload(
                 request.data.get("milestones"),
-                gm.saved_items(existing, stored_cohorts, project.created_at),
+                gm.saved_items(existing, planning_cohorts, project.created_at),
                 planning_cohorts,
             )
             milestones = {"version": 1, "items": items}
@@ -957,7 +966,7 @@ def _save_project_gantt(request, project_id):
         else:
             tasks = _normalize_tasks(request.data.get("tasks"), cohort_names=cohort_names)
             if existing:
-                # Keep full Plan-comment history and retain hidden cohort tasks on legacy saves.
+                # Keep full Plan-comment history on legacy saves.
                 tasks = _merge_saved_task_comments(existing.tasks, tasks)
                 submitted_ids = {task["id"] for task in tasks}
                 current_cohorts = set(_resource_cohort_names(project))
@@ -979,7 +988,7 @@ def _save_project_gantt(request, project_id):
     from api.services.gantt_milestones import resource_rows_with_planned_doj
     resources = ProjectResources.objects.select_for_update().filter(project=project).first()
     if resources:
-        rows = resource_rows_with_planned_doj(resources.rows, plan, resources.no_cohorts_required)
+        rows = resource_rows_with_planned_doj(resource_cohort_rows(resources), plan)
         if rows != resources.rows:
             resources.rows = rows
             resources.save(update_fields=["rows"])

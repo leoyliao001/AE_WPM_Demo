@@ -34,7 +34,7 @@ def _permission_flags(request, project, page, email):
         permissions = charter_permissions(project, email)
         return permissions["view"], permissions["edit"] or permissions["unlock"]
     if page == "scope-statement":
-        return _has_scope_statement_access(project, email), _can_edit_scope_details(project, email) or _can_edit_migratable_fte(email)
+        return _has_scope_statement_access(project, email), _can_edit_scope_details(project, email) or _can_edit_migratable_fte(project, email)
     if page == "stakeholder-registration":
         registration = StakeholderRegistration.objects.filter(project=project).first()
         return True, _can_edit_registration(registration, email)

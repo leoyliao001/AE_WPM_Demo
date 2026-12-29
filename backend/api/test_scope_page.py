@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 
 from api.models import (
     MigrationIntakeSubmission,
+    MigrationTeam,
     OpportunityAssessment,
     OpportunityAssessmentScope,
     ProjectAttributesAccess,
@@ -316,6 +317,21 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.save({"migratableFte": "6", "migratableFteConfirmed": True}).status_code, 200)
         self.assertEqual(self.save({"assumptions": "Unauthorized update."}).status_code, 403)
 
+    def test_assigned_migration_manager_can_only_edit_migratable_fte(self):
+        manager = MigrationTeam.objects.create(email="mm@example.com", role="Manager")
+        StakeholderRegistration.objects.filter(project=self.project).update(
+            assignments={
+                "gsc_leaders": {"personIds": ["scope-user"], "lockedAt": "2026-11-12T00:00:00Z"},
+                "migration_manager": {"personIds": [f"migration-team-{manager.pk}"]},
+            },
+        )
+        self.client.credentials(HTTP_X_USER_EMAIL="mm@example.com")
+        permissions = self.client.get(self.url).data
+        self.assertFalse(permissions["canEdit"])
+        self.assertTrue(permissions["canEditMigratableFte"])
+        self.assertEqual(self.save({"migratableFte": "6", "migratableFteConfirmed": True}).status_code, 200)
+        self.assertEqual(self.save({"assumptions": "Unauthorized update."}).status_code, 403)
+
     def test_unlocked_stakeholder_assignment_does_not_grant_scope_editing(self):
         StakeholderRegistration.objects.filter(project=self.project).update(
             assignments={"area_poc": {"personIds": ["scope-user"]}},
@@ -324,6 +340,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         permissions = self.client.get(self.url).data
         self.assertFalse(permissions["canEdit"])
         self.assertTrue(permissions["canEditMigratableFte"])
+        self.assertEqual(self.save({"migratableFte": "6", "migratableFteConfirmed": True}).status_code, 200)
         self.assertEqual(self.save({"assumptions": "Unlocked role assignment."}).status_code, 403)
 
     def upload(self, suffix="attachments/"):

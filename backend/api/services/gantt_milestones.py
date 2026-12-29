@@ -315,12 +315,11 @@ def hypercare_exit_dates(project, cohorts):
     return dates
 
 
-def resource_rows_with_planned_doj(rows, plan_record, no_cohorts_required=False):
+def resource_rows_with_planned_doj(rows, plan_record):
     if not rows:
         return []
     cohorts = {str(row.get("cohort") or "").strip() for row in rows}
-    if not no_cohorts_required:
-        cohorts.discard("")
+    cohorts.discard("")
     items = saved_items(plan_record, sorted(cohorts), plan_record.project.created_at) if plan_record else {}
     dates = {}
     for cohort in cohorts:
@@ -567,7 +566,7 @@ def normalize_milestone_payload(raw_items, existing_items, cohort_names):
             "owner": normalize_owner(raw.get("owner")),
             "comments": merge_comments(prior_comments, added),
         }
-    # A cohort can be temporarily hidden when Execution is reopened.
+    # Keep omitted plans and the inactive default cohort's metadata template.
     for key, value in existing_items.items():
         normalized.setdefault(key, value)
     return normalized

@@ -112,6 +112,7 @@ class ProjectResources(models.Model):
     project = models.OneToOneField(MigrationIntakeSubmission, on_delete=models.CASCADE, related_name="resources")
     rows = models.JSONField(default=list)
     no_cohorts_required = models.BooleanField(default=False)
+    use_custom_cohorts = models.BooleanField(default=False)
     status = models.CharField(max_length=16, default="draft")
     revision = models.PositiveIntegerField(default=0)
     source_version = models.CharField(max_length=64, blank=True, default="")

@@ -200,10 +200,11 @@ def baseline_artefact_blockers(state, cohort_names):
 def derived_states(project, cohort_names):
     """{item_id: state} for milestones whose completion comes from artefact page data."""
     from api.services.gantt_milestones import item_id
+    from api.services.resource_cohorts import resource_cohort_rows
 
     states = {}
     resources = ProjectResources.objects.filter(project=project).first()
-    rows = resources.rows if resources and isinstance(resources.rows, list) else []
+    rows = resource_cohort_rows(resources)
     completions = resource_tab_completions(project)
     kt_completions = resource_tab_completions(project, KT_TAB_MILESTONES)
     learning = LearningCapabilityRecord.objects.filter(project=project).first()

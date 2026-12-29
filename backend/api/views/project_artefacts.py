@@ -20,6 +20,10 @@ from api.services.project_artefacts import (
 from api.views.gsc_site_requests import project_gsc_site_requests
 from api.services.intake_options import all_location_strategy_options
 from api.services.gantt_milestones import resource_rows_with_planned_doj
+from api.services.resource_cohorts import (
+    DEFAULT_COHORT, cohort_names, planning_cohort_names,
+    resource_cohort_rows, uses_custom_cohorts,
+)
 from api.services.learning_capability import learning_progress_summary
 from api.services.project_page_edit_lease import check_external_write, require_write
 
@@ -94,9 +98,7 @@ def _serialize(project, record, kind, email):
         "frozen": bool(record and record.status == "confirmed"),
     }
     if kind == "resources":
-        rows = resource_rows_with_planned_doj(
-            record.rows, getattr(project, "gantt_plan", None), record.no_cohorts_required
-        ) if record else []
+        rows = resource_rows_with_planned_doj(resource_cohort_rows(record), getattr(project, "gantt_plan", None))
         ready = resource_ready(rows, source)
         registration = StakeholderRegistration.objects.filter(project=project).first()
         manager_details = []
@@ -126,7 +128,8 @@ def _serialize(project, record, kind, email):
                         })
         result.update({
             "rows": rows, "ready": ready, "hiringTypes": HIRING_TYPES,
-            "noCohortsRequired": bool(record and record.no_cohorts_required),
+            "cohortMode": "custom" if uses_custom_cohorts(record) else "default",
+            "defaultCohortName": DEFAULT_COHORT,
             "cohortCompletion": _cohort_completion_payload(project),
             "hiringStatuses": HIRING_STATUSES, "languages": LANGUAGES,
             "siteOptions": resource_sites(project),
@@ -193,8 +196,11 @@ def _validate_apmm_id(value, required=False):
 
 def _resource_rows(payload, record, permissions, action, email, source, completed=None):
     completed = completed or {}
-    raw = rows_list(payload.get("rows", record.rows if record else []), "Resources")
-    previous = {row["id"]: row for row in (record.rows if record else [])}
+    old_rows = resource_cohort_rows(record)
+    raw = rows_list(payload.get("rows", old_rows), "Resources")
+    was_custom = uses_custom_cohorts(record)
+    custom = was_custom or any(name != DEFAULT_COHORT for name in cohort_names(raw))
+    previous = {row["id"]: row for row in old_rows}
     if not permissions["edit"] and set(previous) != {row["id"] for row in raw}:
         raise PermissionError("Only a project lead or Resources administrator can add or remove resources.")
     if any(row.get("areaLockedAt") and row["id"] not in {item["id"] for item in raw} for row in previous.values()):
@@ -212,6 +218,12 @@ def _resource_rows(payload, record, permissions, action, email, source, complete
         for field in EXECUTION_FIELDS + AREA_FIELDS + HR_FIELDS:
             value = row.get(field, "")
             normalized[field] = date_value(value, field) if field.endswith("Date") or field.endswith("Doj") else text(value, field)
+        if not custom:
+            normalized["cohort"] = DEFAULT_COHORT
+        elif normalized["cohort"].casefold() == DEFAULT_COHORT.casefold():
+            if was_custom or normalized["cohort"] != DEFAULT_COHORT:
+                raise ValueError(f"{DEFAULT_COHORT} is reserved for automatic grouping.")
+            normalized["cohort"] = ""
         # Unchanged PIDs saved before the 8-digit rule are kept so locked cohorts never block a save.
         if not (old and normalized["gscPid"] and normalized["gscPid"] == old.get("gscPid")):
             _validate_gsc_pid(normalized["gscPid"])
@@ -263,12 +275,15 @@ def _resource_rows(payload, record, permissions, action, email, source, complete
             normalized.update({"areaLockedAt": "", "areaLockedBy": ""})
         for tab, fields in COHORT_TAB_FIELDS.items():
             for cohort in {str(old.get("cohort") or "").strip(), normalized["cohort"].strip()}:
-                if (tab, cohort) in completed and (not old or any(normalized[field] != old.get(field, "") for field in fields)):
+                if (tab, cohort) in completed and (
+                    not old or normalized["cohort"] != old.get("cohort", "")
+                    or any(normalized[field] != old.get(field, "") for field in fields)
+                ):
                     raise ValueError(f"{COHORT_TAB_LABELS[tab]} for {cohort} is marked Complete. Reopen it before changing its positions.")
         result.append(normalized)
     if action == "submit_area" and not [row for row in result if not area_cohort or row["cohort"] == area_cohort]:
         raise ValueError("Add at least one resource before submitting Area details.")
-    return result
+    return result, custom
 
 
 COHORT_TAB_FIELDS = {"execution": EXECUTION_FIELDS, "hr": HR_FIELDS}
@@ -311,7 +326,7 @@ def _resource_cohort_completion(request, project, record, permissions, payload, 
         return Response({"error": "Only a project lead or Resources administrator can mark a cohort Complete."}, status=403)
     if action == "reopen_cohort" and not permissions["reopen"]:
         return Response({"error": "Only the assigned Migration Manager or a Platform Super Admin can reopen a completed cohort."}, status=403)
-    rows = cohort_rows(record.rows if record else [], cohort)
+    rows = cohort_rows(resource_cohort_rows(record), cohort)
     if not cohort or not rows:
         return Response({"error": "Select a saved cohort with positions."}, status=400)
     if blocked := require_write(request, project, "resources", email):
@@ -473,6 +488,7 @@ def project_artefact(request, project_id, kind):
             return Response({"error": "Unsupported artefact action."}, status=400)
         if action in {"complete_cohort", "reopen_cohort"}:
             return _resource_cohort_completion(request, project, record, permissions, payload, action, email)
+        previous_cohorts = planning_cohort_names(record) if kind == "resources" else []
         if action == "reopen" and not permissions["reopen"]:
             label = "Resources" if kind == "resources" else "Access & Enablement"
             return Response({"error": f"Only the assigned Migration Manager or a Platform Super Admin can unlock {label}."}, status=403)
@@ -501,26 +517,26 @@ def project_artefact(request, project_id, kind):
                 if not record or record.status != "confirmed":
                     raise ValueError("Only a confirmed record can be reopened.")
                 record.status = "draft"
-                if kind == "access_enablement":
+                if kind == "resources":
+                    record.rows = resource_cohort_rows(record)
+                    record.no_cohorts_required = False
+                else:
                     record.it_confirmation = {}
             elif kind == "resources":
-                rows = _resource_rows(payload, record, permissions, action, email, source, _completed_cohort_tabs(project))
-                prior_no_cohorts = bool(record and record.no_cohorts_required)
-                no_cohorts = payload.get("noCohortsRequired", prior_no_cohorts)
-                if not isinstance(no_cohorts, bool):
-                    raise ValueError("No cohorts required must be true or false.")
-                if no_cohorts != prior_no_cohorts and not permissions["edit"]:
-                    raise PermissionError("Resources edit access is required to change cohort planning.")
-                if no_cohorts and any(str(row.get("cohort") or "").strip() for row in rows):
-                    raise ValueError("Remove cohort assignments before selecting No cohorts required.")
+                rows, custom = _resource_rows(payload, record, permissions, action, email, source, _completed_cohort_tabs(project))
+                if payload.get("noCohortsRequired", False) is not False:
+                    raise ValueError("Resources must use at least one cohort.")
                 if any(row["site"] and row["site"] not in resource_sites(project) for row in rows):
                     raise ValueError("Choose a GSC site from the project or site catalogue.")
+                if action == "submit" and custom and not cohort_names(rows):
+                    raise ValueError("Assign positions to at least one cohort before confirming Resources.")
                 if action == "submit" and not resource_ready(rows, source):
                     raise ValueError("Match locked Scope FTE, submit Area PIDs and complete onboarding / Efficiency details before confirming Resources.")
                 if record is None:
                     record = model(project=project)
-                record.rows = resource_rows_with_planned_doj(rows, getattr(project, "gantt_plan", None), no_cohorts)
-                record.no_cohorts_required = no_cohorts
+                record.rows = rows
+                record.use_custom_cohorts = custom
+                record.no_cohorts_required = False
                 record.status = "confirmed" if action == "submit" else "draft"
             else:
                 systems, barriers, items, confirmation = _access_data(payload, record, permissions, source, email)
@@ -537,6 +553,17 @@ def project_artefact(request, project_id, kind):
             return Response({"error": str(exc)}, status=403)
         except ValueError as exc:
             return Response({"error": str(exc)}, status=400)
+        if kind == "resources":
+            current_cohorts = planning_cohort_names(record)
+            if set(previous_cohorts) != set(current_cohorts):
+                if action not in {"submit", "reopen"}:
+                    if blocked := check_external_write(request, project, "gantt", email, "resources_change", can_override=False):
+                        return blocked
+                from api.views.project_gantt import synchronize_gantt_cohort_rows
+
+                synchronize_gantt_cohort_rows(project, previous_cohorts, current_cohorts)
+                project.refresh_from_db()
+            record.rows = resource_rows_with_planned_doj(record.rows, getattr(project, "gantt_plan", None))
         record.source_version = source["version"]
         record.revision += 1
         record.updated_by = email
@@ -554,15 +581,6 @@ def project_artefact(request, project_id, kind):
         if kind == "resources":
             record.audit_log = _resource_audit_history(record.audit_log)
         record.save()
-        if kind == "resources" and action == "submit":
-            cohort_names = list(dict.fromkeys(
-                str(row.get("cohort") or "").strip()
-                for row in record.rows
-                if isinstance(row, dict) and str(row.get("cohort") or "").strip()
-            ))
-            from api.views.project_gantt import synchronize_gantt_cohort_rows
-
-            synchronize_gantt_cohort_rows(project, cohort_names)
         return Response(_serialize(project, record, kind, email))
 
 
@@ -606,7 +624,7 @@ def resource_projects(request):
         except LearningCapabilityRecord.DoesNotExist:
             learning_record = None
         resource_rows = resource_rows_with_planned_doj(
-            resource.rows, getattr(project, "gantt_plan", None), resource.no_cohorts_required
+            resource_cohort_rows(resource), getattr(project, "gantt_plan", None)
         ) if resource else []
         hiring_status_counts = {status: 0 for status in HIRING_STATUSES + ["Not Applicable"]}
         pid_creation_months = {}

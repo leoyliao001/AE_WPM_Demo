@@ -1058,11 +1058,13 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   permissions, Scope changes and the locked state. It may link to Scope;
   after confirmation it identifies who can help with an unlock. Other Initiate
   artefacts use the same presentation for their own applicable requirements.
-  Gantt project-level milestones can be edited before Resources is confirmed.
-  Each cohort appears in Gantt after **Complete Milestone** is selected for it in
-  **Resources → Execution**. The Gantt reminder links to Resources while cohort
-  confirmation is pending. **No cohorts required** still takes effect after
-  final Resources confirmation.
+  Resource positions start in a **Default Cohort**, which is available for Gantt
+  planning before Resources or Execution is confirmed. Saving the first custom
+  cohort in **Resources → Execution** replaces the default and leaves unselected
+  positions unassigned. Gantt shows saved custom cohorts on refresh. New rows
+  inherit default owners and notes, but not planned or actual dates. Execution
+  completion still records the Actual date. Confirming Resources requires at
+  least one cohort (the default counts).
   Approval and Gantt reminders reached from Project Phases are scoped to that
   navigation context; their existing contextual messages remain available.
 - Plan, Execute, Monitor & Control, and Close & Realise Value reuse these

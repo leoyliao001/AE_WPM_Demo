@@ -125,7 +125,7 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         with self.assertRaisesRegex(ValueError, "Unknown Project Phase task"):
             _normalize_tasks([{"id": _cohort_task_id("plan", "Unknown")}], cohort_names=["Wave 1"])
 
-    def test_gantt_response_initializes_execution_completed_cohorts_in_draft(self):
+    def test_gantt_response_initializes_saved_cohorts_in_draft(self):
         project = SimpleNamespace(
             id=5,
             migration_request_id="WPM_TEST",
@@ -140,21 +140,23 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
                 return_value={"phase-resources": {"status": "in_progress"}},
             ),
             patch(
-                "api.views.project_gantt._resource_cohort_names",
-                return_value=["Wave 1", "Wave 2"],
+                "api.views.project_gantt.ProjectResources.objects.filter",
+                **{"return_value.first.return_value": SimpleNamespace(
+                    rows=[{"cohort": "Wave 1"}, {"cohort": "Wave 2"}],
+                    use_custom_cohorts=True, no_cohorts_required=False,
+                )},
             ),
-            patch("api.services.gantt_derived.resource_tab_completions", return_value={("execution", "Wave 1"): True}),
             patch("api.services.gantt_milestones.build_milestone_tree", return_value={}),
         ):
             response = _serialize_plan(plan, project)
 
         self.assertFalse(response["resources_ready"])
-        self.assertEqual(response["cohort_mode"], "partial")
-        self.assertEqual(response["cohort_names"], ["Wave 1"])
-        self.assertEqual(len(response["tasks"]), 15 + 4)
+        self.assertEqual(response["cohort_mode"], "cohorts")
+        self.assertEqual(response["cohort_names"], ["Wave 1", "Wave 2"])
+        self.assertEqual(len(response["tasks"]), 15 + 8)
         self.assertEqual(
             len([task for task in response["tasks"] if task.get("cohortTracked")]),
-            4,
+            8,
         )
 
     def test_confirmed_resource_changes_rebuild_persisted_gantt_cohort_rows(self):
@@ -168,10 +170,10 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
             ),
         ):
             find_plan.return_value.first.return_value = plan
-            synchronize_gantt_cohort_rows(SimpleNamespace(pk=6), ["Wave 1"])
+            synchronize_gantt_cohort_rows(SimpleNamespace(pk=6, created_at=None), ["Stale"], ["Wave 1"])
 
-        self.assertEqual(plan.tasks, normalized_tasks)
-        plan.save.assert_called_once_with(update_fields=["tasks", "updated_at"])
+        self.assertEqual(plan.tasks[0]["id"], normalized_tasks[0]["id"])
+        plan.save.assert_called_once_with(update_fields=["tasks", "milestones", "updated_at"])
 
     def test_tracker_rows_are_restored_and_live_actual_clears_after_reopen(self):
         created_at = datetime(2026, 1, 5)
@@ -347,7 +349,7 @@ class ProjectGanttTaskSchemaTests(SimpleTestCase):
         plan = SimpleNamespace(tasks=[], updated_at=None)
 
         with patch("api.views.project_gantt._phase_tracker_states", return_value={}), \
-                patch("api.views.project_gantt._resource_cohort_names", return_value=[]), \
+                patch("api.views.project_gantt._gantt_cohort_configuration", return_value=("pending", [])), \
                 patch("api.services.gantt_milestones.build_milestone_tree", return_value={}):
             response = _serialize_plan(plan, project)
 
@@ -422,10 +424,11 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
         )
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["cohort_mode"], "pending")
+        self.assertEqual(response.data["cohort_mode"], "default")
+        self.assertEqual(response.data["cohort_names"], ["Default Cohort"])
         self.assertFalse(response.data["resources_ready"])
         self.assertEqual(ProjectGanttPlan.objects.get(project=self.project).milestones["items"]["scope-finalized"]["plan"], plan)
-        self.assertFalse(any(
+        self.assertTrue(any(
             milestone["cohortTracked"]
             for stage in response.data["milestoneTree"]["stages"]
             for artefact in stage["artefacts"] for milestone in artefact["milestones"]

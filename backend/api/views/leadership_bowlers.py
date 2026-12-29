@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from api.models import MigrationIntakeSubmission, ProjectResources
 from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.gantt_milestones import hypercare_exit_dates, resource_rows_with_planned_doj
+from api.services.resource_cohorts import resource_cohort_rows
 
 
 def _saved_date(value):
@@ -28,8 +29,6 @@ def _dimension(values, multiple, missing):
 def _project_report(project, rows, year):
     cohorts = {}
     names = list(dict.fromkeys((row.get("cohort") or "").strip() for row in rows if (row.get("cohort") or "").strip()))
-    if rows and not names and project.resources.no_cohorts_required:
-        names = [""]
     exits = {
         name or None: (_saved_date(end), _saved_date(completed))
         for name, (end, completed) in hypercare_exit_dates(project, names).items()
@@ -89,7 +88,7 @@ def leadership_bowlers(request):
 
     projects = MigrationIntakeSubmission.objects.select_related("resources", "gantt_plan", "baseline_kpis").only(
         "project_name", "migration_request_id", "products", "region", "areas", "created_at",
-        "resources__rows", "resources__no_cohorts_required", "gantt_plan__milestones", "gantt_plan__tasks",
+        "resources__rows", "resources__use_custom_cohorts", "gantt_plan__milestones", "gantt_plan__tasks",
         "baseline_kpis__state",
     )
 
@@ -97,7 +96,7 @@ def leadership_bowlers(request):
     for project in projects.order_by("project_name", "pk"):
         try:
             rows = resource_rows_with_planned_doj(
-                project.resources.rows, getattr(project, "gantt_plan", None), project.resources.no_cohorts_required
+                resource_cohort_rows(project.resources), getattr(project, "gantt_plan", None)
             )
         except ProjectResources.DoesNotExist:
             rows = []

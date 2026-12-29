@@ -37,7 +37,7 @@
                 <ul>
                   <li>Select <strong>Edit</strong> to start an edit session. Only one person can edit this page at a time; others see who is editing and the page refreshes automatically.</li>
                   <li>A session lasts up to 10 minutes. Save before it ends; closing the page releases the session shortly afterwards. Select <strong>Finish editing</strong> to release it immediately.</li>
-                  <li>Use the role editor to save drafts. Assigned Migration Managers and Super Admins can complete or unlock the page while holding an edit session.</li>
+                  <li>Use <strong>Save draft</strong> in the role editor to save changes. Assigned Migration Managers and Super Admins can select <strong>Complete Artefact</strong> or <strong>Unlock</strong> while holding an edit session.</li>
                   <li>A Super Admin can <strong>Override</strong> another user's session with a reason; the override is recorded in the audit log.</li>
                 </ul>
               </section>
@@ -46,9 +46,9 @@
                 <ol>
                   <li>Open a role card, then select a Project Team member or search the people directory (at least 2 characters). Directory selections are added to the Project Team when saved; a project supports up to 100 Project Team members.</li>
                   <li>Migration Team Managers and Members are Project Team defaults.</li>
-                  <li><strong>Migration Manager</strong> is optional and defaults to Migration Team records with Role=Manager. Assigned WPM Focals, Migration Managers and Super Admins can change it here; WPM Focals and Super Admins can also change it from Migration Portfolio, which keeps existing locks.</li>
-                  <li><strong>WPM Focals</strong> default to Migration Team records with Role=Wpm_Focal and are locked automatically at project creation. Unlock the role before changing it.</li>
-                  <li>Select <strong>Save draft</strong> or <strong>Save and lock</strong> in the role editor to persist changes. Changes here never modify the Migration Team table.</li>
+                  <li><strong>Migration Manager</strong> is optional and defaults to Migration Team records with Role=Manager. Assigned WPM Focals, Migration Managers and Super Admins can change it here; WPM Focals and Super Admins can also change it from Migration Portfolio.</li>
+                  <li><strong>WPM Focals</strong> default to Migration Team records with Role=Wpm_Focal.</li>
+                  <li>Select <strong>Save draft</strong> in the role editor to persist changes. Changes here never modify the Migration Team table.</li>
                 </ol>
               </section>
               <section>
@@ -59,33 +59,33 @@
                     <strong>{{ role.label }}</strong>: <strong>{{ role.assignmentRule }}</strong>.
                     Your current permission: <strong>{{ registration.assignmentPermissions?.[role.code] ? 'Allowed' : 'Not allowed' }}</strong>.
                   </li>
-                  <li>Your signed-in email must match a person already assigned and <strong>locked</strong> in that assigner role. Save and lock the assigner role first.</li>
+                  <li>Your signed-in email must match a person already saved in that assigner role. Save the assigner role first.</li>
                 </ul>
               </section>
               <section>
-                <h3>Role locks</h3>
+                <h3>Role requirements</h3>
                 <ul>
-                  <li><strong>Save and lock</strong> saves a role and confirms it. A locked role's people, notes and applicability cannot change until it is <strong>Unlocked</strong>.</li>
-                  <li>Unlocking a role does not grant permission to change a restricted assignment.</li>
-                  <li>Required roles need an assignment and cannot be marked <strong>Not applicable</strong>. For optional roles, assign someone or mark <strong>Not applicable</strong>, then save and lock the role.</li>
+                  <li>Required roles need an assignment and cannot be marked <strong>Not applicable</strong>. For optional roles, assign someone or mark <strong>Not applicable</strong>.</li>
                   <li><strong>MSP Focals</strong>: add at least one MSP with a unique name and exactly one focal person each.</li>
+                  <li>Roles are not locked one by one. Every role is confirmed together by <strong>Complete Artefact</strong>.</li>
                 </ul>
               </section>
               <section>
                 <h3>Complete Artefact</h3>
                 <ul>
-                  <li>When every role is individually locked, select <strong>Complete Artefact</strong>. This locks the whole page and changes its status to <strong>Secured</strong> on Project Phases.</li>
-                  <li>The Gantt milestone <strong>Registration complete</strong> takes its Actual date from the time the page was locked.</li>
-                  <li>While the page is locked, only an assigned Migration Manager or Super Admin can use <strong>Unlock Page</strong> or unlock a required role. Either action clears page completion.</li>
+                  <li>Save your drafts, then select <strong>Complete Artefact</strong>. The page checks that every role is filled (optional roles can be marked Not applicable) and lists any missing roles.</li>
+                  <li>When the check passes, every role and the page are locked together and the status changes to <strong>Secured</strong> on Project Phases. Locked stakeholders are used for approvals, notifications and other artefact permissions.</li>
+                  <li>The Gantt milestone <strong>Registration complete</strong> takes its Actual date from the time the artefact was completed.</li>
+                  <li>Only an assigned Migration Manager or Super Admin can complete or <strong>Unlock</strong> the artefact. Unlock releases the page and every role at once; permissions and approvers that rely on locked stakeholders pause until the artefact is completed again.</li>
                   <li>There is no separate submit or approval step. Stakeholder registration is not a Business Case approval.</li>
-                  <li>Save, lock and unlock actions are recorded with who acted and when in the Change Log. Use <strong>⋯ &gt; Export</strong> to download the registration.</li>
+                  <li>Save, complete and unlock actions are recorded with who acted and when in the Change Log. Use <strong>&#8943; &gt; Export</strong> to download the registration.</li>
                 </ul>
               </section>
             </PermissionsRulesHelp>
             <span v-if="error" class="feedback feedback--error" role="alert">{{ error }}</span>
             <span v-if="success" class="feedback feedback--success" role="status">{{ success }}</span>
             <ProjectEditSessionBar :session="session" inline />
-            <mc-button v-if="leaseToken && canManagePageLock" :appearance="pageLocked ? 'neutral' : 'primary'" :variant="pageLocked ? 'outlined' : 'filled'" fit="small" :label="pageLocked ? 'Unlock Page' : 'Complete Artefact'" :icon="pageLocked ? 'lock-unlocked' : 'lock'" :disabled="!leaseCanEdit || Boolean(busy) || (!pageLocked && !canLockPage)" :title="!pageLocked && !canLockPage ? 'Lock every role first, including optional roles marked Not applicable.' : ''" @click="togglePageLock" />
+            <mc-button v-if="leaseToken && canManagePageLock" :appearance="pageLocked ? 'neutral' : 'primary'" :variant="pageLocked ? 'outlined' : 'filled'" fit="small" :label="busy === 'lock_page' ? 'Completing…' : busy === 'unlock_page' ? 'Unlocking…' : pageLocked ? 'Unlock' : 'Complete Artefact'" :icon="pageLocked ? 'lock-unlocked' : 'lock'" :disabled="!leaseCanEdit || Boolean(busy)" :title="pageLocked ? 'Unlock the page and every role.' : 'Check every role is filled, then lock the page and every role.'" @click="togglePageLock" />
             <mc-menu position="bottom-right" class="more-menu">
               <mc-button slot="trigger" class="icon-only" appearance="neutral" variant="plain" fit="small" icon="ellipsis-vertical" hiddenlabel label="More actions" title="More actions" />
               <mc-list>
@@ -106,14 +106,13 @@
             <div class="registry-actions">
               <strong>{{ assignedRoleCount }} of {{ allRoles.length }} roles filled</strong>
               <span v-if="unassignedCount" class="summary-badge summary-badge--red">{{ unassignedCount }} required to assign</span>
-              <span v-if="unlockedCount" class="summary-badge summary-badge--amber">{{ unlockedCount }} required to lock</span>
             </div>
           </div>
 
           <div class="completion-strip">
             <div class="completion-copy">
               <span class="completion-percent">{{ progressPercent }}%</span>
-              <span class="completion-description"><strong>Role assignment progress</strong><small>{{ filledCount }} of {{ requiredCount }} required roles filled · {{ lockedRequiredCount }} locked</small></span>
+              <span class="completion-description"><strong>Role assignment progress</strong><small>{{ filledCount }} of {{ requiredCount }} required roles filled · {{ pageLocked ? 'Artefact completed' : 'Not completed' }}</small></span>
             </div>
             <div class="completion-track" role="progressbar" aria-label="Required role assignment progress" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="progressPercent">
               <span :style="{ width: `${progressPercent}%` }" />
@@ -123,8 +122,8 @@
           <div class="legend-row">
             <span><i class="legend-dot legend-dot--manual" /> Manual assignment</span>
             <span><i class="legend-dot legend-dot--source" /> Migration Team defaults</span>
-            <span><i class="legend-dot legend-dot--locked" /> Locked and confirmed</span>
-            <small>Lock every role, including optional roles marked N/A, then select Complete Artefact.</small>
+            <span><i class="legend-dot legend-dot--locked" /> Locked by Complete Artefact</span>
+            <small>Fill every role (optional roles can be marked N/A), save drafts, then select Complete Artefact.</small>
           </div>
 
           <div class="role-groups">
@@ -191,6 +190,12 @@
         </section>
       </template>
 
+      <mc-modal :open="unlockConfirmOpen" heading="Unlock Stakeholder Registration?" dimension="small" @closed="unlockConfirmOpen = false">
+        <p class="unlock-confirm-copy">This unlocks the page and every role. Permissions and approvers that rely on locked stakeholders pause until the artefact is completed again.</p>
+        <mc-button slot="primaryAction" appearance="primary" label="Unlock" icon="lock-unlocked" :disabled="Boolean(busy)" @click="confirmUnlock" />
+        <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" dialogaction="cancel" />
+      </mc-modal>
+
       <Teleport to="body">
       <div v-if="activeRole" class="drawer-backdrop" @click.self="closeRole">
         <aside class="drawer" aria-labelledby="role-editor-title">
@@ -203,7 +208,7 @@
             <div class="assignment-rule-note">
               <span class="assignment-rule-note__label">Assignment rule</span>
               <strong>{{ activeRole.code === 'migration_manager' ? 'Defaulted from Migration Team (Role=Manager)' : activeRole.code === 'wpm_focals' ? 'Defaulted from Migration Team (Role=Wpm_Focal)' : activeRole.assignmentRule && !registration.permissions?.assignAllRoles ? `Assigned by ${activeRole.assignmentRule}` : 'Select from the Project Team or directory' }}</strong>
-              <small v-if="activeRole.assignmentRule && !registration.permissions?.assignAllRoles">The assigning person must already be assigned and locked in the specified role.</small>
+              <small v-if="activeRole.assignmentRule && !registration.permissions?.assignAllRoles">The assigning person must already be saved in the specified role.</small>
               <small v-else-if="activeRole.code === 'migration_manager'">Search the people directory by name or email, or select a Migration Team Manager. Changes here do not modify Migration Team.</small>
               <small v-else-if="activeRole.code === 'wpm_focals'">Choose from all Migration Team records with Role=Wpm_Focal. Changes here do not modify Migration Team.</small>
               <small v-else>Any authorized project editor can select a Project Team member or search the directory.</small>
@@ -211,24 +216,23 @@
             <div v-if="!registration.permissions?.edit" class="assignment-readonly-note">Only an assigned Migration Manager, WPM Focal or Super Admin can edit this registration.</div>
             <div v-else-if="pageLocked" class="assignment-readonly-note">The page is locked. Unlock the page before editing.</div>
             <div v-else-if="activeRole.code === 'migration_manager' && !assignmentPermissions.migration_manager" class="assignment-readonly-note">You do not have permission to change this assignment.</div>
-            <div v-else-if="activeRole.code !== 'migration_manager' && !canEditActiveRole" class="assignment-readonly-note">You can view this role, but only a locked {{ activeRole.assignmentRule }} can change its assignment.</div>
-            <div v-if="isLocked(activeRole.code)" class="locked-notice">Locked by {{ activeAssignment.lockedBy }}. Unlock before changing assigned people.</div>
+            <div v-else-if="activeRole.code !== 'migration_manager' && !canEditActiveRole" class="assignment-readonly-note">You can view this role, but only the assigned {{ activeRole.assignmentRule }} can change its assignment.</div>
 
             <template v-if="activeRole.code === 'msp_focals'">
-              <div class="section-row"><div><h3>MSP assignments</h3><p>Select a Project Team focal or search the directory for each MSP.</p></div><button class="button button--small button--outline" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="addMspRow">+ Add MSP</button></div>
+              <div class="section-row"><div><h3>MSP assignments</h3><p>Select a Project Team focal or search the directory for each MSP.</p></div><button class="button button--small button--outline" type="button" :disabled="!canEditActiveRole" @click="addMspRow">+ Add MSP</button></div>
               <div v-for="(row, index) in activeAssignment.mspRows" :key="row.localId || index" class="msp-edit-row">
-                <label class="field-label">MSP name<input v-model="row.mspName" type="text" placeholder="e.g. MSP A" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
-                <div class="msp-focal"><span class="field-label">Focal</span><strong>{{ roleTeamMembers.find((person) => person.id === row.personIds[0])?.fullName || 'No focal selected' }}</strong><button class="text-button" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" :aria-expanded="roleDirectoryMspIndex === index" @click="toggleMspPicker(index)">{{ roleDirectoryMspIndex === index ? 'Close' : row.personIds.length ? 'Change' : 'Select' }}</button><button v-if="row.personIds.length" class="remove-link" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="setMspPerson(row, '')">Clear</button></div>
-                <button class="remove-link" type="button" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @click="removeMspRow(index)">Remove</button>
+                <label class="field-label">MSP name<input v-model="row.mspName" type="text" placeholder="e.g. MSP A" :disabled="!canEditActiveRole" /></label>
+                <div class="msp-focal"><span class="field-label">Focal</span><strong>{{ roleTeamMembers.find((person) => person.id === row.personIds[0])?.fullName || 'No focal selected' }}</strong><button class="text-button" type="button" :disabled="!canEditActiveRole" :aria-expanded="roleDirectoryMspIndex === index" @click="toggleMspPicker(index)">{{ roleDirectoryMspIndex === index ? 'Close' : row.personIds.length ? 'Change' : 'Select' }}</button><button v-if="row.personIds.length" class="remove-link" type="button" :disabled="!canEditActiveRole" @click="setMspPerson(row, '')">Clear</button></div>
+                <button class="remove-link" type="button" :disabled="!canEditActiveRole" @click="removeMspRow(index)">Remove</button>
                 <div v-if="roleDirectoryMspIndex === index" class="msp-picker">
-                  <label class="search-box"><span class="sr-only">Search focal for MSP {{ index + 1 }}</span><input v-model="memberQuery" type="search" autocomplete="off" placeholder="Search Project Team or directory by name or email…" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
+                  <label class="search-box"><span class="sr-only">Search focal for MSP {{ index + 1 }}</span><input v-model="memberQuery" type="search" autocomplete="off" placeholder="Search Project Team or directory by name or email…" :disabled="!canEditActiveRole" /></label>
                   <div v-if="filteredTeamMembers.length || availableDirectoryPeople.length" class="member-picker">
                     <label v-for="person in filteredTeamMembers" :key="person.id" class="member-option" :class="{ 'member-option--selected': row.personIds.includes(person.id) }">
-                      <input type="radio" :name="`msp-focal-${index}`" :checked="row.personIds.includes(person.id)" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="selectMspPerson(row, person.id)" />
+                      <input type="radio" :name="`msp-focal-${index}`" :checked="row.personIds.includes(person.id)" :disabled="!canEditActiveRole" @change="selectMspPerson(row, person.id)" />
                       <span class="avatar" :style="avatarStyle(person)">{{ initials(person.fullName) }}</span><span class="member-copy"><strong>{{ person.fullName }}</strong><small>{{ person.email }}</small></span>
                     </label>
                     <label v-for="person in availableDirectoryPeople" :key="`directory-${person.id}`" class="member-option">
-                      <input type="radio" :name="`msp-focal-${index}`" :disabled="!person.mail || roleTeamMembers.length >= 100 || isLocked(activeRole.code) || !canEditActiveRole" @change="assignDirectoryPerson(person)" />
+                      <input type="radio" :name="`msp-focal-${index}`" :disabled="!person.mail || roleTeamMembers.length >= 100 || !canEditActiveRole" @change="assignDirectoryPerson(person)" />
                       <span class="avatar" :style="avatarStyle({ email: person.mail || '', id: String(person.id) })">{{ initials(person.displayName || person.mail) }}</span><span class="member-copy"><strong>{{ person.displayName || person.mail || 'Unknown person' }}</strong><small>{{ person.mail || 'No email address' }} · Directory</small></span>
                     </label>
                   </div>
@@ -243,18 +247,18 @@
             </template>
 
             <template v-else>
-              <label v-if="!activeRole.required" class="na-option"><input v-model="activeAssignment.notApplicable" type="checkbox" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /> Not applicable</label>
+              <label v-if="!activeRole.required" class="na-option"><input v-model="activeAssignment.notApplicable" type="checkbox" :disabled="!canEditActiveRole" /> Not applicable</label>
               <template v-if="!activeAssignment.notApplicable">
                 <div class="section-row"><div><h3>Assigned people</h3><p>{{ activeRole.code === 'migration_manager' ? 'Select one or more managers or search the people directory.' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Select one or more Manager records.' : 'Select a Project Team member or search the directory by name or email.' }}</p></div><span class="neutral-badge">{{ activeAssignment.personIds.length }} selected</span></div>
                 <label class="search-box"><span class="sr-only">{{ activeRole.code === 'migration_manager' ? 'Search Migration Managers by name or email' : 'Search assignment candidates' }}</span><input v-model="memberQuery" type="search" autocomplete="off" :disabled="activeRole.code !== 'migration_manager' && !canEditActiveRole" :placeholder="activeRole.code === 'migration_manager' ? 'Search Migration Managers by name or email…' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Search Migration Managers…' : 'Search Project Team or directory by name or email…'" /></label>
                 <div v-if="filteredTeamMembers.length || availableDirectoryPeople.length" class="member-picker">
                   <label v-for="person in filteredTeamMembers" :key="person.id" class="member-option" :class="{ 'member-option--selected': activeAssignment.personIds.includes(person.id) }">
-                    <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :checked="activeAssignment.personIds.includes(person.id)" :disabled="isLocked(activeRole.code) || !canEditActiveRole" @change="togglePerson(person.id, $event.target.checked)" />
+                    <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :checked="activeAssignment.personIds.includes(person.id)" :disabled="!canEditActiveRole" @change="togglePerson(person.id, $event.target.checked)" />
                     <span class="avatar" :style="avatarStyle(person)">{{ initials(person.fullName) }}</span>
                     <span class="member-copy"><strong>{{ person.fullName }}</strong><small>{{ person.email }}<template v-if="person.organization"> · {{ person.organization }}</template><template v-if="person.location"> · {{ person.location }}</template></small></span>
                   </label>
                   <label v-for="person in availableDirectoryPeople" :key="`directory-${person.id}`" class="member-option">
-                    <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :disabled="!person.mail || roleTeamMembers.length >= 100 || isLocked(activeRole.code) || !canEditActiveRole" @change="assignDirectoryPerson(person)" />
+                    <input :type="activeRole.multiple ? 'checkbox' : 'radio'" :name="`stakeholder-${activeRole.code}`" :disabled="!person.mail || roleTeamMembers.length >= 100 || !canEditActiveRole" @change="assignDirectoryPerson(person)" />
                     <span class="avatar" :style="avatarStyle({ email: person.mail || '', id: String(person.id) })">{{ initials(person.displayName || person.mail) }}</span>
                     <span class="member-copy"><strong>{{ person.displayName || person.mail || 'Unknown person' }}</strong><small>{{ person.mail || 'No email address' }} · Directory</small></span>
                   </label>
@@ -268,14 +272,12 @@
             </template>
 
             <p v-if="error" class="directory-message directory-message--error" role="alert">{{ error }}</p>
-            <label class="field-label notes-field">Notes (optional)<textarea v-model="activeAssignment.notes" rows="3" placeholder="Add a note…" :disabled="isLocked(activeRole.code) || !canEditActiveRole" /></label>
-            <div class="drawer-note">{{ activeRole.code === 'migration_manager' ? 'The selected Migration Managers are saved only for this project.' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Migration Manager options come from the Migration Team table. The selected assignment is saved only for this project.' : 'Directory selections are added to the Project Team when saved. Locked stakeholders are used for approvals and notifications.' }}</div>
+            <label class="field-label notes-field">Notes (optional)<textarea v-model="activeAssignment.notes" rows="3" placeholder="Add a note…" :disabled="!canEditActiveRole" /></label>
+            <div class="drawer-note">{{ activeRole.code === 'migration_manager' ? 'The selected Migration Managers are saved only for this project.' : activeRole.source === 'migration_team' && managerCandidateScope === 'migration_team' ? 'Migration Manager options come from the Migration Team table. The selected assignment is saved only for this project.' : 'Directory selections are added to the Project Team when saved. Stakeholders are used for approvals and notifications after Complete Artefact.' }}</div>
           </div>
           <footer class="drawer-footer">
             <button class="button button--outline" type="button" :disabled="Boolean(busy)" @click="closeRole">Cancel</button>
-            <button v-if="isLocked(activeRole.code)" class="button button--outline" type="button" :disabled="!leaseCanEdit || Boolean(busy) || !registration.permissions?.edit || (pageLocked && (!activeRole.required || !canManagePageLock))" @click="unlockRole">Unlock</button>
-            <button class="button button--outline" type="button" :disabled="Boolean(busy) || isLocked(activeRole.code) || !canEditActiveRole" @click="saveDraft">Save draft</button>
-            <button v-if="!isLocked(activeRole.code)" class="button button--primary" type="button" :disabled="Boolean(busy) || !canEditActiveRole || !isRoleFilled(activeRole, activeAssignment)" @click="saveAndLock">Save and lock</button>
+            <button class="button button--primary" type="button" :disabled="Boolean(busy) || !canEditActiveRole" @click="saveDraft">{{ busy === 'save' ? 'Saving…' : 'Save draft' }}</button>
           </footer>
         </aside>
       </div>
@@ -302,6 +304,7 @@ import '@maersk-global/mds-components-core/mc-menu'
 import '@maersk-global/mds-components-core/mc-list'
 import '@maersk-global/mds-components-core/mc-list-item'
 import '@maersk-global/mds-components-core/mc-icon'
+import '@maersk-global/mds-components-core/mc-modal'
 
 const route = useRoute()
 const projectId = computed(() => String(route.params.id || ''))
@@ -315,6 +318,7 @@ const activeRole = ref(null)
 const roleDraft = ref(null)
 const managerCandidateScope = ref('migration_team')
 const auditExpanded = ref(false)
+const unlockConfirmOpen = ref(false)
 const memberQuery = ref('')
 const {
   results: roleDirectoryResults, searched: roleDirectorySearched,
@@ -332,16 +336,13 @@ const requiredRoles = computed(() => allRoles.value.filter((role) => role.requir
 const assignedRoleCount = computed(() => allRoles.value.filter(role => !isNotApplicable(role.code) && isRoleFilled(role)).length)
 const requiredCount = computed(() => requiredRoles.value.length)
 const filledCount = computed(() => requiredRoles.value.filter((role) => isRoleFilled(role)).length)
-const lockedRequiredCount = computed(() => requiredRoles.value.filter((role) => isRoleFilled(role) && isLocked(role.code)).length)
 const progressPercent = computed(() => requiredCount.value ? Math.round((filledCount.value / requiredCount.value) * 100) : 0)
 const unassignedCount = computed(() => requiredCount.value - filledCount.value)
-const unlockedCount = computed(() => filledCount.value - lockedRequiredCount.value)
 const pageLocked = computed(() => Boolean(registration.value?.pageLockedAt))
 const canEditPage = computed(() => leaseCanEdit.value && Boolean(registration.value?.permissions?.edit) && !pageLocked.value)
 const canManagePageLock = computed(() => Boolean(registration.value?.permissions?.assignAllRoles))
 const incompleteRoles = computed(() => allRoles.value.filter(role => !isRoleFilled(role)))
-const unlockedRoles = computed(() => allRoles.value.filter(role => isRoleFilled(role) && !isLocked(role.code)))
-const canLockPage = computed(() => allRoles.value.length > 0 && !incompleteRoles.value.length && !unlockedRoles.value.length)
+const canLockPage = computed(() => allRoles.value.length > 0 && !incompleteRoles.value.length)
 const mspRows = computed(() => registration.value?.assignments?.msp_focals?.mspRows || [])
 const directoryMatchEmails = computed(() => new Set(roleDirectoryResults.value.map((person) =>
   (person.mail || '').trim().toLowerCase()
@@ -366,7 +367,7 @@ const assignmentCandidates = computed(() =>
     : roleTeamMembers.value
 )
 const canSearchRoleDirectory = computed(() => activeRole.value?.source !== 'migration_team'
-  || (activeRole.value?.code === 'migration_manager' && canEditActiveRole.value && !isLocked('migration_manager'))
+  || (activeRole.value?.code === 'migration_manager' && canEditActiveRole.value)
   || (registration.value?.isSuperAdmin && managerCandidateScope.value === 'project_team'))
 const filteredTeamMembers = computed(() => {
   const query = memberQuery.value.trim().toLowerCase()
@@ -397,7 +398,7 @@ const availableDirectoryPeople = computed(() => {
 })
 const activeAssignment = computed(() => roleDraft.value || { personIds: [], mspRows: [], notes: '', notApplicable: false })
 const assignmentPermissions = computed(() => registration.value?.assignmentPermissions || {})
-const canEditActiveRole = computed(() => canEditPage.value && busy.value !== 'save_and_lock' && (
+const canEditActiveRole = computed(() => canEditPage.value && (
   activeRole.value?.assignmentRule || activeRole.value?.code === 'migration_manager'
     ? assignmentPermissions.value[activeRole.value.code] === true
     : true
@@ -411,7 +412,6 @@ useTopbarNotice(computed(() => {
   if (!registration.value || loading.value || pageLocked.value) return null
   const blockers = []
   if (incompleteRoles.value.length) blockers.push({ key: 'missing', message: `Assign each role or mark optional roles Not applicable: ${incompleteRoles.value.map(role => role.label).join(', ')}.` })
-  if (unlockedRoles.value.length) blockers.push({ key: 'unlocked', message: `Lock these roles: ${unlockedRoles.value.map(role => role.label).join(', ')}.` })
   if (!blockers.length) blockers.push({ key: 'page', message: 'An assigned Migration Manager or Super Admin can now select Complete Artefact.' })
   return blockers.length ? { heading: 'Stakeholder Registration needs attention', blockersHeading: 'Requirements for completion', blockers } : null
 }))
@@ -429,7 +429,7 @@ function assignmentFor(roleCode) {
 }
 
 function isLocked(roleCode) {
-  return Boolean(assignmentFor(roleCode).lockedAt)
+  return pageLocked.value && Boolean(assignmentFor(roleCode).lockedAt)
 }
 
 function isNotApplicable(roleCode) {
@@ -505,7 +505,7 @@ function switchManagerCandidateScope() {
 }
 
 function assignDirectoryPerson(person) {
-  if (!activeRole.value || !roleDraft.value || !person.mail || isLocked(activeRole.value.code) || !canEditActiveRole.value) return
+  if (!activeRole.value || !roleDraft.value || !person.mail || !canEditActiveRole.value) return
   const email = person.mail.trim().toLowerCase()
   let member = roleTeamMembers.value.find((item) => item.email.trim().toLowerCase() === email)
   if (!member) {
@@ -646,17 +646,16 @@ async function saveDraft() {
   }
 }
 
-async function runRoleAction(action, roleCode = '', changes = {}) {
+async function runPageAction(action) {
   if (!leaseCanEdit.value || busy.value) return
   busy.value = action
   error.value = ''
   success.value = ''
   try {
-    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, roleCode, revision: registration.value.revision, ...changes })
+    const { data } = await session.write('post', `/api/migration-dashboard/projects/${projectId.value}/stakeholder-registration/save/`, { action, revision: registration.value.revision })
     applyRegistration(data)
     if (activeRole.value) roleDraft.value = clone(assignmentFor(activeRole.value.code))
-    if (action === 'save_and_lock') pendingRoleMembers.value = []
-    success.value = action === 'unlock' ? 'Role unlocked and logged.' : action === 'lock_page' ? 'Artefact complete. Page locked.' : action === 'unlock_page' ? 'Page unlocked.' : 'Role locked and logged.'
+    success.value = action === 'lock_page' ? 'Artefact complete. The page and every role are locked.' : 'Page and every role unlocked.'
   } catch (caught) {
     error.value = caught?.response?.data?.error || caught?.response?.data?.detail || caught.message || 'Unable to update lock status.'
   } finally {
@@ -664,25 +663,28 @@ async function runRoleAction(action, roleCode = '', changes = {}) {
   }
 }
 
-function saveAndLock() {
-  const role = activeRole.value
-  if (!role || !roleDraft.value || !canEditActiveRole.value || isLocked(role.code) || !isRoleFilled(role, roleDraft.value)) return
-  const { notes, notApplicable, personIds, mspRows } = roleDraft.value
-  const assignment = role.code === 'msp_focals'
-    ? { notes, notApplicable, mspRows: mspRows.map(({ mspName, personIds }) => ({ mspName, personIds })) }
-    : { notes, notApplicable, personIds }
-  const selected = selectedRoleMemberIds()
-  const addedTeamMembers = pendingRoleMembers.value.filter((person) => selected.has(person.id))
-  return runRoleAction('save_and_lock', role.code, { assignment, addedTeamMembers })
-}
-
-function unlockRole() {
-  return runRoleAction('unlock', activeRole.value?.code)
-}
-
 function togglePageLock() {
-  if (!canManagePageLock.value || (!pageLocked.value && !canLockPage.value)) return
-  return runRoleAction(pageLocked.value ? 'unlock_page' : 'lock_page')
+  if (!canManagePageLock.value) return
+  if (pageLocked.value) {
+    unlockConfirmOpen.value = true
+    return
+  }
+  error.value = ''
+  success.value = ''
+  if (registrationDirty.value || activeRole.value) {
+    error.value = 'Save draft and close the role editor before completing this artefact.'
+    return
+  }
+  if (!canLockPage.value) {
+    error.value = `Fill every role before completing this artefact: ${incompleteRoles.value.map(role => role.label).join(', ')}. Optional roles can be marked Not applicable.`
+    return
+  }
+  return runPageAction('lock_page')
+}
+
+function confirmUnlock() {
+  unlockConfirmOpen.value = false
+  return runPageAction('unlock_page')
 }
 
 function exportRegistry() {
@@ -864,8 +866,8 @@ watch(projectId, () => {
 .close-button { background: transparent; border: 0; color: #647580; cursor: pointer; font-size: 23px; line-height: 1; }
 .drawer-content { flex: 1; overflow-y: auto; padding: 16px 22px 22px; }
 .role-description { color: var(--muted); font-size: 11px; line-height: 1.5; margin: 0 0 14px; }
-.locked-notice,.drawer-note { background: #eaf3ff; border-radius: 5px; color: #34556e; font-size: 10px; line-height: 1.45; margin: 10px 0; padding: 10px 11px; }
-.locked-notice { background: #fff4df; color: #845a16; }
+.unlock-confirm-copy { margin: 0; }
+.drawer-note { background: #eaf3ff; border-radius: 5px; color: #34556e; font-size: 10px; line-height: 1.45; margin: 10px 0; padding: 10px 11px; }
 .section-row { align-items: flex-start; gap: 10px; justify-content: space-between; margin: 15px 0 9px; }
 .section-row h3,.roster-heading { font-size: 12px; margin: 0; }
 .section-row p { color: var(--muted); font-size: 9px; margin: 3px 0 0; }

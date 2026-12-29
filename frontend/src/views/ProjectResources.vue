@@ -35,7 +35,11 @@
             </article>
           </div>
         </header>
-        <section v-if="tab === 'execution' && (canEdit || record.noCohortsRequired)" class="pa-panel pa-cohort-panel" aria-label="Cohort management">
+        <aside v-if="record.cohortMode === 'default'" class="pa-default-cohort" aria-label="Default cohort notice">
+          <strong>{{ record.defaultCohortName }} is active</strong>
+          <p>All resource positions start in this cohort, and Gantt uses it immediately. To split positions, use <b>Create Cohort</b> in Execution. Once the first custom cohort is saved, positions you did not select become unassigned.</p>
+        </aside>
+        <section v-if="tab === 'execution' && (canEdit || cohorts.length)" class="pa-panel pa-cohort-panel" aria-label="Cohort management">
           <div class="pa-section-heading">
             <div>
               <p class="pa-eyebrow">Execution grouping</p>
@@ -48,31 +52,26 @@
                     <p>Cohorts group resource positions that belong to the same hiring or onboarding group. Positions stay as separate resource rows.</p>
                     <strong>How to create one</strong>
                     <ol>
-                      <li>Select <b>Create Cohort</b> and enter a cohort name. The cohort appears in Gantt after its Execution milestone is marked complete.</li>
+                      <li>Select <b>Create Cohort</b> and enter a cohort name. The cohort appears in Gantt as soon as it is saved.</li>
                       <li>Tick one or more unassigned positions in the Execution table.</li>
                       <li>Select <b>Create Cohort</b> again. The cohort is saved to this project automatically.</li>
                     </ol>
                     <strong>Manage cohorts</strong>
-                    <p>Each position can belong to one cohort. Select <b>Complete Milestone</b> in Execution for each cohort separately, then refresh Gantt to see its rows. If the project does not use cohorts, select <b>No cohorts required</b> before confirming Resources to plan each milestone once.</p>
+                    <p>Each position can belong to one cohort. Keep at least one cohort before confirming Resources. <b>Complete Milestone</b> still records the Actual date for the selected cohort, but is not required for Gantt planning.</p>
                   </span>
                 </span>
               </div>
             </div>
-            <mc-button v-if="canEdit" class="pa-cohort-start" type="button" appearance="primary" icon="plus" label="Create Cohort" :disabled="cohortMode || !!busy || record.noCohortsRequired" @click="startCohortCreation" />
+            <mc-button v-if="canEdit" class="pa-cohort-start" type="button" appearance="primary" icon="plus" label="Create Cohort" :disabled="cohortMode || !!busy" @click="startCohortCreation" />
           </div>
-          <label class="pa-note">
-            <input v-model="record.noCohortsRequired" type="checkbox" :disabled="!canEdit || cohortMode || !!busy || !!cohorts.length" />
-            No cohorts required
-          </label>
-          <p v-if="record.noCohortsRequired" class="pa-note">After Resources is confirmed, Gantt milestones are planned once for the project without cohort rows.</p>
-          <div v-if="cohorts.length" class="pa-cohort-list">
+          <div v-if="cohorts.length && !replacingDefaultCohort" class="pa-cohort-list">
             <div v-for="(cohort, index) in cohorts" :key="cohort.name" class="pa-cohort-chip" :style="{ '--cohort-accent': cohortColor(index) }">
               <span><strong>{{ cohort.name }}</strong><small>{{ cohort.rows.length }} position{{ cohort.rows.length === 1 ? '' : 's' }}</small></span>
-              <button type="button" :disabled="!!busy" :aria-label="`Rename ${cohort.name}`" @click="openRenameDialog(cohort.name)">Rename</button>
-              <button type="button" :disabled="!!busy" :aria-label="`Delete ${cohort.name}`" @click="deleteCohort(cohort)">Delete</button>
+              <button v-if="canEdit && record.cohortMode === 'custom'" type="button" :disabled="cohortMode || !!busy" :aria-label="`Rename ${cohort.name}`" @click="openRenameDialog(cohort.name)">Rename</button>
+              <button v-if="canEdit && record.cohortMode === 'custom'" type="button" :disabled="cohortMode || !!busy" :aria-label="`Delete ${cohort.name}`" @click="deleteCohort(cohort)">Delete</button>
             </div>
           </div>
-          <p v-if="!record.noCohortsRequired" class="pa-note">{{ assignedRowCount }} / {{ record.rows.length }} positions assigned · {{ unassignedRows.length }} not yet in a cohort</p>
+          <p class="pa-note">{{ replacingDefaultCohort ? cohortSelection.length : assignedRowCount }} / {{ record.rows.length }} positions assigned · {{ replacingDefaultCohort ? record.rows.length - cohortSelection.length : unassignedRows.length }} not yet in a cohort</p>
           <div v-if="cohortMode" class="pa-cohort-builder">
             <label>Cohort name<input v-model="cohortDraftName" maxlength="120" aria-label="Cohort name" /></label>
             <span>Select resource positions in the Execution table below.</span>
@@ -152,7 +151,7 @@
                 </tr>
                 <template v-if="!group.collapsed">
                   <tr v-for="row in group.rows" :key="row.id">
-              <td class="pa-column--select"><input type="checkbox" :checked="cohortMode ? cohortSelection.includes(row.id) : selected.includes(row.id)" :disabled="cohortMode && Boolean(String(row.cohort || '').trim())" :aria-label="`Select position ${row.gscPid || row.id}`" @change="toggleRowSelection(row, $event.target.checked)" /></td>
+              <td class="pa-column--select"><input type="checkbox" :checked="cohortMode ? cohortSelection.includes(row.id) : selected.includes(row.id)" :disabled="cohortMode && !cohortPositionAvailable(row)" :aria-label="`Select position ${row.gscPid || row.id}`" @change="toggleRowSelection(row, $event.target.checked)" /></td>
               <td v-for="column in columns" :key="column.key" :class="`pa-column--${column.key}`">
                 <template v-if="column.key === 'hiringStatus' && tab === 'execution'">
                   <select v-if="activeHiringStatusId === row.id" v-model="row.hiringStatus" aria-label="Hiring Status" @change="activeHiringStatusId = ''" @blur="activeHiringStatusId = ''">
@@ -169,6 +168,7 @@
                 <mc-select v-else-if="column.options && cellEditable(row, column.key)" :key="column.key === 'hiringType' ? `hiring-type-${row.id}-${row.hiringType}-${hiringTypeSelectRevision}` : `${column.key}-${row.id}`" :class="{ 'pa-compact-select': ['site', 'hiringType', 'language'].includes(column.key), 'pa-job-level-select': column.key === 'jobLevel', 'pa-status-select': column.key === 'hiringStatus' }" :label="column.label" hiddenlabel fit="small" width="full-width" :listsearch="column.key !== 'hiringType'" optionsheight="260px" :value.prop="row[column.key]" :aria-label="column.label" @optionselected="selectCellOption(row, column.key, $event)">
                   <mc-option :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" value="">Select</mc-option><mc-option v-for="option in (column.key === 'hiringType' ? hiringTypeOptionsForRow(row) : column.options)" :key="option" :class="{ 'pa-status-option': column.key === 'hiringStatus', 'pa-job-level-option': column.key === 'jobLevel' }" :value="option" :disabled="column.key === 'jobLevel' && option === 'JL4' && !jl4Available">{{ option }}</mc-option><mc-option v-if="column.key === 'site'" class="gsc-apply-option" :value="GSC_SITE_REQUEST_OPTION" divider>Apply new</mc-option>
                 </mc-select>
+                <span v-else-if="column.key === 'cohort' && replacingDefaultCohort">{{ cohortSelection.includes(row.id) ? (cohortDraftName.trim() || 'New cohort') : 'Unassigned' }}</span>
                 <span v-else-if="column.key === 'plannedDoj'" title="Read-only: Gantt › Plan › Resources / FTE › HR/TAA: Resources mobilization › Planned End">{{ formatResourceDate(row.plannedDoj) || '—' }}</span>
                 <input v-else-if="cellEditable(row, column.key) && column.date"
                   :value="formatResourceDate(row[column.key])"
@@ -263,7 +263,7 @@
           <p>The {{ cohortDialog.label }} fields of this cohort will be locked, and today's date will be recorded as the Actual of the Gantt milestone <b>{{ cohortDialog.label === 'Execution' ? 'Execution hiring details provided & Requisition created' : 'HR/TAA: Resources mobilization' }}</b> for this cohort.</p>
         </template>
         <template v-else-if="cohortDialog">
-          <p>Reopen <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>? Its fields become editable again and the Gantt Actual is cleared. <template v-if="cohortDialog.tab === 'execution'">Its Gantt rows are hidden until Execution is completed again.</template></p>
+          <p>Reopen <strong>{{ cohortDialog.label }}</strong> for <strong>{{ cohortDialog.cohort }}</strong>? Its fields become editable again and the Gantt Actual is cleared. The Gantt planning rows remain available.</p>
           <label class="unlock-dialog__field">
             <span>Reason for reopening <span aria-hidden="true">*</span></span>
             <textarea v-model="cohortDialogReason" rows="4" maxlength="2000" required :disabled="!!busy" />
@@ -276,8 +276,9 @@
         </div>
       </mc-dialog>
       <mc-dialog :open="createCohortDialogOpen" heading="Create Cohort" dimension="small" showclosebutton @closing="closeCreateCohortDialog">
-        <p>There are currently <strong>{{ cohorts.length }}</strong> Resource cohort{{ cohorts.length === 1 ? '' : 's' }}. Creating this cohort will bring the total to <strong>{{ cohorts.length + 1 }}</strong>.</p>
-        <p>Once you select Complete Milestone in Execution for this cohort, Gantt shows a row for it under each cohort-tracked milestone.</p>
+        <p v-if="record?.cohortMode === 'default'">Your first custom cohort replaces {{ record.defaultCohortName }}. Positions not selected will become unassigned. The new Gantt rows keep the default owners and notes but start without dates.</p>
+        <p v-else>There are currently <strong>{{ cohorts.length }}</strong> Resource cohort{{ cohorts.length === 1 ? '' : 's' }}. Creating this cohort will bring the total to <strong>{{ cohorts.length + 1 }}</strong>.</p>
+        <p>Gantt shows the new cohort as soon as it is saved, before Execution is completed.</p>
         <p>After continuing, enter a cohort name, select positions in the Execution table, then select <b>Create Cohort</b>.</p>
         <div class="unlock-dialog__actions gsc-request-dialog__actions">
           <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" @click="closeCreateCohortDialog" />
@@ -293,7 +294,7 @@
         </div>
       </mc-dialog>
       <mc-dialog :open="renameDialogOpen" heading="Rename Cohort" dimension="small" showclosebutton @closing="closeRenameDialog">
-        <p>The old cohort name will no longer appear in Gantt. Complete Execution for the renamed cohort to show it in Gantt.</p>
+        <p>Gantt will use the new cohort name as soon as you save.</p>
         <label class="unlock-dialog__field">
           <span>New cohort name <span aria-hidden="true">*</span></span>
           <input v-model="renameDraftName" type="text" maxlength="120" required :disabled="!canEdit" @keydown.enter.prevent="submitRenameCohort" />
@@ -439,19 +440,8 @@ const gscSiteRequestOptions = computed(() => {
 const canEdit = computed(() => editable.value && Boolean(record.value?.permissions?.edit))
 const canEditArea = computed(() => editable.value && Boolean(record.value?.permissions?.area))
 async function save(action = 'save', extra = {}) {
-  const saved = await saveArtefact(action, {
-    ...(record.value?.permissions?.edit ? { noCohortsRequired: record.value.noCohortsRequired } : {}),
-    ...extra,
-  })
-  if (saved) {
-    generatedRowsPending.value = 0
-    if (action === 'submit') {
-      const ganttMessage = record.value.noCohortsRequired
-        ? 'Gantt milestones can now be planned once at project level.'
-        : 'Only cohorts marked complete in Execution appear in Gantt.'
-      success.value = `${success.value} ${ganttMessage}`
-    }
-  }
+  const saved = await saveArtefact(action, extra)
+  if (saved) generatedRowsPending.value = 0
   return saved
 }
 const sites = computed(() => [...new Set([...(record.value?.sites || []), ...(record.value?.rows || []).map(row => row.site)].filter(Boolean))])
@@ -576,7 +566,11 @@ const cohorts = computed(() => {
 })
 const unassignedRows = computed(() => resourceRows.value.filter(row => !String(row.cohort || '').trim()))
 const assignedRowCount = computed(() => resourceRows.value.length - unassignedRows.value.length)
-const cohortSelectableRows = computed(() => visibleRows.value.filter(row => !String(row.cohort || '').trim()))
+const replacingDefaultCohort = computed(() => cohortMode.value && record.value?.cohortMode === 'default')
+function cohortPositionAvailable(row) {
+  return replacingDefaultCohort.value || !String(row.cohort || '').trim()
+}
+const cohortSelectableRows = computed(() => visibleRows.value.filter(cohortPositionAvailable))
 // GSC PIDs as last saved; unchanged pre-rule PIDs are accepted by the server.
 const savedGscPids = ref(new Map())
 watch(() => (dirty.value ? null : record.value?.rows), rows => {
@@ -590,6 +584,7 @@ const cohortBlockers = computed(() => {
   const blockers = []
   const name = cohortDraftName.value.trim()
   if (!name) blockers.push('Enter a cohort name.')
+  else if (isReservedCohortName(name)) blockers.push('Default Cohort is reserved for automatic grouping.')
   else if (cohorts.value.some(cohort => cohort.name.toLocaleLowerCase() === name.toLocaleLowerCase())) blockers.push(`A cohort named "${name}" already exists.`)
   if (!cohortSelection.value.length) blockers.push('Select at least one unassigned position in the Execution table.')
   if (invalidGscPidRows.value.length) {
@@ -637,6 +632,9 @@ const submitBlockers = computed(() => {
   }
   if (busy.value) blockers.push({ key: 'busy', message: 'Wait for the current save to finish.' })
   if (cohortMode.value) blockers.push({ key: 'cohort', message: 'Finish or cancel Cohort creation before confirming.' })
+  if (current.cohortMode === 'custom' && !cohorts.value.length) {
+    blockers.push({ key: 'cohort-required', message: 'Assign positions to at least one cohort before confirming Resources.' })
+  }
 
   if (!current.source.ready) {
     blockers.push({
@@ -902,6 +900,7 @@ function newRow() {
   ].map(column => [column.key, '']).concat([
     ['id', crypto.randomUUID()], ['site', record.value.sites.length === 1 ? record.value.sites[0] : ''],
     ['language', 'English'], ['hiringStatus', 'Pending'],
+    ['cohort', record.value.cohortMode === 'default' ? record.value.defaultCohortName : ''],
     ['region', record.value.region], ['area', record.value.areas.length === 1 ? record.value.areas[0] : ''],
     ['country', record.value.countries.length === 1 ? record.value.countries[0] : ''],
     ['areaLockedAt', ''], ['areaLockedBy', ''],
@@ -962,7 +961,7 @@ function selectVisibleRows(checked) {
 }
 function toggleRowSelection(row, checked) {
   if (cohortMode.value) {
-    if (String(row.cohort || '').trim()) return
+    if (!cohortPositionAvailable(row)) return
     const ids = new Set(cohortSelection.value)
     checked ? ids.add(row.id) : ids.delete(row.id)
     cohortSelection.value = [...ids]
@@ -978,6 +977,9 @@ function nextCohortName() {
   while (names.has(`cohort ${suffix}`)) suffix += 1
   return `Cohort ${suffix}`
 }
+function isReservedCohortName(name) {
+  return name.toLowerCase() === record.value?.defaultCohortName?.toLowerCase()
+}
 function startCohortCreation() {
   if (!canEdit.value) return
   success.value = ''
@@ -985,7 +987,11 @@ function startCohortCreation() {
     error.value = 'Add resource positions before creating a cohort.'
     return
   }
-  if (!unassignedRows.value.length) {
+  if (record.value.cohortMode === 'default' && rowCohortCompleted({ cohort: record.value.defaultCohortName })) {
+    error.value = 'Reopen the completed Default Cohort tabs before replacing it with custom cohorts.'
+    return
+  }
+  if (record.value.cohortMode !== 'default' && !unassignedRows.value.length) {
     error.value = 'All positions are already in a cohort. Delete a cohort or add positions before creating another.'
     return
   }
@@ -997,7 +1003,7 @@ function closeCreateCohortDialog() {
 }
 function confirmCohortCreation() {
   createCohortDialogOpen.value = false
-  if (!canEdit.value || !unassignedRows.value.length) return
+  if (!canEdit.value || (record.value.cohortMode !== 'default' && !unassignedRows.value.length)) return
   tab.value = 'execution'
   selected.value = []
   cohortSelection.value = []
@@ -1044,20 +1050,21 @@ async function createCohort() {
     return
   }
   const selectedIds = new Set(cohortSelection.value)
-  const rows = resourceRows.value.filter(row => selectedIds.has(row.id) && !String(row.cohort || '').trim())
+  const rows = resourceRows.value.filter(row => selectedIds.has(row.id) && cohortPositionAvailable(row))
   if (!rows.length || rows.length !== selectedIds.size) {
     error.value = 'Select one or more positions that are not already in a cohort.'
     return
   }
   error.value = ''
   success.value = ''
-  rows.forEach(row => { row.cohort = name })
+  const changes = (replacingDefaultCohort.value ? resourceRows.value : rows).map(row => [row, row.cohort])
+  changes.forEach(([row]) => { row.cohort = selectedIds.has(row.id) ? name : '' })
   if (!await save()) {
-    rows.forEach(row => { row.cohort = '' })
+    changes.forEach(([row, previous]) => { row.cohort = previous })
     return
   }
   cancelCohortCreation()
-  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. Complete its Execution milestone to show it in Gantt.`
+  success.value = `${name} created with ${rows.length} position${rows.length === 1 ? '' : 's'}. Gantt will show the new cohort when opened or refreshed.`
 }
 function openRenameDialog(cohortName) {
   renameSource.value = cohortName
@@ -1077,6 +1084,10 @@ async function submitRenameCohort() {
   const nextName = renameDraftName.value.trim()
   if (!nextName) {
     renameError.value = 'Enter a cohort name.'
+    return
+  }
+  if (isReservedCohortName(nextName)) {
+    renameError.value = 'Default Cohort is reserved for automatic grouping.'
     return
   }
   if (cohorts.value.some(cohort => cohort.name !== cohortName && cohort.name.toLocaleLowerCase() === nextName.toLocaleLowerCase())) {
@@ -1405,6 +1416,8 @@ async function importData(event) {
 </script>
 
 <style scoped>
+.pa-default-cohort { background: #e8f5fc; border: 1px solid #8cc9e7; border-left: 5px solid #0073ab; border-radius: 8px; color: #164b69; padding: 14px 18px; }
+.pa-default-cohort p { margin: 4px 0 0; }
 .pa-execution-guidance { margin: 14px 0 18px; }
 .pa-execution-guidance__note { align-items: flex-start; background: #eef7fc; border: 1px solid #dcecf4; border-left: 3px solid #0781a8; border-radius: 8px; display: flex; gap: 10px; line-height: 1.55; padding: 12px 14px; }
 .pa-execution-guidance__note strong { color: #164b69; flex: 0 0 auto; font-size: 12px; }

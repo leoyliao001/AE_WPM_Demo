@@ -106,7 +106,7 @@ class SuperAdminAccessTests(PageEditTestMixin, TestCase):
                 )
                 self.assertEqual(response.status_code, 403, response.data)
 
-    def test_super_admin_can_assign_stakeholders_but_cannot_edit_locked_roles(self):
+    def test_super_admin_can_assign_stakeholders_but_cannot_complete_incomplete_page(self):
         url = f"{self.base}stakeholder-registration/save/"
         payload = {
             "action": "save",
@@ -119,15 +119,9 @@ class SuperAdminAccessTests(PageEditTestMixin, TestCase):
         response = self.edit_post(url, payload, page="stakeholder-registration")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(all(response.data["assignmentPermissions"].values()))
-        response = self.edit_post(url, {"action": "lock", "roleCode": "project_sponsor"}, page="stakeholder-registration")
-        self.assertEqual(response.status_code, 200, response.data)
-        payload["assignments"]["project_sponsor"]["personIds"] = []
-        response = self.edit_post(url, payload, page="stakeholder-registration")
-        self.assertEqual(response.status_code, 409, response.data)
-        response = self.edit_post(url, {"action": "unlock", "roleCode": "project_sponsor"}, page="stakeholder-registration")
-        self.assertEqual(response.status_code, 200, response.data)
-        response = self.edit_post(url, payload, page="stakeholder-registration")
-        self.assertEqual(response.status_code, 200, response.data)
+        response = self.edit_post(url, {"action": "lock_page"}, page="stakeholder-registration")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("Area POC (Migration Owner)", response.data["blockers"])
 
     def test_non_super_admin_still_needs_designated_stakeholder_assigner(self):
         ProjectAttributesAccess.objects.create(email="maintainer@example.com", stakeholder_registration=True)

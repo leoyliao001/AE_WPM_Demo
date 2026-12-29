@@ -568,15 +568,16 @@ const savedItems = ref({})
 const cohortNames = ref([])
 
 useTopbarNotice(computed(() => {
-  if (loading.value || loadError.value || !['pending', 'partial'].includes(ganttCohortMode.value)) return null
+  if (loading.value || loadError.value || !['pending', 'default'].includes(ganttCohortMode.value)) return null
+  const usingDefault = ganttCohortMode.value === 'default'
   return {
-    heading: 'Gantt needs attention',
-    blockersHeading: ganttCohortMode.value === 'partial'
-      ? 'Some cohorts are not confirmed in Resources'
-      : 'Cohorts are not confirmed in Resources',
+    heading: usingDefault ? 'Gantt cohort planning' : 'Gantt needs attention',
+    blockersHeading: usingDefault ? 'Using the default cohort' : 'No custom cohorts saved',
     blockers: [{
       key: 'resources-cohorts',
-      message: 'In Resources → Execution, select Complete Milestone for each cohort, then refresh Gantt. Only completed cohorts appear here. You can still edit the milestones shown. If the project does not use cohorts, select No cohorts required and confirm Resources.',
+      message: usingDefault
+        ? 'Plan the default cohort here, or create custom cohorts in Resources → Execution. New rows keep default owners and notes, but their dates start blank.'
+        : 'Create a cohort and assign positions in Resources → Execution, then refresh Gantt. Project-level milestones are still available.',
       to: `/migration-dashboard/${route.params.id}/resources?from=toll-gates&project=${route.params.id}`,
       linkLabel: 'Open Resources',
     }],

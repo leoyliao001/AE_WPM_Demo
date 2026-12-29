@@ -54,7 +54,7 @@ def project_gantt_context(project):
     states = _phase_tracker_states(project, plan)
     resources_ready = states.get("phase-resources", {}).get("status") == "secured"
     mode, names = _gantt_cohort_configuration(project, resources_ready)
-    tree = build_milestone_tree(project, plan, states, [""] if mode == "project" else names)
+    tree = build_milestone_tree(project, plan, states, names)
     return states, mode, tree
 
 
