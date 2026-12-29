@@ -74,9 +74,11 @@ Apply migration `0056_opportunity_assessment_scope` before deploying the new pag
 
 Save Draft and Reload use the authenticated project `opportunity-assessment/task-scope/` API, not browser local storage. The intake requestor, assigned Migration Managers and Super Admins can open the assessment. Only the requestor and Super Admins can edit and save drafts; only assigned Migration Managers and Super Admins can complete the page or unlock it with a reason. The lock notice shows the saved Migration Manager email addresses used for this permission. Stale revisions are rejected instead of silently overwriting another edit. CSV import/export uses the supplied template format and locks uploads to the project's migration request ID.
 
-Download template and Export include every row in the active scoping method,
+Reload, Save Draft, and Complete Artefacts (or Unlock for a locked assessment)
+are in the top toolbar alongside Edit. Download template, Bulk upload, and
+Export are shown only during an active edit session on an unlocked assessment
+that the user can edit. Download template and Export include every row in the active scoping method,
 including all catalogue country groups, regardless of filters or selections.
-Both downloads remain available while locked, but uploading and editing do not.
 CSV files include scope row IDs and catalogue references to distinguish
 otherwise identical catalogue entries; keep these identifiers and the hierarchy
 columns unchanged when editing existing rows. Older files without identifiers
@@ -558,9 +560,13 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
 
 ### BAU Controls
 
-- Each migration project has one BAU Control Agreement. Project teams can save a
-  draft; confirming requires both Area and GSC acceptance and marks the Monitor &
-  Control phase item complete.
+- Each migration project has one BAU Control Agreement. Project teams use **Save
+  Draft** (no required fields) and **Complete Artefact**, which requires every
+  field except the escalation note plus Area and GSC acceptance, then locks the
+  page and completes Decisions & Agreements on the Gantt and Toll Gates.
+  **Unlock** requires a reason, returns the agreement to draft and is recorded
+  in the agreement audit log. Saving a completed agreement is rejected until it
+  is unlocked.
 - Users with the `bau_control_agreement` table permission can create, edit, and
   delete agreements in `/bau-controls-database`, linked from `/project-attributes`.
 - Run backend migrations before opening the project form or maintenance page.
@@ -1071,8 +1077,8 @@ or backfilled; untouched historical approvals and saved snapshots stay intact.
   reminders for shared artefacts. Knowledge Transfer shows edit-permission and
   local-draft guidance; Baseline & KPIs highlights missing sources and relevant
   edit-session restrictions; Lessons Learnt shows required details or an
-  existing submission; BAU Controls shows acceptance requirements or the effect
-  of editing a confirmed agreement. Edit-session controls, draft-import actions,
+  existing submission; BAU Controls lists the fields and acceptances still needed
+  before Complete Artefact. Edit-session controls, draft-import actions,
   field validation and operation results remain on their respective pages.
 - Toll Gates links **Resources** to `/migration-dashboard/:id/resources` and
   **Access & Enablement Requirements** to `/migration-dashboard/:id/access-enablement`.

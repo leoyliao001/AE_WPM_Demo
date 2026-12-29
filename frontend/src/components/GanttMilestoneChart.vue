@@ -1,5 +1,7 @@
 <template>
   <div class="mgantt" role="region" aria-label="Project milestone Gantt">
+    <section class="mgantt-overview">
+    <slot name="header" />
     <div class="mgantt-stats" aria-live="polite">
       <div class="mgantt-stat">
         <span>Total Milestones</span>
@@ -14,6 +16,8 @@
         <strong>{{ stats.completed }}</strong>
       </div>
     </div>
+
+    <slot name="filters" />
 
     <div class="mgantt-nav" role="group" aria-label="Stage quick navigation">
       <button
@@ -49,6 +53,7 @@
         </span>
       </button>
     </div>
+    </section>
 
     <div class="mgantt-toolbar">
       <div class="mgantt-legend">
@@ -549,6 +554,18 @@ const selectStage = async (stageId) => {
   gap: 14px;
   color: var(--ink);
   font-family: 'Maersk Text', 'Segoe UI', sans-serif;
+}
+
+.mgantt-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-bottom: 8px;
+  padding: 18px 14px 18px;
+  border: 1px solid #d8e1e8;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .mgantt-stats {

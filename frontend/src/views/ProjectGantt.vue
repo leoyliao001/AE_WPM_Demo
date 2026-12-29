@@ -8,6 +8,36 @@
     back-link-to-topbar
     full-width
   >
+    <template #header-extra>
+      <div v-if="!loadError" class="gantt-header-actions compact-actions">
+        <ProjectEditSessionBar :session="session" inline />
+        <mc-button
+          appearance="neutral"
+          variant="outlined"
+          fit="small"
+          :label="refreshing ? 'Refreshing…' : 'Refresh status'"
+          icon="mi-arrow-clockwise"
+          :disabled="saving || loading || refreshing"
+          @click="refreshPhaseStatus"
+        />
+        <mc-button
+          appearance="neutral"
+          variant="outlined"
+          fit="small"
+          label="Discard changes"
+          :disabled="saving || loading || !editMode || !isDirty"
+          @click="discardChanges"
+        />
+        <mc-button
+          appearance="primary"
+          variant="filled"
+          fit="small"
+          label="Save"
+          :disabled="saving || loading || !editMode"
+          @click="saveGantt"
+        />
+      </div>
+    </template>
     <mc-notification
       v-if="loadError"
       appearance="error"
@@ -37,72 +67,7 @@
       </mc-tab-bar>
       <GanttRulesGuide v-if="activeTab === 'rules'" />
       <div v-show="activeTab === 'gantt'">
-      <div v-if="cohortNames.length" class="gantt-phase-filter">
-        <mc-multi-select
-          id="gantt-project-phase"
-          label="Project Phase"
-          :value.prop="selectedCohortValues"
-          listsearch
-          fit="medium"
-          width="full-width"
-          optionsheight="320px"
-          placeholder="Select one or more cohorts"
-          @optionselected="selectCohorts"
-        >
-          <mc-option v-for="cohort in cohortNames" :key="cohort" :value="cohort">
-            {{ cohort }}
-          </mc-option>
-        </mc-multi-select>
-        <span class="gantt-phase-filter__count" aria-live="polite">
-          {{ selectedCohortValues.length }} of {{ cohortNames.length }} cohorts selected
-        </span>
-      </div>
       <section class="gantt-panel">
-        <div class="panel-head">
-          <div>
-            <h2>Milestones by Stage</h2>
-            <p>
-              {{
-                !editMode
-                  ? 'View mode — start an edit session to set Plan dates and Responsible Owners.'
-                  : isDirty
-                    ? 'Unsaved changes — first Plan save is free; later Plan updates need a comment on Save.'
-                    : savedAt
-                      ? `Saved plan · last update ${savedAtLabel}`
-                      : 'Click a milestone or its Planned bar for details. In Edit mode, drag a Planned bar to shift it by whole weeks, or drag its edges to change the start / end week.'
-              }}
-            </p>
-          </div>
-          <div class="panel-actions compact-actions">
-            <ProjectEditSessionBar :session="session" inline />
-            <mc-button
-              appearance="neutral"
-              variant="outlined"
-              fit="small"
-              :label="refreshing ? 'Refreshing…' : 'Refresh status'"
-              icon="mi-arrow-clockwise"
-              :disabled="saving || loading || refreshing"
-              @click="refreshPhaseStatus"
-            />
-            <mc-button
-              appearance="neutral"
-              variant="outlined"
-              fit="small"
-              label="Discard changes"
-              :disabled="saving || loading || !editMode || !isDirty"
-              @click="discardChanges"
-            />
-            <mc-button
-              appearance="primary"
-              variant="filled"
-              fit="small"
-              label="Save"
-              :disabled="saving || loading || !editMode"
-              @click="saveGantt"
-            />
-          </div>
-        </div>
-
         <GanttMilestoneChart
           v-if="!loading"
           :stages="displayStages"
@@ -113,7 +78,48 @@
           @open-item="openDrawer"
           @move-plan="onMovePlan"
           @view-comments="onViewComments"
-        />
+        >
+          <template #header>
+            <div class="panel-head">
+              <h2>Milestones by Stage</h2>
+              <p>
+                {{
+                  !editMode
+                    ? 'View mode — start an edit session to set Plan dates and Responsible Owners.'
+                    : isDirty
+                      ? 'Unsaved changes — first Plan save is free; later Plan updates need a comment on Save.'
+                      : savedAt
+                        ? `Saved plan · last update ${savedAtLabel}`
+                        : 'Click a milestone or its Planned bar for details. In Edit mode, drag a Planned bar to shift it by whole weeks, or drag its edges to change the start / end week.'
+                }}
+              </p>
+            </div>
+          </template>
+          <template #filters>
+            <div v-if="cohortNames.length" class="gantt-phase-filter">
+              <span class="gantt-phase-filter__label" aria-hidden="true">Project Phase</span>
+              <mc-multi-select
+                id="gantt-project-phase"
+                label="Project Phase"
+                hiddenlabel
+                :value.prop="selectedCohortValues"
+                listsearch
+                fit="medium"
+                width="full-width"
+                optionsheight="320px"
+                placeholder="Select one or more cohorts"
+                @optionselected="selectCohorts"
+              >
+                <mc-option v-for="cohort in cohortNames" :key="cohort" :value="cohort">
+                  {{ cohort }}
+                </mc-option>
+              </mc-multi-select>
+              <span class="gantt-phase-filter__count" aria-live="polite">
+                {{ selectedCohortValues.length }} of {{ cohortNames.length }} cohorts selected
+              </span>
+            </div>
+          </template>
+        </GanttMilestoneChart>
 
         <aside class="gantt-notes">
           <h3>How milestones complete</h3>
@@ -1195,12 +1201,40 @@ watch(() => route.params.id, loadAll)
   padding-top: 14px;
 }
 
+.gantt-page-shell :deep(.page-header) {
+  position: relative;
+}
+
+.gantt-page-shell :deep(.header-main) {
+  margin-bottom: 8px;
+  padding-right: 520px;
+}
+
+.gantt-page-shell :deep(.page-main) {
+  gap: 16px;
+}
+
+.gantt-header-actions {
+  justify-content: flex-end;
+  position: absolute;
+  right: 0;
+  top: 18px;
+}
+
 .gantt-phase-filter {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 14px;
+}
+
+.gantt-phase-filter__label {
+  color: #0f172a;
+  font-size: 1rem;
+  min-width: 88px;
+}
+
+.gantt-phase-filter mc-multi-select {
   width: min(390px, 100%);
-  margin-bottom: 12px;
 }
 
 .gantt-phase-filter__count {
@@ -1215,11 +1249,7 @@ watch(() => route.params.id, loadAll)
 }
 
 .panel-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 4px 2px 2px;
+  padding: 0 2px;
 }
 
 .panel-head h2 {
@@ -1280,7 +1310,11 @@ watch(() => route.params.id, loadAll)
 
 .gantt-tabs {
   display: block;
-  margin: 4px 0 16px;
+  margin: 0;
+}
+
+.gantt-tabs__panel {
+  display: none;
 }
 
 .result-dialog {

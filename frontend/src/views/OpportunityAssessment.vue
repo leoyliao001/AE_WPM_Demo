@@ -1,13 +1,27 @@
 <template>
   <section class="oa-page">
-    <div v-if="documentSource" class="oa-session-row"><ProjectEditSessionBar :session="session" inline /></div>
     <div v-if="loading || saving" class="oa-status" role="status">{{ saving ? 'Saving assessment…' : 'Loading opportunity assessment…' }}</div>
     <div v-if="lockFeedback" class="oa-error" role="alert">{{ lockFeedback }}</div>
     <div v-if="error" class="oa-error" role="alert">
       <p>{{ error }}</p>
       <button type="button" @click="loadAssessment().catch(() => {})">Retry</button>
     </div>
-    <iframe v-if="documentSource" ref="scopeFrame" :key="frameKey" :srcdoc="documentSource" title="Opportunity Assessment task-level scoping" class="oa-frame" @load="syncFrameSession" />
+    <div v-if="documentSource" class="oa-frame-wrap">
+    <iframe ref="scopeFrame" :key="frameKey" :srcdoc="documentSource" :inert="loading" title="Opportunity Assessment task-level scoping" class="oa-frame" @load="onFrameLoad" />
+    <header ref="actionRow" class="oa-session-row compact-actions" :style="actionRowStyle" aria-label="Opportunity Assessment actions">
+      <span v-if="dirty" class="oa-unsaved" role="status">Unsaved changes</span>
+      <ProjectEditSessionBar :session="session" inline />
+      <template v-if="canUseCsvActions">
+        <mc-button appearance="neutral" variant="outlined" fit="small" icon="arrow-down" label="Download template" @click="triggerFrameAction('tplBtn')" />
+        <mc-button appearance="neutral" variant="outlined" fit="small" icon="arrow-up" label="Bulk upload" @click="triggerFrameAction('upBtn')" />
+        <mc-button appearance="neutral" variant="outlined" fit="small" icon="arrow-down" label="Export" @click="triggerFrameAction('expBtn')" />
+      </template>
+      <mc-button appearance="neutral" variant="outlined" fit="small" icon="arrow-clockwise" label="Reload" :disabled="loading || saving" @click="reloadAssessment" />
+      <mc-button v-if="!assessmentLocked" appearance="neutral" variant="outlined" fit="small" label="Save Draft" :disabled="!canSaveDraft" @click="saveDraft" />
+      <mc-button v-if="assessmentLocked && assessmentLockPermissions.unlock" appearance="neutral" variant="outlined" fit="small" icon="lock-unlocked" label="Unlock" :disabled="!leaseCanEdit || loading || saving" @click="openUnlockReason" />
+      <mc-button v-else-if="!assessmentLocked && assessmentLockPermissions.lock" appearance="primary" fit="small" icon="lock" label="Complete Artefacts" :disabled="!leaseCanEdit || loading || saving" @click="submitLockAction('lock')" />
+    </header>
+    </div>
     <mc-dialog
       :open="deleteGroupOpen"
       heading="Delete country group?"
@@ -257,10 +271,9 @@ function buildDocument(data) {
       '<div id="catGroupNote" class="hidden" role="status"></div><section class="gfilters">'
     )
     .replace(/<button class="btn" onclick="history\.back\(\)">[\s\S]*?<\/button>/, '')
-    .replace(
-      '<footer class="foot"><span id="dirty"></span><span class="spacer"></span><button class="btn" id="reload">↻ Reload</button><button class="btn pri" id="save" disabled>Save</button></footer>',
-      '<footer class="foot"><span id="dirty"></span><span id="lockStatus"></span><span class="spacer"></span><button class="btn" id="reload">↻ Reload</button><button class="btn pri" id="save" disabled>Save Draft</button><button class="btn" id="lock">Complete Artefacts</button></footer>'
-    )
+    .replace(/<footer class="foot">[\s\S]*?<\/footer>/, '')
+    .replace(/<div class="bar-actions">([^\r\n]*?)<\/div>/, '<div class="bar-right"><div class="bar-actions hidden" id="csvActions">$1</div><div id="hostActionsSlot" aria-hidden="true"></div></div>')
+    .replace(/function setDirty\(v\)\{[^\r\n]*/, 'function setDirty(v){dirty=v}')
     .replace('setDirty(ok>0);render();', 'if(ok)setDirty(true);render();')
     .replace('$("save").onclick=()=>{localStorage.setItem(STORE,JSON.stringify(S));setDirty(false);toast("Saved")};', '')
     .replace('$("reload").onclick=()=>{if(dirty&&!confirm("Discard unsaved changes?"))return;load();setDirty(false);if(mode)setMode(mode)};', '')
@@ -271,24 +284,17 @@ function requestParent(action,payload){return new Promise((resolve,reject)=>{con
 addEventListener("message",event=>{if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-scope-response")return;const pending=requests.get(event.data.id);if(!pending)return;requests.delete(event.data.id);event.data.error?pending.reject(new Error(event.data.error)):pending.resolve(event.data.data)});
 const OA_LOCKED=Boolean(window.OA_CONFIG.lockedAt);
 let sessionEditable=false;
-const oaLockButton=$("lock");
-if(oaLockButton){
-  const permissions=window.OA_CONFIG.permissions||{};
-  oaLockButton.textContent=OA_LOCKED?"Unlock":"Complete Artefacts";
-  oaLockButton.hidden=OA_LOCKED?!permissions.unlock:!permissions.lock;
-  oaLockButton.onclick=()=>parent.postMessage({type:"oa-lock-click"},HOST_ORIGIN);
-}
-const oaLockStatus=$("lockStatus");
-if(oaLockStatus&&OA_LOCKED)oaLockStatus.textContent="Locked"+(window.OA_CONFIG.lockedBy?" by "+window.OA_CONFIG.lockedBy:"");
 addEventListener("message",event=>{
   if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-state-request")return;
   parent.postMessage({type:"oa-state-response",id:event.data.id,state:S},HOST_ORIGIN);
 });
-const viewingControls="#reload,#visibleRows,#tplBtn,#expBtn,#csvFeedbackClose,.gfilters button,.gfilters input,.gfilters select,.ctab";
+const viewingControls="#visibleRows,#csvFeedbackClose,.gfilters button,.gfilters input,.gfilters select,.ctab";
+function canEditAssessment(){return sessionEditable&&!OA_LOCKED&&window.OA_CONFIG.permissions?.edit}
 function enforceAssessmentLock(){
-  const readOnly=OA_LOCKED||!sessionEditable||!window.OA_CONFIG.permissions?.edit;
+  const readOnly=!canEditAssessment();
+  $("csvActions").classList.toggle("hidden",readOnly);
   document.querySelectorAll("button,input,select,textarea,.mcard,.ctabx").forEach(control=>{
-    const blocked=control.id==="lock"?!sessionEditable:readOnly&&!control.matches(viewingControls);
+    const blocked=readOnly&&!control.matches(viewingControls);
     control.toggleAttribute("inert",blocked);
     if(blocked)control.setAttribute("aria-disabled","true");
     else control.removeAttribute("aria-disabled");
@@ -472,15 +478,38 @@ document.querySelectorAll(".mcard").forEach(button=>{
 });
 setMode(nextMode);
 });
-$("save").onclick=async()=>{if(!dirty)return;document.body.inert=true;try{S.mode=mode;const result=await requestParent("save",{migration_request_id:MIGRATION_ID,state:S});S=result.state;setDirty(false);render();const queued=pendingCatalogueRows;pendingCatalogueRows=[];await acknowledgeCatalogueRows(queued);toast("Saved to database")}catch(error){toast(error.message)}finally{document.body.inert=false}};
-$("reload").onclick=async()=>{if(dirty&&!confirm("Discard unsaved changes?"))return;document.body.inert=true;try{await requestParent("reload")}catch(error){document.body.inert=false;toast(error.message)}};
+addEventListener("message",async event=>{
+  if(event.source!==parent||event.origin!==HOST_ORIGIN||event.data?.type!=="oa-save-draft")return;
+  if(!canEditAssessment()||!dirty||document.body.inert)return;
+  document.body.inert=true;
+  try{
+    S.mode=mode;
+    const result=await requestParent("save",{migration_request_id:MIGRATION_ID,state:S});
+    S=result.state;setDirty(false);render();
+    const queued=pendingCatalogueRows;pendingCatalogueRows=[];await acknowledgeCatalogueRows(queued);
+    toast("Saved to database");
+  }catch(error){toast(error.message)}finally{document.body.inert=false}
+});
 document.querySelectorAll(".mcard").forEach(button=>{button.setAttribute("aria-label",button.querySelector("b").textContent)});
 document.querySelectorAll(".f select").forEach(select=>{const label=select.closest(".f").querySelector("label");if(label)select.setAttribute("aria-label",label.textContent.replace("*","").trim())});
 $("prev").setAttribute("aria-label","Previous page");$("next").setAttribute("aria-label","Next page");
 const originalCell=cell;cell=function(row,column){
   if(column.k==="ctry"&&mode==="cat"&&activeCatalogueGroup())return '<td><span class="countryLocked" title="'+esc(activeCatalogueGroup().countries.join(", "))+'">'+esc(ctryLabel(activeCatalogueGroup().countries.join("; ")))+'</span></td>';
-  return originalCell(row,column).replace(/<input data-id/g,'<input aria-label="'+esc(column.h)+'" data-id').replace(/<select data-id/g,'<select aria-label="'+esc(column.h)+'" data-id')
+  const html=originalCell(row,column).replace(/<input data-id/g,'<input aria-label="'+esc(column.h)+'" data-id').replace(/<select data-id/g,'<select aria-label="'+esc(column.h)+'" data-id');
+  return column.k==="exc"&&row.mgsc==="Yes"?html.replace('<select ','<select disabled title="'+EXC_NA+'" '):html
 };
+const EXC_NA="Not applicable when Migratable to GSC is Yes";
+function clearYesExceptions(list){(list||[]).forEach(row=>{if(row&&row.mgsc==="Yes")row.exc=""})}
+const originalOnEdit=onEdit;onEdit=function(event){
+  const el=event.target;
+  if(el.dataset.k==="mgsc"){
+    const row=rows().find(item=>item.id===el.dataset.id),exc=el.closest("tr")?.querySelector('select[data-k="exc"]'),yes=el.value==="Yes";
+    if(row&&yes)row.exc="";
+    if(exc){exc.disabled=yes;exc.value=row?.exc||"";if(yes)exc.title=EXC_NA;else exc.removeAttribute("title")}
+  }
+  return originalOnEdit(event)
+};
+const originalBulkApply=$("bulkApply").onclick;$("bulkApply").onclick=()=>{originalBulkApply();clearYesExceptions(rows());render()};
 function catalogueExportRows(){return catalogueGroups().flatMap(group=>group.rows||[])}
 function csvRows(){return mode==="cat"?catalogueExportRows():rows()}
 function csvText(exported){return OACsv.exportFile({rows:exported,columns:COLS,migrationId:MIGRATION_ID,fte})}
@@ -499,14 +528,15 @@ $("tplBtn").onclick=()=>{
 };
 $("file").onchange=event=>{
   const file=event.target.files[0];if(!file)return;
-  if(OA_LOCKED||!sessionEditable){event.target.value="";return toast("Start an edit session and unlock the assessment before uploading")}
+  if(!canEditAssessment()){event.target.value="";return toast("Start an edit session and unlock the assessment before uploading")}
   const reader=new FileReader();
   reader.onload=()=>{
     try{
-      if(OA_LOCKED||!sessionEditable)return;
+      if(!canEditAssessment())return;
       const result=OACsv.prepareUpload(String(reader.result),{mode,migrationId:MIGRATION_ID,catalogue:CAT,groups:catalogueGroups(),tasks:S.task,countries:COUNTRIES,locations:LOCATIONS,columns:COLS,editFields:EDIT,rowFromCat,seq:S.seq});
       result.updates.forEach(({target,values})=>Object.assign(target,values));
       S.task.push(...result.additions);S.seq=result.nextSeq;
+      clearYesExceptions(result.updates.map(item=>item.target).concat(result.additions));
       $("csvFeedback").hidden=true;
       setDirty(true);render();
       toast("Bulk upload: "+(result.updates.length+result.additions.length)+" rows updated/added. Use Save Draft to persist.");
@@ -527,6 +557,9 @@ enforceAssessmentLock();
 html,body{height:100%;letter-spacing:0}main{padding-bottom:82px}.mcard,.builder,.placeholder{border-radius:8px}.bbody.multi-product{grid-template-columns:repeat(5,minmax(0,1fr)) auto}.bbody .f{min-width:0}.foot{flex-wrap:wrap}.bar h1{font-size:30px}.mcard:focus-visible,.btn:focus-visible{outline:2px solid #0073ab;outline-offset:3px}.toast{max-width:calc(100vw - 24px);white-space:normal;overflow-wrap:anywhere}.gfilters .f{min-width:0}.f select,.ctry,.fbtn{max-width:100%}.mbody{min-width:0}.mbody b{overflow-wrap:anywhere}.csv-feedback:not([hidden]){margin:12px 0;padding:12px;border:1px solid #d92d20;border-radius:6px;background:#fff3f2;color:#912018}.csv-feedback button{float:right;border:0;background:transparent;color:inherit;cursor:pointer;font-size:20px}.csv-feedback pre{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0 0}
 .catcountry{display:none;align-items:flex-end;gap:10px;flex-wrap:wrap;margin:10px 0;padding:10px 12px;border:1px solid var(--l);border-radius:8px;background:#fbfcfd}.catcountry.show{display:flex}.catcountry .fbtn{width:260px}.catcountry .btn{height:40px;margin:0 0 19px}.countryStats{display:none;color:#344054}.selectorStats{margin-left:auto;padding:0 12px 19px 24px;grid-template-columns:repeat(4,max-content);gap:8px 22px;align-items:center;font-size:12px}.selectorStats.show{display:grid}.countryStats b{color:#101828}.tabrow{display:flex;align-items:flex-end;margin:0 0 10px;border-bottom:1px solid var(--l)}.ctabs{display:none;gap:4px;min-width:0;overflow:auto}.ctabs.show{display:flex}.ctab{border:0;background:#fff;border-bottom:3px solid transparent;padding:8px 14px;font-weight:700;color:var(--mut);cursor:pointer;white-space:nowrap}.ctab.on{color:var(--b);border-bottom-color:var(--b)}.ctabx{margin-left:8px;border:0;background:transparent;color:#667085;font-weight:800;cursor:pointer;padding:0 2px}.ctabx:hover{color:var(--err)}.countryLocked{display:block;background:var(--ro);color:#667085;padding:8px;min-height:32px}#catGroupNote{margin:0 0 10px;padding:9px 12px;background:#f7f9fb;border:1px solid var(--l);border-radius:7px;color:#475467;font-size:12px}
 .picker .all{font-weight:700;border-bottom:1px solid var(--l);border-radius:0;margin-bottom:4px;padding-bottom:7px}
+td select:disabled{background:var(--ro);color:#98a2b3;cursor:not-allowed}
+.bar{align-items:flex-start}.bar-copy{flex:0 0 auto}.bar-right{display:flex;align-items:center;gap:6px;margin-left:auto}#hostActionsSlot{flex:none}
+#csvActions{display:none!important}
 @media(max-width:1000px){main{padding:12px 14px 90px}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.bbody,.bbody.multi-product{grid-template-columns:repeat(2,minmax(0,1fr))}.ctx .src{margin-left:0}.bar{gap:8px}.bar .spacer{flex-basis:100%}}
 @media(max-width:600px){.bar{align-items:flex-start;flex-direction:column}.bar-actions{justify-content:flex-start;width:100%}.method{grid-template-columns:minmax(0,1fr);gap:10px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{min-width:0;padding:9px}.tile .lbl{overflow-wrap:anywhere}.ctx{gap:8px 14px}.ctx span{overflow-wrap:anywhere;max-width:100%}.gfilters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.gfilters .f select{width:100%}.selbar{flex-wrap:wrap}.bbody,.bbody.multi-product{grid-template-columns:minmax(0,1fr)}.foot{padding:10px 14px}.lock{overflow-wrap:anywhere}.bar .chip{max-width:100%;overflow-wrap:anywhere}.pager{flex-wrap:wrap}.mcard{padding:12px}.mnum{width:26px;height:26px}.mbody b{font-size:13px}}
 </style>`
@@ -616,12 +649,13 @@ function closeUnlockReason(confirmed) {
 }
 
 function openUnlockReason() {
+  if (!leaseCanEdit.value || !assessmentLocked.value || !assessmentLockPermissions.value.unlock || loading.value || saving.value) return
   unlockReason.value = ''
   unlockReasonOpen.value = true
 }
 
 async function submitLockAction(action, reason = '') {
-  if (!session.canEdit.value || saving.value || !assessmentLockPermissions.value[action]) return
+  if (!session.canEdit.value || loading.value || saving.value || !assessmentLockPermissions.value[action]) return
   saving.value = true
   error.value = ''
   lockFeedback.value = ''
@@ -713,23 +747,14 @@ async function loadAssessment() {
 async function onMessage(event) {
   if (event.source !== scopeFrame.value?.contentWindow || event.origin !== location.origin) return
   const message = event.data
-  if (message?.type === 'oa-lock-click') {
-    if (!leaseCanEdit.value) return
-    if (assessmentLocked.value) {
-      if (assessmentLockPermissions.value.unlock) openUnlockReason()
-    } else {
-      void submitLockAction('lock')
-    }
-    return
-  }
   if (message?.type === 'oa-scope-dirty') {
     dirty.value = Boolean(message.dirty)
     return
   }
   if (message?.type !== 'oa-scope-request') return
   const target = event.source
-  const readOnly = ['fpo-catalogue-refresh', 'reload', 'back'].includes(message.action)
-  if (!readOnly && (!session.canEdit.value || assessmentLocked.value || !assessmentLockPermissions.value.edit || saving.value)) {
+  const readOnly = ['fpo-catalogue-refresh', 'back'].includes(message.action)
+  if (!readOnly && (!session.canEdit.value || assessmentLocked.value || !assessmentLockPermissions.value.edit || loading.value || saving.value)) {
     target.postMessage({ type: 'oa-scope-response', id: message.id, error: 'Start an edit session before changing the assessment.' }, location.origin)
     return
   }
@@ -770,8 +795,6 @@ async function onMessage(event) {
         payload
       )
       data = response.data
-    } else if (message.action === 'reload') {
-      if (saving.value || !await loadAssessment()) throw new Error('Unable to reload the assessment.')
     } else if (message.action === 'back') {
       await router.push(backTo.value)
     } else {
@@ -800,16 +823,79 @@ const session = useArtefactEditSession('opportunity-assessment', {
   pending: computed(() => saving.value || loading.value),
 })
 const leaseCanEdit = session.canEdit
+const canUseCsvActions = computed(() => leaseCanEdit.value && !assessmentLocked.value && assessmentLockPermissions.value.edit !== false && !loading.value && !saving.value)
+function triggerFrameAction(id) {
+  scopeFrame.value?.contentDocument?.getElementById(id)?.click()
+}
+const canSaveDraft = computed(() => dirty.value && leaseCanEdit.value && !assessmentLocked.value
+  && assessmentLockPermissions.value.edit && !loading.value && !saving.value)
+
+function saveDraft() {
+  if (!canSaveDraft.value) return
+  scopeFrame.value?.contentWindow?.postMessage({ type: 'oa-save-draft' }, location.origin)
+}
+
+function reloadAssessment() {
+  if (loading.value || saving.value || (dirty.value && !window.confirm('Discard unsaved changes?'))) return
+  return loadAssessment()
+}
+
 function syncFrameSession() {
   scopeFrame.value?.contentWindow?.postMessage({ type: 'oa-edit-session', editable: session.canEdit.value }, location.origin)
 }
 watch(session.canEdit, syncFrameSession)
+
+// The action row lives in the host page but is kept on the same line as the iframe title and scrolls with it.
+const actionRow = ref(null)
+const actionRowStyle = ref({ visibility: 'hidden' })
+let actionRowObserver = null
+let hostRowObserver = null
+function positionActionRow() {
+  const frameDoc = scopeFrame.value?.contentDocument
+  const row = actionRow.value
+  const slot = frameDoc?.getElementById('hostActionsSlot')
+  const title = frameDoc?.querySelector('.bar h1')
+  if (!row || !slot || !title) return
+  const buttonHeight = row.querySelector('mc-button')?.getBoundingClientRect().height || 32
+  const width = Math.ceil(row.getBoundingClientRect().width)
+  if (slot.style.width !== `${width}px`) {
+    slot.style.width = `${width}px`
+    slot.style.height = `${buttonHeight}px`
+  }
+  const titleRect = title.getBoundingClientRect()
+  const right = slot.parentElement
+  const naturalTop = right.getBoundingClientRect().top - (parseFloat(right.style.marginTop) || 0)
+  // When the actions wrap below the title, keep them in their own row instead of pulling them over the title.
+  const offset = naturalTop >= titleRect.bottom ? 0 : Math.round(titleRect.top + (titleRect.height - buttonHeight) / 2 - naturalTop)
+  if (right.style.marginTop !== `${offset}px`) right.style.marginTop = `${offset}px`
+  const slotRect = slot.getBoundingClientRect()
+  actionRowStyle.value = { left: `${Math.round(slotRect.left)}px`, top: `${Math.round(slotRect.top)}px` }
+}
+function onFrameLoad() {
+  syncFrameSession()
+  actionRowObserver?.disconnect()
+  const frameWindow = scopeFrame.value?.contentWindow
+  if (!frameWindow) return
+  frameWindow.addEventListener('scroll', positionActionRow, { passive: true })
+  frameWindow.addEventListener('resize', positionActionRow)
+  // Elements inside the iframe must be observed with the iframe's own ResizeObserver.
+  actionRowObserver = new frameWindow.ResizeObserver(positionActionRow)
+  const titleBar = frameWindow.document.querySelector('.bar')
+  if (titleBar) actionRowObserver.observe(titleBar)
+  actionRowObserver.observe(frameWindow.document.documentElement)
+  hostRowObserver?.disconnect()
+  hostRowObserver = new ResizeObserver(positionActionRow)
+  if (actionRow.value) hostRowObserver.observe(actionRow.value)
+  positionActionRow()
+}
 onMounted(() => {
   window.addEventListener('message', onMessage)
   window.addEventListener('beforeunload', beforeUnload)
 })
 onBeforeUnmount(() => {
   loadSequence += 1
+  actionRowObserver?.disconnect()
+  hostRowObserver?.disconnect()
   window.removeEventListener('message', onMessage)
   window.removeEventListener('beforeunload', beforeUnload)
 })
@@ -822,6 +908,9 @@ watch(() => route.params.id, () => {
 
 <style scoped>
 .oa-page { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; background: #fff; }
+.oa-frame-wrap { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.oa-session-row { position: absolute; z-index: 2; flex-wrap: nowrap; white-space: nowrap; }
+.oa-unsaved { color: #915100; font-size: 12px; }
 .oa-frame { flex: 1; width: 100%; min-height: 0; border: 0; }
 .oa-dialog-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
 .oa-dialog-label textarea { border: 1px solid #cbd5df; border-radius: 6px; font: inherit; padding: 10px; resize: vertical; }

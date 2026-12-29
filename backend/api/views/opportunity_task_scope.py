@@ -138,6 +138,8 @@ def _validate_state(raw, project):
             for key, choices in OPTIONS.items():
                 if row.get(key, "") not in choices:
                     raise ValueError(f"Invalid {key} value.")
+            if row.get("mgsc") == "Yes":
+                row["exc"] = ""
             country = row.get("ctry") or "All"
             if not isinstance(country, str) or (country != "All" and not set(country.split("; ")).issubset(countries)):
                 raise ValueError("Country must belong to this project's intake.")

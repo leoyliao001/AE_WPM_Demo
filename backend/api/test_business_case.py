@@ -1151,7 +1151,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertFalse(update.data["row"]["projectApproval"]["canCancelApproach"])
         self.assertEqual(self.approval_action("cancel_approach").status_code, 409)
 
-    def test_scope_boundaries_persist_only_in_scope_and_unlock_flags_review(self):
+    def test_scope_boundaries_persist_only_in_scope_and_only_real_edits_flag_review(self):
         self.rates()
         self.save(action="submit")
         scope_url = f"/api/migration-dashboard/projects/{self.project.pk}/scope-statement/"
@@ -1159,12 +1159,25 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
             scope_url + "save/", {"action": "unlock", "reason": "Add wave detail"}, page="scope-statement",
         )
         self.assertEqual(response.status_code, 200, response.data)
+        # Open Scope blocks the case transiently, without a sticky review flag.
         self.assertEqual(self.client.get(self.url).data["status"], "needs_review")
+        self.assertFalse(BusinessCase.objects.get().review_required)
+        # Re-lock with unchanged values (new timestamps only).
+        for line in self.scope.lines.all():
+            line.locked_at = timezone.now()
+            line.save()
+        self.scope.refresh_from_db()
+        self.scope.status = "submitted"
+        self.scope.save()
+        self.assertEqual(self.client.get(self.url).data["status"], "submitted")
+        self.assertFalse(BusinessCase.objects.get().review_required)
+        self.edit_post(scope_url + "save/", {"action": "unlock", "reason": "Edit assumptions"}, page="scope-statement")
         response = self.edit_post(scope_url + "save/", {
             "assumptions": "English only",
             "waves": [{"name": "Legacy wave", "date": "2027-02-01", "fte": 98}],
         }, page="scope-statement")
         self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(BusinessCase.objects.get().review_required)
         scope_data = self.client.get(self.url).data["scope"]
         self.assertEqual(scope_data["assumptions"], "English only")
         self.assertNotIn("outOfScope", scope_data)

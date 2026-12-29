@@ -71,7 +71,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         row = OpportunityAssessment.objects.get()
         self.assertEqual(row.fte_calculation, "2.0000")
         self.assertEqual(row.business_criticality, "High")
-        self.assertEqual(row.scope_details["exc"], "Language Barrier")
+        self.assertEqual(row.scope_details["exc"], "")
         self.assertEqual(row.scope_details["ctry"], "Singapore; Malaysia")
         loaded = self.client.get(self.url).data
         self.assertEqual(loaded["state"]["task"][0]["desc"], "Details")

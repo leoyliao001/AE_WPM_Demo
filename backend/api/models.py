@@ -304,6 +304,7 @@ class BauControlAgreement(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="draft")
     confirmed_at = models.DateTimeField(null=True, blank=True)
     confirmed_by = models.CharField(max_length=254, blank=True, default="")
+    audit_log = models.JSONField(default=list, blank=True)
     created_by = models.CharField(max_length=254, blank=True, default="")
     updated_by = models.CharField(max_length=254, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)

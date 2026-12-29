@@ -24,8 +24,32 @@
             {{ project.migrationRequestId }} · {{ project.projectName }}
           </p>
         </div>
-        <ProjectEditSessionBar v-if="!loading && !loadError" :session="session" inline />
+        <div v-if="!loading && !loadError" class="compact-actions">
+          <ProjectEditSessionBar :session="session" inline />
+          <template v-if="!isCompleted">
+            <mc-button appearance="neutral" variant="outlined" fit="small" :label="saveAction === 'save' ? 'Saving…' : 'Save Draft'" :disabled="!dirty || !canEditForm" @click="saveAgreement('save')" />
+            <mc-button appearance="primary" fit="small" icon="lock" :label="saveAction === 'confirm' ? 'Completing…' : 'Complete Artefact'" :disabled="!canEditForm" @click="saveAgreement('confirm')" />
+          </template>
+          <mc-button v-else appearance="neutral" variant="outlined" fit="small" icon="lock-unlocked" :label="saveAction === 'unlock' ? 'Unlocking…' : 'Unlock'" :disabled="!session.canEdit.value || pending" @click="openUnlock" />
+        </div>
       </header>
+
+      <mc-notification
+        v-if="isCompleted && !loading && !loadError"
+        class="locked-notice"
+        appearance="info"
+        fit="small"
+        icon="lock"
+        :body="lockedMessage"
+        role="status"
+      />
+
+      <mc-modal :open="unlockOpen" heading="Unlock BAU Control Agreement?" dimension="small" @closed="unlockOpen = false">
+        <p class="unlock-copy">Unlocking returns the agreement to draft. Decisions &amp; Agreements on the Gantt and Toll Gates is no longer complete until the artefact is completed again.</p>
+        <mc-textarea label="Reason" :value.prop="unlockReason" maxlength="2000" :rows="3" fit="medium" width="full-width" @input="unlockReason = $event.target.value" />
+        <mc-button slot="primaryAction" appearance="primary" label="Unlock" icon="lock-unlocked" :disabled="!unlockReason.trim() || pending" @click="unlockAgreement" />
+        <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" dialogaction="cancel" />
+      </mc-modal>
 
       <div v-if="loading" class="page-state" role="status">
         <mc-loading-indicator size="medium" />
@@ -269,7 +293,7 @@
             <span class="section-number">5</span>
             <div>
               <h2>BAU acceptance</h2>
-              <p>Both Area and GSC acceptance are required to confirm the record.</p>
+              <p>Both Area and GSC acceptance are required to complete the artefact.</p>
             </div>
           </div>
           <p class="acceptance-statement">
@@ -337,54 +361,26 @@
             </section>
           </div>
           <mc-notification
-            v-if="agreementStatus === 'confirmed'"
-            class="form-message"
-            appearance="success"
-            fit="medium"
-            heading="BAU agreement confirmed"
-            body="BAU agreement confirmed. Migration governance can close."
-            role="status"
-          />
-          <mc-notification
             v-if="saveError"
             class="form-message"
             appearance="error"
             fit="medium"
             heading="Unable to save BAU Controls"
-            :body="saveError"
             role="alert"
-          />
+          >
+            <span>{{ saveError }}</span>
+            <ul v-if="completionBlockers.length" class="blocker-list">
+              <li v-for="blocker in completionBlockers" :key="blocker">{{ blocker }}</li>
+            </ul>
+          </mc-notification>
           <mc-notification
             v-if="successMessage"
             class="form-message"
             appearance="success"
             fit="medium"
-            heading="BAU Controls saved"
             :body="successMessage"
             role="status"
           />
-          <p v-if="agreementStatus === 'confirmed'" class="confirmation-note">
-            Saving changes will return the agreement to draft and require re-confirmation by both parties.
-          </p>
-          <div class="agreement-actions">
-            <mc-button
-              appearance="neutral"
-              variant="outlined"
-              fit="medium"
-              :label="saving && saveAction === 'save' ? 'Saving…' : agreementStatus === 'confirmed' ? 'Save changes as draft' : 'Save draft'"
-              :loading="saving && saveAction === 'save'"
-              :disabled="!canEditForm"
-              @click="saveAgreement('save')"
-            />
-            <mc-button
-              appearance="primary"
-              fit="medium"
-              :label="saving && saveAction === 'confirm' ? 'Confirming…' : 'Confirm agreement'"
-              :loading="saving && saveAction === 'confirm'"
-              :disabled="!canEditForm"
-              @click="saveAgreement('confirm')"
-            />
-          </div>
         </section>
       </form>
     </main>
@@ -409,6 +405,7 @@ import '@maersk-global/mds-components-core/mc-checkbox'
 import '@maersk-global/mds-components-core/mc-checkbox-group'
 import '@maersk-global/mds-components-core/mc-input'
 import '@maersk-global/mds-components-core/mc-loading-indicator'
+import '@maersk-global/mds-components-core/mc-modal'
 import '@maersk-global/mds-components-core/mc-notification'
 import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
@@ -463,23 +460,45 @@ const loadError = ref('')
 const saveError = ref('')
 const successMessage = ref('')
 const savedForm = ref('')
+const completion = ref(null)
+const completionBlockers = ref([])
+const unlockOpen = ref(false)
+const unlockReason = ref('')
+const isCompleted = computed(() => agreementStatus.value === 'confirmed')
 const dirty = computed(() => Boolean(project.value) && JSON.stringify(form) !== savedForm.value)
 const pending = computed(() => loading.value || saving.value)
 useUnsavedChanges(dirty, pending)
 const session = useArtefactEditSession('bau-controls', { reload: loadAgreement, dirty, pending })
-const canEditForm = computed(() => session.canEdit.value && !pending.value)
+const canEditForm = computed(() => session.canEdit.value && !pending.value && !isCompleted.value)
 const areaAcceptanceValue = computed(() => form.areaAccepted ? ['accepted'] : [])
 const gscAcceptanceValue = computed(() => form.gscAccepted ? ['accepted'] : [])
-const statusLabel = computed(() => agreementStatus.value === 'confirmed' ? 'CONFIRMED' : 'POST-HYPERCARE · DRAFT')
-useTopbarNotice(computed(() => {
-  if (loading.value || loadError.value || !project.value) return null
-  if (agreementStatus.value === 'confirmed') {
-    return { heading: 'BAU agreement needs attention', warnings: [{ key: 'confirmed', message: 'Saving changes returns the agreement to draft and requires re-confirmation by both parties.' }] }
-  }
+const statusLabel = computed(() => isCompleted.value ? 'COMPLETED' : 'POST-HYPERCARE · DRAFT')
+const REQUIRED_FIELDS = [
+  ['migrationName', 'Migration'], ['product', 'Product'], ['area', 'Area'], ['effectiveFrom', 'BAU effective from'],
+  ['areaOwner', 'Area owner'], ['gscOwner', 'GSC owner'], ['scopeCovered', 'Scope covered'],
+  ['kpiReference', 'Performance / KPI reference'], ['reportingSource', 'Reporting source'], ['performanceOwner', 'Performance owner'],
+  ['bauForumChannel', 'BAU forum / channel'], ['areaOperationalContact', 'Area operational contact'],
+  ['gscOperationalContact', 'GSC operational contact'], ['normalIssueRoute', 'Normal operational issue route'],
+  ['leadershipRoute', 'Leadership intervention route'], ['areaNameRole', 'Area acceptance name / role'],
+  ['areaAcceptanceDate', 'Area acceptance date'], ['gscNameRole', 'GSC acceptance name / role'],
+  ['gscAcceptanceDate', 'GSC acceptance date']
+]
+const localBlockers = computed(() => {
   const blockers = []
-  if (!form.areaAccepted) blockers.push({ key: 'area', message: 'Area must accept the agreement before confirmation.' })
-  if (!form.gscAccepted) blockers.push({ key: 'gsc', message: 'GSC must accept the agreement before confirmation.' })
-  return blockers.length ? { heading: 'BAU agreement needs attention', blockersHeading: 'Before confirming', blockers } : null
+  const missing = REQUIRED_FIELDS.filter(([field]) => !String(form[field] ?? '').trim()).map(([, label]) => label)
+  if (missing.length) blockers.push(`Complete required fields: ${missing.join(', ')}.`)
+  if (!form.areaAccepted) blockers.push('Area must accept the agreement.')
+  if (!form.gscAccepted) blockers.push('GSC must accept the agreement.')
+  return blockers
+})
+const lockedMessage = computed(() => {
+  const at = completion.value?.at ? new Date(completion.value.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  return `Artefact completed and locked${completion.value?.by ? ` by ${completion.value.by}` : ''}${at ? ` · ${at}` : ''}. Select Unlock (with a reason) before making changes.`
+})
+useTopbarNotice(computed(() => {
+  if (loading.value || loadError.value || !project.value || isCompleted.value) return null
+  const blockers = localBlockers.value.map((message, index) => ({ key: `blocker-${index}`, message }))
+  return blockers.length ? { heading: 'BAU agreement needs attention', blockersHeading: 'Before completing the artefact', blockers } : null
 }))
 
 async function loadAgreement() {
@@ -507,6 +526,8 @@ async function loadAgreement() {
       form[field] = data.agreement?.[field] ?? defaults[field]
     })
     agreementStatus.value = data.agreement?.status || 'draft'
+    applyCompletion(data.agreement)
+    completionBlockers.value = []
     savedForm.value = JSON.stringify(form)
     return true
   } catch (failure) {
@@ -533,10 +554,16 @@ function setAcceptance(field, event) {
   form[field] = Array.isArray(value) && value.includes('accepted')
 }
 
+function applyCompletion(agreement) {
+  completion.value = agreement?.status === 'confirmed' ? { by: agreement.confirmedBy, at: agreement.confirmedAt } : null
+}
+
 async function saveAgreement(action) {
   if (!canEditForm.value) return
-  if (action === 'confirm' && (!form.areaAccepted || !form.gscAccepted)) {
-    saveError.value = 'Area and GSC must both accept before the agreement is confirmed.'
+  completionBlockers.value = []
+  if (action === 'confirm' && localBlockers.value.length) {
+    saveError.value = 'Complete the agreement before completing this artefact.'
+    completionBlockers.value = localBlockers.value
     successMessage.value = ''
     return
   }
@@ -547,12 +574,42 @@ async function saveAgreement(action) {
   try {
     const { data } = await session.write('post', endpoint.value, { ...form, action })
     agreementStatus.value = data.agreement.status
+    applyCompletion(data.agreement)
     savedForm.value = JSON.stringify(form)
     successMessage.value = action === 'confirm'
-      ? 'BAU agreement confirmed. Migration governance can close.'
+      ? 'Artefact completed. Decisions & Agreements is complete on the Gantt and Toll Gates.'
       : 'Draft saved. You can return to this agreement and continue editing.'
   } catch (failure) {
     saveError.value = failure.response?.data?.error || failure.message || 'Unable to save BAU Controls.'
+    completionBlockers.value = failure.response?.data?.blockers || []
+  } finally {
+    saving.value = false
+    saveAction.value = ''
+  }
+}
+
+function openUnlock() {
+  if (!session.canEdit.value || pending.value) return
+  unlockReason.value = ''
+  unlockOpen.value = true
+}
+
+async function unlockAgreement() {
+  const reason = unlockReason.value.trim()
+  if (!reason || pending.value) return
+  unlockOpen.value = false
+  saving.value = true
+  saveAction.value = 'unlock'
+  saveError.value = ''
+  successMessage.value = ''
+  completionBlockers.value = []
+  try {
+    const { data } = await session.write('post', endpoint.value, { action: 'unlock', reason })
+    agreementStatus.value = data.agreement.status
+    applyCompletion(data.agreement)
+    successMessage.value = 'Artefact unlocked. Save Draft to keep changes, then Complete Artefact again.'
+  } catch (failure) {
+    saveError.value = failure.response?.data?.error || failure.message || 'Unable to unlock BAU Controls.'
   } finally {
     saving.value = false
     saveAction.value = ''
@@ -726,22 +783,24 @@ watch(projectId, loadAgreement, { immediate: true })
   margin: 12px 0 0;
 }
 
-.agreement-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: flex-end;
-  margin-top: 18px;
-}
-
 .form-message {
   margin-top: 14px;
 }
 
-.confirmation-note {
-  color: #667d88;
-  font-size: 12px;
-  margin: 12px 0 0;
+.blocker-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.locked-notice {
+  display: block;
+  margin: -8px 0 18px;
+}
+
+.unlock-copy {
+  color: #325665;
+  line-height: 1.5;
+  margin: 0 0 12px;
 }
 
 .page-state,
@@ -788,14 +847,6 @@ watch(projectId, loadAgreement, { immediate: true })
 
   .agreement-card {
     padding: 16px;
-  }
-
-  .agreement-actions {
-    justify-content: stretch;
-  }
-
-  .agreement-actions mc-button {
-    flex: 1 1 100%;
   }
 }
 </style>

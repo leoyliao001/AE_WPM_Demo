@@ -50,6 +50,48 @@ CHOICE_FIELDS = {
 }
 CHAR_FIELD_MAX_LENGTH = 255
 TEXT_FIELD_MAX_LENGTH = 5000
+UNLOCK_REASON_MAX_LENGTH = 2000
+REQUIRED_FIELDS = [
+    ("migration_name", "Migration"),
+    ("product", "Product"),
+    ("area", "Area"),
+    ("effective_from", "BAU effective from"),
+    ("area_owner", "Area owner"),
+    ("gsc_owner", "GSC owner"),
+    ("scope_covered", "Scope covered"),
+    ("kpi_reference", "Performance / KPI reference"),
+    ("reporting_source", "Reporting source"),
+    ("performance_owner", "Performance owner"),
+    ("bau_forum_channel", "BAU forum / channel"),
+    ("area_operational_contact", "Area operational contact"),
+    ("gsc_operational_contact", "GSC operational contact"),
+    ("normal_issue_route", "Normal operational issue route"),
+    ("leadership_route", "Leadership intervention route"),
+    ("area_name_role", "Area acceptance name / role"),
+    ("area_acceptance_date", "Area acceptance date"),
+    ("gsc_name_role", "GSC acceptance name / role"),
+    ("gsc_acceptance_date", "GSC acceptance date"),
+]
+LOCKED_ERROR = "BAU Control Agreement is completed and locked. Unlock it before making changes."
+
+
+def completion_blockers(values):
+    blockers = []
+    missing = [label for field, label in REQUIRED_FIELDS if values.get(field) in (None, "")]
+    if missing:
+        blockers.append(f"Complete required fields: {', '.join(missing)}.")
+    if not values.get("area_accepted"):
+        blockers.append("Area must accept the agreement.")
+    if not values.get("gsc_accepted"):
+        blockers.append("GSC must accept the agreement.")
+    return blockers
+
+
+def _audit(agreement, action, email, **extra):
+    agreement.audit_log = [
+        *(agreement.audit_log if isinstance(agreement.audit_log, list) else []),
+        {"action": action, "by": email, "at": timezone.now().isoformat(), **extra},
+    ][-100:]
 
 
 def _serialize_agreement(agreement):
@@ -64,6 +106,7 @@ def _serialize_agreement(agreement):
         "updatedBy": agreement.updated_by,
         "createdAt": agreement.created_at.isoformat(),
         "updatedAt": agreement.updated_at.isoformat(),
+        "auditLog": list(reversed(agreement.audit_log or []))[:20],
     }
     for api_field, model_field in FIELD_MAP.items():
         value = getattr(agreement, model_field)
@@ -108,16 +151,20 @@ def _validate_payload(payload):
     return values
 
 
-def _action_from_payload(payload):
+def _action_from_payload(payload, allowed=("save", "confirm")):
     action = payload.get("action", "save")
-    if not isinstance(action, str) or action not in {"save", "confirm"}:
-        raise ValueError("Action must be save or confirm.")
+    if not isinstance(action, str) or action not in allowed:
+        raise ValueError(f"Action must be {', '.join(allowed[:-1])} or {allowed[-1]}.")
     return action
 
 
-def _save_agreement(project, values, action, email, agreement=None):
-    if action == "confirm" and not (values["area_accepted"] and values["gsc_accepted"]):
-        raise ValueError("Area and GSC must both accept before the agreement is confirmed.")
+def _save_agreement(project, values, action, email, agreement=None, require_complete=False):
+    if action == "confirm":
+        if require_complete:
+            if blockers := completion_blockers(values):
+                raise CompletionBlocked(blockers)
+        elif not (values["area_accepted"] and values["gsc_accepted"]):
+            raise ValueError("Area and GSC must both accept before the agreement is confirmed.")
 
     agreement = agreement or BauControlAgreement(project=project)
     for field, value in values.items():
@@ -131,8 +178,15 @@ def _save_agreement(project, values, action, email, agreement=None):
     if not agreement.pk:
         agreement.created_by = email
     agreement.updated_by = email
+    _audit(agreement, "completed" if action == "confirm" else "draft_saved", email)
     agreement.save()
     return agreement
+
+
+class CompletionBlocked(ValueError):
+    def __init__(self, blockers):
+        super().__init__("Complete the agreement before completing this artefact.")
+        self.blockers = blockers
 
 
 def _project_info(project):
@@ -172,8 +226,16 @@ def project_bau_controls(request, project_id):
     if not isinstance(request.data, dict):
         return Response({"error": "Request body must be an object."}, status=400)
     try:
-        values = _validate_payload(request.data)
-        action = _action_from_payload(request.data)
+        action = _action_from_payload(request.data, ("save", "confirm", "unlock"))
+        values = None if action == "unlock" else _validate_payload(request.data)
+        reason = ""
+        if action == "unlock":
+            reason = request.data.get("reason")
+            reason = reason.strip() if isinstance(reason, str) else ""
+            if not reason:
+                raise ValueError("Enter a reason for unlocking the agreement.")
+            if len(reason) > UNLOCK_REASON_MAX_LENGTH:
+                raise ValueError(f"Unlock reason must be {UNLOCK_REASON_MAX_LENGTH} characters or fewer.")
     except ValueError as error:
         return Response({"error": str(error)}, status=400)
 
@@ -186,7 +248,21 @@ def project_bau_controls(request, project_id):
                 return blocked
             agreement = BauControlAgreement.objects.select_for_update().filter(project=locked_project).first()
             is_new = agreement is None
-            agreement = _save_agreement(locked_project, values, action, email, agreement)
+            if action == "unlock":
+                if agreement is None or agreement.status != "confirmed":
+                    return Response({"error": "BAU Control Agreement is not completed."}, status=409)
+                agreement.status = "draft"
+                agreement.confirmed_at = None
+                agreement.confirmed_by = ""
+                agreement.updated_by = email
+                _audit(agreement, "unlocked", email, reason=reason)
+                agreement.save()
+            elif agreement is not None and agreement.status == "confirmed":
+                return Response({"error": LOCKED_ERROR}, status=409)
+            else:
+                agreement = _save_agreement(locked_project, values, action, email, agreement, require_complete=True)
+    except CompletionBlocked as error:
+        return Response({"error": str(error), "blockers": error.blockers}, status=400)
     except ValueError as error:
         return Response({"error": str(error)}, status=400)
     except IntegrityError:

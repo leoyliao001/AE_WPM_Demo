@@ -159,8 +159,32 @@ def _calculate_financials(intake, scope, inputs):
             "metrics": metrics, "rows": rows, "rateBasis": rates}
 
 
+# Revision, audit log and line lock *timestamps* are bookkeeping. Lock *state* (status / locked) is kept so
+# a Scope that is open for editing shows the case as needing review, but re-completing it with unchanged
+# values makes the case current again (the signal never makes a lock-only change sticky).
+SCOPE_FINGERPRINT_KEYS = ("inScope", "assumptions", "status", "reviewRequired", "finalProjectFte", "migratableFte", "migratableFteConfirmed")
+
+
+def material_scope(scope):
+    result = {key: scope[key] for key in SCOPE_FINGERPRINT_KEYS if key in scope}
+    result["lines"] = sorted(
+        ({"jobLevel": line["jobLevel"], "finalFte": line["finalFte"], "locked": bool(line["lockedAt"])}
+         for line in scope.get("lines") or []),
+        key=lambda line: line["jobLevel"],
+    )
+    return result
+
+
 def source_fingerprint(intake, scope, financials):
-    basis = {"intake": intake, "scope": scope, "rates": financials["rateBasis"]}
+    basis = {"intake": intake, "scope": material_scope(scope), "rates": financials["rateBasis"]}
+    return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
+
+
+def legacy_source_fingerprint(project, record=None):
+    """Pre-0107 algorithm; used only by the migration to tell untouched cases from genuinely stale ones."""
+    intake, scope = source_data(project)
+    financials = calculate_financials(intake, scope, record.financial_inputs if record else {})
+    basis = {"intake": intake, "scope": {**scope, "waves": []}, "rates": financials["rateBasis"]}
     return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
 
 
@@ -168,9 +192,7 @@ def build_business_case(project, record=None):
     intake, scope = source_data(project)
     inputs = record.financial_inputs if record else {}
     financials = calculate_financials(intake, scope, inputs)
-    # Preserve the former empty field in hashes so existing no-wave cases stay current.
-    fingerprint_scope = {**scope, "waves": []}
-    return intake, scope, financials, source_fingerprint(intake, fingerprint_scope, financials)
+    return intake, scope, financials, source_fingerprint(intake, scope, financials)
 
 
 def approval_progress(project):

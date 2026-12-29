@@ -58,6 +58,12 @@ def flag_changed_business_cases(sender, instance, raw=False, **kwargs):
                     }],
                 )
     cases = BusinessCase.objects.filter(status="submitted", review_required=False).select_related("project")
+    # Lock / unlock alone is transient: the live fingerprint shows needs_review while Scope is open,
+    # and re-completing with unchanged values clears it. Only value changes become a sticky review.
+    lock_only = {ScopeStatement: {"status"}, ScopeStatementLine: {"locked_at"}}.get(sender)
+    changes = getattr(instance, "_business_case_source_changes", {})
+    if kwargs.get("signal") is not post_delete and lock_only and changes and set(changes) <= lock_only:
+        return
     if sender is MigrationIntakeSubmission:
         cases = cases.filter(project_id=instance.pk)
     elif sender is ScopeStatement:

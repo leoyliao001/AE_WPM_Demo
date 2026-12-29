@@ -372,6 +372,15 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
         case.save()
         self.assertTrue(self.client.get(self.url).data["sourceUpdated"])
 
+    def test_relocking_same_stakeholders_does_not_need_review(self):
+        registration = self.ready_sources()
+        self.save()
+        for assignment in registration.assignments.values():
+            assignment["lockedAt"] = "2030-01-01T00:00:00+00:00"
+            assignment["lockedBy"] = "someone@example.com"
+        registration.save()
+        self.assertFalse(self.client.get(self.url).data["sourceUpdated"])
+
     def test_locked_snapshot_review_unlock_and_phase_states(self):
         from api.services.migration_dashboard import serialize_project_detail
         from api.views.project_gantt import _phase_tracker_states, merge_gantt_tasks_with_template

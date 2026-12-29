@@ -94,16 +94,18 @@ test('project phase reminders follow page state and clear on navigation', async 
     unmount()
 
     vm = await mount('/src/views/BAUControls.vue')
-    assert.deepEqual(topbarNotice.value.blockers.map(item => item.key), ['area', 'gsc'])
-    vm.form.areaAccepted = true
+    assert.equal(topbarNotice.value.blockers.length, 3)
+    for (const field of ['areaOwner', 'gscOwner', 'scopeCovered', 'kpiReference', 'reportingSource', 'performanceOwner', 'bauForumChannel', 'areaOperationalContact', 'gscOperationalContact', 'normalIssueRoute', 'leadershipRoute', 'areaNameRole', 'gscNameRole']) vm.form[field] = 'Value'
+    Object.assign(vm.form, { migrationName: 'M', product: 'P', area: 'A', effectiveFrom: '2027-01-01', areaAcceptanceDate: '2027-01-01', gscAcceptanceDate: '2027-01-01', areaAccepted: true })
     await nextTick()
-    assert.deepEqual(topbarNotice.value.blockers.map(item => item.key), ['gsc'])
+    assert.deepEqual(topbarNotice.value.blockers.map(item => item.message), ['GSC must accept the agreement.'])
     vm.form.gscAccepted = true
     await nextTick()
     assert.equal(topbarNotice.value, null)
+    vm.form.gscAccepted = false
     vm.agreementStatus = 'confirmed'
     await nextTick()
-    assert.equal(topbarNotice.value.warnings[0].key, 'confirmed')
+    assert.equal(topbarNotice.value, null)
     unmount()
   } finally {
     if (app) app.unmount()

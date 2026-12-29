@@ -153,13 +153,13 @@ test('quoted multiline text and multi-country groups survive CSV round-trip', ()
   assert.equal(catResult.updates[0].target, task)
 })
 
-test('both buttons export all rows regardless of filtering or selection and remain enabled when locked', () => {
+test('CSV actions require an editable session and both downloads include every row', () => {
   const elements = {}, downloads = [], groups = [
     { rows: [row(0, 'c1', 'China')] },
     { rows: [row(1, 'j1', 'Japan')] },
   ]
   const tasks = [row(0, 'one'), row(2, 'two')]
-  const controls = ['tplBtn', 'expBtn', 'upBtn', 'save'].map(id => ({
+  const controls = ['tplBtn', 'expBtn', 'upBtn', 'visibleRows'].map(id => ({
     id, inert: false, setAttribute() {}, removeAttribute() {},
     matches(selector) { return selector.split(',').includes(`#${id}`) },
     toggleAttribute(name, value) { this[name] = value },
@@ -177,6 +177,23 @@ test('both buttons export all rows regardless of filtering or selection and rema
   const start = view.indexOf('function catalogueExportRows()')
   const end = view.indexOf('if(mode)render();', start)
   vm.runInContext(view.slice(start, end), context)
+  const actionClasses = new Set(['hidden'])
+  elements.csvActions = { classList: { toggle(name, force) { if (force) actionClasses.add(name); else actionClasses.delete(name) } } }
+  const lockStart = view.indexOf('const viewingControls=')
+  const lockEnd = view.indexOf('addEventListener("message"', lockStart)
+  vm.runInContext(view.slice(lockStart, lockEnd), context)
+  const assertCsvVisibility = visible => {
+    vm.runInContext('enforceAssessmentLock()', context)
+    assert.equal(actionClasses.has('hidden'), !visible)
+    assert.deepEqual(controls.map(control => control.inert), [!visible, !visible, !visible, false])
+  }
+  context.sessionEditable = true
+  assertCsvVisibility(false) // An unlock-only session cannot use CSV actions.
+  context.OA_LOCKED = false
+  context.sessionEditable = false
+  assertCsvVisibility(false)
+  context.sessionEditable = true
+  assertCsvVisibility(true)
   for (const mode of ['task', 'cat']) {
     context.mode = mode
     for (const button of ['tplBtn', 'expBtn']) {
@@ -184,19 +201,11 @@ test('both buttons export all rows regardless of filtering or selection and rema
       assert.equal(downloads.pop().text.split('\r\n').length, 3)
     }
   }
-  const lock = view.match(/function enforceAssessmentLock\(\)\{[\s\S]*?\n\}/)[0]
-  const viewing = view.match(/const viewingControls=.*;/)[0]
-  vm.runInContext(`${viewing}\n${lock}\nenforceAssessmentLock()`, context)
-  assert.deepEqual(controls.map(control => control.inert), [false, false, true, true])
-  context.OA_LOCKED = false
-  vm.runInContext('enforceAssessmentLock()', context)
-  assert.deepEqual(controls.map(control => control.inert), [false, false, true, true])
-  context.sessionEditable = true
-  vm.runInContext('enforceAssessmentLock()', context)
-  assert.deepEqual(controls.map(control => control.inert), [false, false, false, false])
   context.sessionEditable = false
-  vm.runInContext('enforceAssessmentLock()', context)
-  assert.equal(controls[3].inert, true)
+  assertCsvVisibility(false)
+  context.sessionEditable = true
+  context.window.OA_CONFIG.permissions.edit = false
+  assertCsvVisibility(false)
   assert.equal(context.S.task, tasks)
 })
 
@@ -210,6 +219,8 @@ test('the generated iframe document contains a valid integrated script and feedb
   const script = document.match(/<script>([\s\S]*?)<\/script>/)
   assert.ok(script)
   assert.ok(document.includes('id="csvFeedback"'))
+  assert.match(document, /<div class="bar-actions hidden" id="csvActions">/)
+  assert.doesNotMatch(document, /<footer class="foot">/)
   assert.ok(script[1].includes('const OACsv ='))
   assert.doesNotThrow(() => new vm.Script(script[1]))
 })

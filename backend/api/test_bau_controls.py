@@ -59,9 +59,46 @@ class BauControlsTests(PageEditTestMixin, TestCase):
             self.project_url,
             {**self.payload, "areaAccepted": True, "gscAccepted": True, "action": "confirm"},
         )
+        self.assertEqual(confirmed.status_code, 400, confirmed.data)
+        self.assertIn("Area owner", confirmed.data["blockers"][0])
+        self.assertEqual(len(confirmed.data["blockers"]), 1)
+
+        confirmed = self.edit_post(self.project_url, {**self.complete_payload(), "action": "confirm"})
         self.assertEqual(confirmed.status_code, 200, confirmed.data)
         self.assertEqual(confirmed.data["agreement"]["status"], "confirmed")
         self.assertEqual(confirmed.data["agreement"]["confirmedBy"], "owner@example.com")
+
+    def complete_payload(self):
+        payload = {**self.payload, "areaAccepted": True, "gscAccepted": True, "escalationNote": ""}
+        for field in (
+            "areaOwner", "gscOwner", "scopeCovered", "kpiReference", "reportingSource", "performanceOwner",
+            "bauForumChannel", "areaOperationalContact", "gscOperationalContact", "normalIssueRoute",
+            "leadershipRoute", "areaNameRole", "gscNameRole",
+        ):
+            payload[field] = f"{field} value"
+        for field in ("effectiveFrom", "areaAcceptanceDate", "gscAcceptanceDate"):
+            payload[field] = "2027-01-15"
+        return payload
+
+    def test_completed_agreement_is_locked_until_unlocked_with_reason(self):
+        completed = self.edit_post(self.project_url, {**self.complete_payload(), "action": "confirm"})
+        self.assertEqual(completed.status_code, 201, completed.data)
+
+        edit = self.edit_post(self.project_url, {**self.complete_payload(), "areaOwner": "Changed"})
+        self.assertEqual(edit.status_code, 409, edit.data)
+        self.assertEqual(BauControlAgreement.objects.get().area_owner, "areaOwner value")
+
+        self.assertEqual(self.edit_post(self.project_url, {"action": "unlock"}).status_code, 400)
+        unlocked = self.edit_post(self.project_url, {"action": "unlock", "reason": "Owner changed"})
+        self.assertEqual(unlocked.status_code, 200, unlocked.data)
+        agreement = BauControlAgreement.objects.get()
+        self.assertEqual((agreement.status, agreement.confirmed_at, agreement.area_owner), ("draft", None, "areaOwner value"))
+        self.assertEqual(unlocked.data["agreement"]["auditLog"][0]["reason"], "Owner changed")
+        self.assertEqual(self.edit_post(self.project_url, {"action": "unlock", "reason": "Again"}).status_code, 409)
+
+        edit = self.edit_post(self.project_url, {**self.complete_payload(), "areaOwner": "Changed"})
+        self.assertEqual(edit.status_code, 200, edit.data)
+        self.assertEqual(BauControlAgreement.objects.get().area_owner, "Changed")
 
     def test_project_access_and_validation_are_enforced(self):
         self.client.credentials(HTTP_X_USER_EMAIL="other@example.com")

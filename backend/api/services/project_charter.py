@@ -35,7 +35,8 @@ DELIVERABLES = (
 )
 
 
-def build_charter_sources(project):
+def build_charter_sources(project, legacy=False):
+    """legacy=True reproduces the pre-0107 fingerprint; only the data migration uses it."""
     from api.views.approval_cycle import _progress
     from api.models import BusinessCase
     from api.services.business_case import INTAKE_FIELDS, build_business_case, online_case_is_approved
@@ -178,6 +179,9 @@ def build_charter_sources(project):
             ),
         },
         "stakeholders": {
+            # Resolved people per role, as shown on the charter; lock timestamps are not material.
+            "leadership": leadership, "signatories": signatories,
+        } if not legacy else {
             "assignments": assignments,
             "members": sorted(
                 ({"id": person.get("id"), "name": person.get("fullName"), "email": person.get("email")}
