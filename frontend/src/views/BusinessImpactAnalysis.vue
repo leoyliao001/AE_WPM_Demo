@@ -15,7 +15,7 @@
               <mc-button v-if="canEdit" appearance="primary" label="Save draft" :disabled="!!busy" @click="act('save')" />
             </div>
           </div>
-          <div class="pa-project-meta"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span><span>{{ dirty ? 'Unsaved changes' : record.updatedAt ? `Last saved ${dateTime(record.updatedAt)}` : 'Not yet saved' }}</span><span class="pa-status" :class="`pa-status--${record.status}`">{{ label(record.status) }}</span></div>
+          <div class="pa-project-meta"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span><span>{{ dirty ? 'Unsaved changes' : record.updatedAt ? `Last saved ${dateTime(record.updatedAt)}` : 'Not yet saved' }}</span><button v-if="explainable(record.status)" type="button" class="pa-status bia-status-button" :class="[`pa-status--${record.status}`, { 'bia-status-pulse': record.status === 'needs_review' }]" :title="statusHint(record.status)" @click="openExplain">{{ label(record.status) }}<mc-icon icon="info-circle" size="20" /></button><span v-else class="pa-status" :class="`pa-status--${record.status}`">{{ label(record.status) }}</span></div>
           <div class="bia-overview">
             <div><span>Process coverage</span><strong>{{ record.questionnaires.length }} <small>questionnaire{{ record.questionnaires.length === 1 ? '' : 's' }}</small></strong></div>
             <div><span>Signed off</span><strong>{{ signedCount }} <small>/ {{ record.questionnaires.length }} processes</small></strong></div>
@@ -46,7 +46,7 @@
           </aside>
           <main v-if="questionnaire" class="bia-main">
             <section class="pa-panel bia-process-heading">
-              <div class="pa-section-heading"><div><p class="pa-eyebrow">BCP questionnaire</p><h2>{{ questionnaire.process.name }}</h2></div><span class="pa-status" :class="{ 'pa-status--confirmed': questionnaire.status === 'signed_off' }">{{ label(questionnaire.status) }}</span></div>
+              <div class="pa-section-heading"><div><p class="pa-eyebrow">BCP questionnaire</p><h2>{{ questionnaire.process.name }}</h2></div><button v-if="explainable(questionnaire.status)" type="button" class="pa-status bia-status-button" :class="{ 'pa-status--needs_review': questionnaire.status === 'needs_review', 'bia-status-pulse': questionnaire.status === 'needs_review' }" :title="statusHint(questionnaire.status)" @click="openExplain">{{ label(questionnaire.status) }}<mc-icon icon="info-circle" size="20" /></button><span v-else class="pa-status" :class="{ 'pa-status--confirmed': questionnaire.status === 'signed_off' }">{{ label(questionnaire.status) }}</span></div>
               <p>{{ questionnaire.process.path }} <span class="bia-source-tag">{{ questionnaire.process.origin }}</span></p>
               <div class="bia-progress"><span>{{ progress.answered }} of 10 questions answered</span><span>{{ Math.round(progress.answered * 10) }}%</span></div>
               <div class="bia-progress-track" role="progressbar" :aria-valuenow="progress.answered" aria-valuemin="0" aria-valuemax="10" aria-label="Questions answered"><i :style="{ width: `${progress.answered * 10}%` }" /></div>
@@ -185,6 +185,52 @@
           <mc-button type="button" appearance="primary" label="Unlock" :disabled="!leaseCanEdit || !!busy" @click="confirmUnlock" />
         </div>
       </mc-dialog>
+      <mc-modal :open="explainOpen" :heading="explainHeading" dimension="medium" @closed="explainOpen = false">
+        <div class="bia-explain">
+          <template v-if="record?.sourceChangeDetails">
+            <p class="bia-explain-lead">Information this questionnaire is pre-filled from has changed since it was last saved on {{ dateTime(record.updatedAt) }}. Earlier reviews and sign-off no longer count until the steps below are completed.</p>
+            <h3>What changed</h3>
+            <ul class="bia-explain-list">
+              <li v-for="(change, index) in record.sourceChangeDetails.changes" :key="index">
+                <div class="bia-explain-row">
+                  <strong>{{ change.summary }}</strong>
+                  <router-link v-if="areaRoute(change.area)" :to="areaRoute(change.area)" @click="explainOpen = false">{{ change.area }}</router-link>
+                  <span v-else>{{ change.area }}</span>
+                </div>
+                <small>Changed by {{ change.byName || 'unknown user' }}<template v-if="change.at"> · {{ dateTime(change.at) }}</template><template v-if="change.before !== change.after && change.area !== 'Stakeholder Registration'"> · was “{{ change.before }}”, now “{{ change.after }}”</template></small>
+              </li>
+              <li v-if="!record.sourceChangeDetails.changes.length"><strong>Source data was refreshed.</strong><small>No individual field difference could be identified; save once to accept the current values.</small></li>
+            </ul>
+            <template v-if="record.sourceChangeDetails.affected.length">
+              <h3>Affected questionnaires</h3>
+              <ul class="bia-explain-list">
+                <li v-for="item in record.sourceChangeDetails.affected" :key="item.processId"><strong>{{ item.name }}</strong><small>Was {{ item.previousStatus }}<template v-if="item.lostReviews"> · {{ item.lostReviews }} recorded review(s) cleared</template></small></li>
+              </ul>
+            </template>
+            <h3>What to do now</h3>
+            <ol class="bia-explain-steps">
+              <li v-for="(step, index) in record.sourceChangeDetails.actions" :key="index"><strong>{{ step.owner }}</strong><span>{{ step.text }}</span></li>
+            </ol>
+          </template>
+          <template v-else-if="explainTarget">
+            <p class="bia-explain-lead"><strong>{{ explainTarget.process.name }}</strong> was submitted<template v-if="explainTarget.submittedBy"> by {{ explainTarget.submittedBy }} on {{ dateTime(explainTarget.submittedAt) }}</template> and is waiting for the joint review.</p>
+            <h3>What to do now</h3>
+            <ol class="bia-explain-steps">
+              <li v-for="step in pendingSteps" :key="step.owner"><strong>{{ step.owner }}</strong><span>{{ step.text }}</span></li>
+            </ol>
+          </template>
+          <template v-else>
+            <p class="bia-explain-lead">This questionnaire was reset to review by an earlier source change; the old and new source values are kept in the change history and Excel export.</p>
+            <h3>What to do now</h3>
+            <ol class="bia-explain-steps">
+              <li><strong>Area POC / Area SME</strong><span>Check the pre-filled values, then Save and Submit the questionnaire again.</span></li>
+              <li><strong>Migration, Area, Execution, Business Resilience reviewers</strong><span>Record the joint review again.</span></li>
+              <li><strong>Area or Execution</strong><span>Give the final sign-off once all four reviews are recorded.</span></li>
+            </ol>
+          </template>
+        </div>
+        <mc-button slot="primaryAction" appearance="primary" label="Got it" dialogaction="cancel" />
+      </mc-modal>
     </div>
   </PageShell>
 </template>
@@ -198,6 +244,7 @@ import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import { exportArtefact } from '../utils/projectArtefactExport.js'
 import { biaExportSections, questionnaireProgress } from '../utils/businessImpactAnalysis.js'
 import '@maersk-global/mds-components-core/mc-dialog'
+import '@maersk-global/mds-components-core/mc-modal'
 import '../styles/projectArtefacts.css'
 
 const selectedId = ref('')
@@ -232,7 +279,12 @@ useTopbarNotice(computed(() => {
   if (current.permissions.edit && ['draft', 'needs_review'].includes(questionnaire.value?.status) && progress.value.blockers.length) {
     blockers.push(...progress.value.blockers.map((message, index) => ({ key: `questionnaire-${index}`, message: `${questionnaire.value.process.name}: ${message}` })))
   }
-  if (current.sourceChanged) warnings.push({ key: 'source-changed', message: 'Source information has changed. Pre-filled values are current; previous reviews no longer count. Review and save / resubmit each affected questionnaire. Source changes are captured in the audit log on the next save.' })
+  if (current.sourceChanged) {
+    const changes = current.sourceChangeDetails?.changes || []
+    const who = [...new Set(changes.map(change => change.byName).filter(Boolean))].join(', ')
+    const where = [...new Set(changes.map(change => change.area))].join(', ')
+    warnings.push({ key: 'source-changed', message: `${where || 'Source information'} changed${who ? ` by ${who}` : ''} after this questionnaire was saved; previous reviews no longer count. Click the pulsing “Needs review” label for details and next steps.` })
+  }
   return blockers.length || warnings.length ? { heading: 'Safety & Resilience needs attention', blockersHeading: 'Before submitting', blockers, warnings } : null
 }))
 const signedCount = computed(() => record.value.questionnaires.filter(item => item.status === 'signed_off').length)
@@ -240,6 +292,29 @@ const flagCount = computed(() => record.value.questionnaires.reduce((total, item
 const dependencies = computed(() => record.value.source.languageDependencies.map(item => typeof item === 'string' ? item : JSON.stringify(item)).join(', ') || 'None specified')
 const label = value => String(value).replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())
 const dateTime = value => value ? new Date(value).toLocaleString() : '—'
+const explainOpen = ref(false)
+const explainTarget = ref(null)
+const explainable = status => ['needs_review', 'in_review', 'submitted'].includes(status)
+const statusHint = status => status === 'needs_review' ? 'Click to see what changed and what to do next' : 'Click to see who still needs to act'
+const explainHeading = computed(() => record.value?.sourceChangeDetails ? 'Why this needs review' : 'Waiting for joint review')
+const AREA_ROUTES = { 'Scope Statement': 'scope-statement', 'Stakeholder Registration': 'stakeholder-registration', 'Opportunity Assessment': 'opportunity-assessment', 'Migration Intake / Business Case': 'business-case' }
+const areaRoute = area => AREA_ROUTES[area] ? `/migration-dashboard/${projectId.value}/${AREA_ROUTES[area]}` : ''
+const pendingSteps = computed(() => {
+  const target = explainTarget.value
+  if (!target) return []
+  const roles = record.value.reviewRoles
+  const missing = Object.keys(roles).filter(role => !target.reviews?.[role])
+  if (!missing.length) return [{ owner: 'Area or Execution', text: 'All four joint reviews are recorded. Give the final sign-off.' }]
+  return missing.map(role => {
+    const people = record.value.source.reviewers[role]?.map(person => person.name).join(', ')
+    return { owner: `${roles[role].label} reviewer`, text: people ? `${people} must record the review.` : 'No locked reviewer is assigned yet. Assign and lock one in Stakeholder Registration first.' }
+  })
+})
+function openExplain() {
+  const current = questionnaire.value
+  explainTarget.value = current?.status === 'submitted' ? current : record.value.questionnaires.find(item => item.status === 'submitted') || null
+  explainOpen.value = true
+}
 watch(record, value => {
   if (!value) return
   if (!value.questionnaires.some(item => item.id === selectedId.value)) selectedId.value = value.questionnaires[0]?.id || ''
@@ -314,6 +389,26 @@ function exportData() {
 
 <style scoped>
 .bia-unlock-error { color: #a3332c; font-size: 12px; margin: 8px 0 0; }
+.bia-status-button { align-items: center; border: 0; cursor: pointer; display: inline-flex; font-family: inherit; gap: 4px; line-height: 1; padding: 2px 6px 2px 12px; }
+.bia-status-button:focus-visible { outline: 2px solid #0073ab; outline-offset: 2px; }
+.bia-status-pulse { animation: bia-breathe 1.8s ease-in-out infinite; }
+.bia-status-pulse:hover { animation-play-state: paused; }
+@keyframes bia-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 54, 43, .45); background: #fff0ed; }
+  50% { box-shadow: 0 0 0 7px rgba(212, 54, 43, 0); background: #ffd9d2; }
+}
+@media (prefers-reduced-motion: reduce) { .bia-status-pulse { animation: none; outline: 2px solid #d4362b; } }
+.bia-explain { color: #14212b; font-size: 14px; line-height: 1.5; }
+.bia-explain h3 { font-size: 13px; letter-spacing: .04em; margin: 18px 0 8px; text-transform: uppercase; color: #496376; }
+.bia-explain-lead { margin: 0; }
+.bia-explain-list { list-style: none; margin: 0; padding: 0; }
+.bia-explain-list li { border-left: 3px solid #d4362b; background: #fbf6f5; margin-bottom: 8px; padding: 8px 12px; }
+.bia-explain-list small { color: #607989; display: block; margin-top: 2px; }
+.bia-explain-row { align-items: baseline; display: flex; gap: 12px; justify-content: space-between; }
+.bia-explain-row a, .bia-explain-row span { flex-shrink: 0; font-size: 12px; }
+.bia-explain-steps { margin: 0; padding-left: 20px; }
+.bia-explain-steps li { margin-bottom: 8px; }
+.bia-explain-steps strong { display: block; }
 .bia-unlock-actions { align-items: center; display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
 .bia-review-controls { border: 0; margin: 0; min-width: 0; padding: 0; }
 .bia-page { width: 100%; max-width: none; margin: 0; }

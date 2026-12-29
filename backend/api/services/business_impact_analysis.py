@@ -22,6 +22,8 @@ FLAG_LABELS = {
     "second_site": "Second site recommended",
 }
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+# scopeRevision bumps on every Scope unlock / re-lock even when nothing material changed.
+FINGERPRINT_EXCLUDED = {"version", "scopeRevision"}
 APPLICATIONS = ["SAP", "Salesforce", "ServiceNow", "SharePoint", "Documentation system", "Outlook / shared mailbox"]
 
 
@@ -65,7 +67,7 @@ def context(project, email):
         "languageDependencies": project.language_dependencies,
         "reviewers": reviewers,
         "reviewAssignments": {
-            code: {key: assignments.get(code, {}).get(key) for key in ("personIds", "lockedAt", "lockedBy", "notApplicable")}
+            code: review_assignment(assignments.get(code))
             for definition in REVIEW_ROLES.values() for code in definition["codes"]
         },
     }
@@ -90,8 +92,26 @@ def context(project, email):
             "origin": "Intake function (project-wide fallback)", "activities": [],
         }
     source["processes"] = list(processes.values())
-    source["version"] = fingerprint({key: value for key, value in source.items() if key != "version"})
-    return source, permissions
+    return normalize_source(source), permissions
+
+
+def review_assignment(value):
+    # Only who is assigned and whether the role is locked matter; lock timestamps change on every re-lock.
+    value = value or {}
+    return {
+        "personIds": list(value.get("personIds") or []),
+        "notApplicable": bool(value.get("notApplicable")),
+        "locked": bool(value.get("locked", value.get("lockedAt"))),
+    }
+
+
+def normalize_source(source):
+    """Shared by runtime and migrations so stored snapshots hash exactly like live sources."""
+    result = {**source, "reviewAssignments": {
+        code: review_assignment(value) for code, value in (source.get("reviewAssignments") or {}).items()
+    }}
+    result["version"] = fingerprint({key: value for key, value in result.items() if key not in FINGERPRINT_EXCLUDED})
+    return result
 
 
 def empty_questionnaire(process_id):
@@ -203,3 +223,130 @@ def effective_questionnaire(raw, process, source, changed):
         result["reviews"] = {}
     result.update({"process": process, "progress": completion(result, process, source)})
     return result
+
+
+ROLE_LABELS = {
+    "wpm_focals": "WPM Focals", "area_poc": "Area POC (Migration Owner)", "area_sme": "Area SME",
+    "gsc_leaders": "GSC Leaders", "gsc_head_1": "GSC Head-1", "business_resilience": "Business Resilience",
+}
+SCOPE_FIELDS = {
+    "population": "Population", "finalFteByLevel": "Final FTE by level", "status": "Scope status",
+    "reviewRequired": "Scope review required", "ready": "Scope ready",
+}
+INTAKE_FIELDS = {
+    "verticals": "Verticals", "region": "Region", "areas": "Areas", "sites": "Location strategy / sites",
+    "subprocesses": "Proposed scope", "languageDependencies": "Language dependencies",
+}
+STATUS_LABELS = {"draft": "Draft", "submitted": "Submitted", "signed_off": "Signed off", "needs_review": "Needs review"}
+
+
+def _display(value):
+    if value in (None, "", [], {}):
+        return "—"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, dict):
+        return ", ".join(f"{key}: {_display(item)}" for key, item in value.items())
+    if isinstance(value, list):
+        return ", ".join(_display(item) if not isinstance(item, dict) else str(item.get("name") or item) for item in value)
+    return str(value)
+
+
+def _latest_actor(log, since):
+    # Prefer the latest event after the BIA was last saved; that is the edit which invalidated it.
+    entries = [entry for entry in (log or []) if isinstance(entry, dict) and entry.get("at")]
+    after = [entry for entry in entries if since and entry["at"] > since]
+    entry = (after or entries or [{}])[-1]
+    return {"by": entry.get("by", ""), "at": entry.get("at", "")}
+
+
+def source_changes(project, record, source):
+    """Explain why a saved BIA no longer matches its sources: what changed, who changed it and what to do next."""
+    if not record or not record.source_snapshot:
+        return {"changes": [], "affected": [], "actions": []}
+    old = normalize_source(record.source_snapshot)
+    since = record.updated_at.isoformat() if record.updated_at else ""
+    registration = StakeholderRegistration.objects.filter(project=project).first()
+    members = registration.team_members if registration else []
+    names = {person["id"]: person.get("fullName") or person.get("email") for person in members}
+    for people in (old.get("reviewers") or {}).values():
+        for person in people:
+            names.setdefault(person["id"], person.get("name") or person.get("email"))
+    emails = {normalize_email(person.get("email")): person.get("fullName") for person in members}
+    scope = ScopeStatement.objects.filter(project=project).first()
+    actors = {
+        "Scope Statement": _latest_actor(scope.audit_log if scope else [], since),
+        "Migration Intake / Business Case": _latest_actor(project.intake_audit_log, since),
+        "Stakeholder Registration": _latest_actor(registration.audit_log if registration else [], since),
+    }
+    latest_row = OpportunityAssessment.objects.filter(migration_request_id=project.migration_request_id).order_by("-updated_at").first()
+    actors["Opportunity Assessment"] = {"by": "", "at": latest_row.updated_at.isoformat() if latest_row else ""}
+    changes = []
+
+    def add(area, field, before, after, summary=""):
+        actor = actors[area]
+        changes.append({
+            "area": area, "field": field, "before": before, "after": after,
+            "summary": summary or f"{field}: {before} → {after}",
+            "by": actor["by"], "byName": emails.get(normalize_email(actor["by"])) or actor["by"], "at": actor["at"],
+        })
+
+    for key, label in SCOPE_FIELDS.items():
+        if old.get(key) != source.get(key):
+            add("Scope Statement", label, _display(old.get(key)), _display(source.get(key)))
+    for key, label in INTAKE_FIELDS.items():
+        if old.get(key) != source.get(key):
+            add("Migration Intake / Business Case", label, _display(old.get(key)), _display(source.get(key)))
+    for code, label in ROLE_LABELS.items():
+        before, after = old["reviewAssignments"].get(code) or review_assignment(None), source["reviewAssignments"].get(code) or review_assignment(None)
+        if before == after:
+            continue
+        added = [names.get(pid, "Removed member") for pid in after["personIds"] if pid not in before["personIds"]]
+        removed = [names.get(pid, "Removed member") for pid in before["personIds"] if pid not in after["personIds"]]
+        people = lambda ids: ", ".join(names.get(pid, "Removed member") for pid in ids) or "—"
+        parts = []
+        if added:
+            parts.append("added " + ", ".join(added))
+        if removed:
+            parts.append("removed " + ", ".join(removed))
+        if before["notApplicable"] != after["notApplicable"]:
+            parts.append("marked Not applicable" if after["notApplicable"] else "no longer Not applicable")
+        if before["locked"] != after["locked"]:
+            parts.append("locked" if after["locked"] else "unlocked (assignment is being edited)")
+        add("Stakeholder Registration", label, people(before["personIds"]), people(after["personIds"]),
+            f"{label}: " + "; ".join(parts))
+    old_processes = {item["id"]: item for item in old.get("processes") or []}
+    new_processes = {item["id"]: item for item in source.get("processes") or []}
+    for pid in new_processes.keys() - old_processes.keys():
+        add("Opportunity Assessment", "Process", "—", new_processes[pid]["path"], f"New process added: {new_processes[pid]['path']}")
+    for pid in old_processes.keys() - new_processes.keys():
+        add("Opportunity Assessment", "Process", old_processes[pid]["path"], "—", f"Process removed: {old_processes[pid]['path']} (its questionnaire is archived)")
+    for pid in old_processes.keys() & new_processes.keys():
+        if old_processes[pid] != new_processes[pid]:
+            add("Opportunity Assessment", "Process activities", _display(old_processes[pid]["activities"]),
+                _display(new_processes[pid]["activities"]), f"Activities changed for {new_processes[pid]['path']}")
+
+    affected = [
+        {"processId": process["id"], "name": process["name"],
+         "previousStatus": STATUS_LABELS.get(record.questionnaires[process["id"]].get("status"), "Draft"),
+         "lostReviews": len(record.questionnaires[process["id"]].get("reviews") or {})}
+        for process in source["processes"]
+        if record.questionnaires.get(process["id"], {}).get("status", "draft") != "draft"
+    ]
+    actions = []
+    unlocked = [ROLE_LABELS[code] for code, value in source["reviewAssignments"].items()
+                if not value["locked"] and not value["notApplicable"] and value["personIds"]]
+    if unlocked:
+        actions.append({"owner": "Migration Manager", "text": "Finish editing Stakeholder Registration and click Complete Artefact so "
+                        + ", ".join(unlocked) + " are locked again; unlocked people cannot review this questionnaire."})
+    if source.get("status") != old.get("status") and not source.get("ready"):
+        actions.append({"owner": "Scope owner", "text": "Complete the Scope Statement again so the scope values are final."})
+    if affected:
+        actions.extend([
+            {"owner": "Area POC / Area SME", "text": "Open each affected questionnaire, check the refreshed pre-filled values, then Save and Submit it again."},
+            {"owner": "Migration, Area, Execution, Business Resilience reviewers", "text": "Record the joint review again; earlier reviews no longer count."},
+            {"owner": "Area or Execution", "text": "Give the final sign-off again once all four reviews are recorded."},
+        ])
+    else:
+        actions.append({"owner": "Area POC / Area SME", "text": "Save the questionnaire once to accept the refreshed source values."})
+    return {"changes": changes, "affected": affected, "actions": actions}

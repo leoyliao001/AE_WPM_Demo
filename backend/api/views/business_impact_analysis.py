@@ -9,7 +9,7 @@ from api.models import BusinessImpactAnalysis, BusinessImpactAnalysisComment, Mi
 from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.business_impact_analysis import (
     APPLICATIONS, DAYS, FLAG_LABELS, REVIEW_ROLES, completion, context,
-    effective_questionnaire, empty_questionnaire, normalize_questionnaire,
+    effective_questionnaire, empty_questionnaire, normalize_questionnaire, source_changes,
 )
 from api.services.project_artefacts import text
 from api.services.project_page_edit_lease import require_write
@@ -37,6 +37,7 @@ def serialize(project, record, source, permissions):
     return {
         "projectId": project.pk, "projectName": project.project_name, "migrationRequestId": project.migration_request_id,
         "revision": record.revision if record else 0, "source": source, "sourceChanged": changed,
+        "sourceChangeDetails": source_changes(project, record, source) if changed else None,
         "permissions": permissions, "saved": record is not None, "questionnaires": questionnaires, "comments": comments,
         "status": "confirmed" if all_signed else "needs_review" if changed and record else
                   "in_review" if any(item["status"] == "submitted" for item in questionnaires) else "draft",

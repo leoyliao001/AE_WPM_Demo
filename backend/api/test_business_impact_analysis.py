@@ -296,16 +296,35 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         self.assertEqual(review["comment"], "Reviewed with comments")
         self.assertEqual(review["by"], "resilience@example.com")
 
-    def test_relocking_same_reviewer_invalidates_previous_reviews(self):
+    def test_relocking_same_reviewer_keeps_reviews_but_changing_reviewer_explains_why(self):
         self.submitted()
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
         self.assertEqual(self.post("review", reviewRole="area").status_code, 200)
         self.registry.assignments["area_sme"]["lockedAt"] = "2026-10-29"
         self.registry.save()
+        self.scope.revision += 1
+        self.scope.save()
+        data = self.get()
+        self.assertFalse(data["sourceChanged"])
+        self.assertIsNone(data["sourceChangeDetails"])
+        self.assertIn("area", data["questionnaires"][0]["reviews"])
+
+        self.registry.assignments["area_sme"] = {"personIds": ["viewer"], "lockedAt": None}
+        self.registry.audit_log = [{"action": "save", "by": "migration@example.com", "at": timezone.now().isoformat()}]
+        self.registry.save()
         data = self.get()
         self.assertTrue(data["sourceChanged"])
         self.assertEqual(data["questionnaires"][0]["status"], "needs_review")
         self.assertEqual(data["questionnaires"][0]["reviews"], {})
+        details = data["sourceChangeDetails"]
+        change = details["changes"][0]
+        self.assertEqual((change["area"], change["by"], change["byName"]),
+                         ("Stakeholder Registration", "migration@example.com", "Migration"))
+        self.assertIn("added Viewer", change["summary"])
+        self.assertIn("removed Area", change["summary"])
+        self.assertIn("unlocked", change["summary"])
+        self.assertEqual(details["affected"][0]["previousStatus"], "Submitted")
+        self.assertEqual(details["actions"][0]["owner"], "Migration Manager")
 
     def test_multiple_processes_group_dedupe_and_removed_history(self):
         for l2, name, activity in [("Finance", "Invoicing", "Create"), ("Finance", "Invoicing", "Validate"),
@@ -323,7 +342,7 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="execution@example.com")
         self.assertEqual(self.post("sign_off").status_code, 200)
         self.assertFalse(self.get()["ready"])
-        self.scope.assumptions = "Updated assumptions"
+        ScopeStatementLine.objects.filter(statement=self.scope, job_level="JL2").update(final_fte=10)
         self.scope.revision += 1
         self.scope.save()
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")
