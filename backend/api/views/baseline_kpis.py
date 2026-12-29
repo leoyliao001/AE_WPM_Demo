@@ -25,6 +25,7 @@ from api.permissions.attributes_access import (
 )
 from api.services.intake_options import INTAKE_OPTIONS
 from api.services import project_page_edit_lease as edit_leases
+from api.services.gantt_derived import KT_ARTEFACT_COMPLETION_KEY as ARTEFACT_COMPLETION_KEY, baseline_artefact_blockers
 from api.services.project_artefacts import project_permissions
 
 DIMENSIONS = [
@@ -184,6 +185,7 @@ def _permissions(project, email):
         "unlock": bool(access.get("is_super_admin")) or email in migration_manager_roles,
         "weekly": email in weekly_roles,
         "extend": email in weekly_roles,
+        "complete": bool(access.get("is_super_admin")) or email in setup_roles or email in weekly_roles,
         "people": {
             "areaPoc": _assigned_people(registration, "area_poc"),
             "areaSmes": _assigned_people(registration, "area_sme"),
@@ -331,6 +333,8 @@ def _response(project, record, permissions):
         "permissions": permissions,
         "mode": state.get("mode") if state.get("mode") == "group" else "individual",
         "groups": _groups(state, _current_cohorts(project)),
+        "artefactCompletion": state.get(ARTEFACT_COMPLETION_KEY) or None,
+        "artefactHistory": state.get("artefactHistory") if isinstance(state.get("artefactHistory"), list) else [],
         "cohorts": [
             _cohort_data(name, stored_cohorts.get(name), project.target_start_date)
             for name in _current_cohorts(project)
@@ -483,18 +487,153 @@ def _validate_weekly(kpis, current_kpis, weeks):
             continue
         clean_values = []
         for week_index, value in enumerate(values):
-            if value in (None, ""):
-                clean_values.append(None)
-            else:
-                try:
-                    number = float(value)
-                except (TypeError, ValueError):
-                    raise ValueError(f"Week {week_index + 1} must be a number.") from None
-                if not math.isfinite(number):
-                    raise ValueError(f"Week {week_index + 1} must be a finite number.")
-                clean_values.append(str(value))
+            clean_values.append(_clean_week_value(value, week_index))
         result.append({**current, "weeklyValues": clean_values})
     return result
+
+
+def _clean_week_value(value, week_index):
+    if value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Week {week_index + 1} must be a number.") from None
+    if not math.isfinite(number):
+        raise ValueError(f"Week {week_index + 1} must be a finite number.")
+    return str(value)
+
+
+def _optional_int(value, label):
+    return None if value in (None, "") else _int_field(value, label)
+
+
+def _draft_kpi(raw, index, process_options):
+    """Type and length checks only; completeness is enforced by Complete KPI setup."""
+    if not isinstance(raw, dict):
+        raise ValueError("Each KPI must be an object.")
+    kpi_id = str(raw.get("id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", kpi_id):
+        raise ValueError("Each KPI requires a valid ID.")
+    raw_process = raw.get("process") if isinstance(raw.get("process"), list) else []
+    process = list(dict.fromkeys(
+        value.strip() for value in raw_process if isinstance(value, str) and value.strip() in process_options
+    ))
+    dimension = str(raw.get("dimension") or "").strip()
+    name = str(raw.get("kpi") or "").strip()
+    definition = str(raw.get("definition") or "").strip()
+    comments = raw.get("additionalComments", "")
+    if not isinstance(comments, str) or len(comments) > MAX_ADDITIONAL_COMMENTS_LENGTH:
+        raise ValueError(f"KPI {index}: Additional Comments must be text of at most {MAX_ADDITIONAL_COMMENTS_LENGTH} characters.")
+    if len(name) > 50:
+        raise ValueError(f"KPI {index}: enter a KPI name of at most 50 characters.")
+    if len(definition) > 100:
+        raise ValueError(f"KPI {index}: enter a definition of at most 100 characters.")
+    measure = str(raw.get("measure") or "").strip()
+    target_baseline = str(raw.get("targetBaseline") or "").strip()
+    return {
+        "id": kpi_id,
+        "process": process,
+        "dimension": dimension if dimension in DIMENSIONS else "",
+        "kpi": name,
+        "definition": definition,
+        "frequency": "Weekly",
+        "globalTarget": _optional_int(raw.get("globalTarget"), f"KPI {index}: Global Target (%)"),
+        "areaBaseline": _optional_int(raw.get("areaBaseline"), f"KPI {index}: Area Baseline (%)"),
+        "measure": measure if measure in MEASURES else ">=",
+        "targetBaseline": target_baseline if target_baseline in TARGET_BASELINES else "Area",
+        "additionalComments": comments,
+    }
+
+
+def _apply_draft(project, permissions, stored_cohorts, cohort_names, groups, items):
+    if not isinstance(items, list):
+        raise ValueError("Cohort draft data is required.")
+    drafts = {}
+    for item in items:
+        name = str(item.get("name") or "").strip() if isinstance(item, dict) else ""
+        if name not in cohort_names:
+            raise ValueError("Resource Cohorts changed. Reload this page before saving.")
+        drafts[name] = item
+    sources = {group["source"] for group in groups if group["source"]}
+    grouped = {member for group in groups for member in group["members"]}
+    project_countries = set(_project_countries(project))
+    process_options = set(_process_options(project))
+    final_countries = {}
+    for name in cohort_names:
+        existing = _cohort_data(name, stored_cohorts.get(name), project.target_start_date)
+        item = drafts.get(name)
+        if item is None:
+            final_countries[name] = existing["countries"]
+            continue
+        editable = name not in grouped or name in sources
+        if permissions["setup"]:
+            countries = item.get("countries")
+            if not isinstance(countries, list) or any(not isinstance(value, str) for value in countries):
+                raise ValueError(f"{name}: countries must be a list.")
+            countries = list(dict.fromkeys(value.strip() for value in countries if value.strip()))
+            if set(countries) - project_countries:
+                raise ValueError(f"{name} contains a country that is not available for this project's Region and Area.")
+            existing["countries"] = countries
+        if permissions["setup"] and editable:
+            start_date = str(item.get("startDate") or "").strip()
+            if start_date:
+                try:
+                    date.fromisoformat(start_date)
+                except ValueError:
+                    raise ValueError(f"{name}: start date must use YYYY-MM-DD format.") from None
+            existing["startDate"] = start_date
+            raw_kpis = item.get("kpis")
+            if not isinstance(raw_kpis, list) or len(raw_kpis) > 100:
+                raise ValueError(f"{name}: the KPI rows are invalid (maximum 100).")
+            if existing["setupSubmitted"] and existing["setupLocked"]:
+                comments = {
+                    str(raw.get("id") or ""): raw.get("additionalComments", "")
+                    for raw in raw_kpis if isinstance(raw, dict)
+                }
+                for kpi in existing["kpis"]:
+                    value = comments.get(kpi["id"], kpi.get("additionalComments", ""))
+                    if not isinstance(value, str) or len(value) > MAX_ADDITIONAL_COMMENTS_LENGTH:
+                        raise ValueError(f"Additional Comments must be at most {MAX_ADDITIONAL_COMMENTS_LENGTH} characters.")
+                    kpi["additionalComments"] = value
+            elif raw_kpis:
+                kpis = [_draft_kpi(raw, index, process_options) for index, raw in enumerate(raw_kpis, 1)]
+                if len({kpi["id"] for kpi in kpis}) != len(kpis):
+                    raise ValueError(f"{name}: KPI row IDs must be unique.")
+                old_kpis = {kpi.get("id"): kpi for kpi in existing["kpis"]}
+                for kpi in kpis:
+                    old_kpi = old_kpis.get(kpi["id"], {})
+                    kpi["weeklyValues"] = old_kpi.get("weeklyValues", [None] * existing["weeks"])
+                    for key in ("hypercareClosedAt", "hypercareClosedBy"):
+                        if old_kpi.get(key):
+                            kpi[key] = old_kpi[key]
+                existing["kpis"] = kpis
+        if permissions["weekly"] and editable and existing["setupSubmitted"]:
+            raw_values = {
+                str(raw.get("id") or ""): raw.get("weeklyValues")
+                for raw in (item.get("kpis") or []) if isinstance(raw, dict)
+            }
+            for kpi in existing["kpis"]:
+                values = raw_values.get(kpi["id"])
+                if kpi.get("hypercareClosedAt") or not isinstance(values, list) or len(values) != existing["weeks"]:
+                    continue
+                kpi["weeklyValues"] = [_clean_week_value(value, index) for index, value in enumerate(values)]
+        stored_cohorts[name] = existing
+        final_countries[name] = existing["countries"]
+    owners = {}
+    for name, countries in final_countries.items():
+        for country in countries:
+            if country in owners:
+                raise ValueError(f"{country} is assigned to both {owners[country]} and {name}. A country can only be assigned to one Cohort.")
+            owners[country] = name
+    for group in groups:
+        if group["source"] not in stored_cohorts:
+            continue
+        source = _cohort_data(group["source"], stored_cohorts[group["source"]], project.target_start_date)
+        for member in group["members"]:
+            if member != group["source"]:
+                target = _cohort_data(member, stored_cohorts.get(member), project.target_start_date)
+                stored_cohorts[member] = _sync_group_cohort(source, target)
 
 
 def _save_record(project, record, state, email):
@@ -505,6 +644,21 @@ def _save_record(project, record, state, email):
     record.updated_by = email
     record.save()
     return record
+
+
+def _action_denied(action, permissions):
+    message = None
+    if action in {"setup", "details", "country"} and not permissions["setup"]:
+        message = "Only the assigned Area POC, Area SME, Migration Manager, or Super Admin can save KPI setup."
+    elif action in {"unlock", "reopen_hypercare", "unlock_artefact"} and not permissions["unlock"]:
+        message = "Only the assigned Migration Manager or a Super Admin can unlock KPI setup or the artefact."
+    elif action in {"mode", "group", "delete_group"} and not permissions["unlock"]:
+        message = "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."
+    elif action in {"weekly", "extend", "close_hypercare"} and not permissions["weekly"]:
+        message = "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."
+    elif action in {"draft", "complete_artefact"} and not permissions["complete"]:
+        message = "Only assigned Baseline & KPI editors can save drafts or complete the artefact."
+    return Response({"error": message}, status=403) if message else None
 
 
 @api_view(["GET", "PUT"])
@@ -525,16 +679,11 @@ def baseline_kpis(request, project_id):
         return Response(_response(project, record, permissions))
 
     action = str(request.data.get("action") or "")
-    if action not in {"setup", "details", "unlock", "weekly", "extend", "mode", "group", "delete_group", "country", "close_hypercare", "reopen_hypercare"}:
+    if action not in {"setup", "details", "unlock", "weekly", "extend", "mode", "group", "delete_group", "country", "close_hypercare", "reopen_hypercare", "draft", "complete_artefact", "unlock_artefact"}:
         return Response({"error": "Choose a valid Baseline & KPI save action."}, status=400)
-    if action in {"setup", "details", "country"} and not permissions["setup"]:
-        return Response({"error": "Only the assigned Area POC, Area SME, Migration Manager, or Super Admin can save KPI setup."}, status=403)
-    if action in {"unlock", "reopen_hypercare"} and not permissions["unlock"]:
-        return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock KPI setup."}, status=403)
-    if action in {"mode", "group", "delete_group"} and not permissions["unlock"]:
-        return Response({"error": "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."}, status=403)
-    if action in {"weekly", "extend", "close_hypercare"} and not permissions["weekly"]:
-        return Response({"error": "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."}, status=403)
+    denied = _action_denied(action, permissions)
+    if denied:
+        return denied
 
     try:
         revision = _revision(request.data.get("revision"))
@@ -546,14 +695,9 @@ def baseline_kpis(request, project_id):
         if not project:
             return Response({"error": "Project not found."}, status=404)
         permissions = _permissions(project, email)
-        if action in {"setup", "details", "country"} and not permissions["setup"]:
-            return Response({"error": "Only the assigned Area POC, Area SME, Migration Manager, or Super Admin can save KPI setup."}, status=403)
-        if action in {"unlock", "reopen_hypercare"} and not permissions["unlock"]:
-            return Response({"error": "Only the assigned Migration Manager or a Super Admin can unlock KPI setup."}, status=403)
-        if action in {"mode", "group", "delete_group"} and not permissions["unlock"]:
-            return Response({"error": "Only the assigned Migration Manager or a Super Admin can change modes or manage groups."}, status=403)
-        if action in {"weekly", "extend", "close_hypercare"} and not permissions["weekly"]:
-            return Response({"error": "Only the assigned GSC SME, GSC Leaders, or Migration Manager can update weekly results or extend Hypercare."}, status=403)
+        denied = _action_denied(action, permissions)
+        if denied:
+            return denied
         lease = ProjectPageEditLease.objects.filter(project=project, page="baseline-kpis").first()
         if not edit_leases.verify(lease, email, request.data.get("editToken")):
             return Response({"error": "Your edit session is not active. Reload and start editing again.", "code": "edit_lease_lost"}, status=409)
@@ -572,6 +716,29 @@ def baseline_kpis(request, project_id):
         mode = "group" if old_state.get("mode") == "group" else "individual"
         groups = _groups(old_state, cohort_names)
 
+        completion = old_state.get(ARTEFACT_COMPLETION_KEY)
+        if action in {"complete_artefact", "unlock_artefact"}:
+            reason = str(request.data.get("reason") or "").strip()
+            at = timezone.now().isoformat()
+            if action == "complete_artefact":
+                if completion:
+                    return Response({"error": "Baseline & KPIs is already completed."}, status=409)
+                blockers = baseline_artefact_blockers(old_state, cohort_names)
+                if blockers:
+                    return Response({"error": "Complete every Cohort's KPI setup and close Hypercare for every KPI before completing the artefact.", "blockers": blockers}, status=400)
+                old_state[ARTEFACT_COMPLETION_KEY] = {"at": at, "by": email}
+            else:
+                if not completion:
+                    return Response({"error": "Baseline & KPIs is not completed."}, status=409)
+                if not 0 < len(reason) <= MAX_SETUP_UNLOCK_REASON_LENGTH:
+                    return Response({"error": "Enter an unlock reason of 1 to 2000 characters."}, status=400)
+                old_state.pop(ARTEFACT_COMPLETION_KEY, None)
+            history = old_state.get("artefactHistory") if isinstance(old_state.get("artefactHistory"), list) else []
+            old_state["artefactHistory"] = [*history[-199:], {"action": action, "by": email, "at": at, "reason": reason}]
+            record = _save_record(project, record, {**old_state, "cohorts": stored_cohorts}, email)
+            return Response(_response(project, record, permissions))
+        if completion:
+            return Response({"error": "Baseline & KPIs is completed and locked. A Migration Manager or Super Admin must unlock the artefact before editing."}, status=409)
         if mode == "group" and action in {"setup", "details", "unlock", "weekly", "extend", "close_hypercare", "reopen_hypercare"}:
             item = request.data.get("cohort")
             name = (
@@ -586,7 +753,10 @@ def baseline_kpis(request, project_id):
                 return Response({"error": f"Only source Cohort {group['source']} can be edited. Countries remain independent."}, status=403)
 
         try:
-            if action == "mode":
+            if action == "draft":
+                _apply_draft(project, permissions, stored_cohorts, cohort_names, groups, request.data.get("cohorts"))
+
+            elif action == "mode":
                 new_mode = request.data.get("mode")
                 if not isinstance(new_mode, str) or new_mode not in {"individual", "group"}:
                     raise ValueError("Choose a valid Baseline & KPI mode.")

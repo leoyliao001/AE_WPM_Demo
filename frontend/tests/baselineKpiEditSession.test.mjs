@@ -29,7 +29,7 @@ test('Baseline edit session gates source and countries and retains drafts after 
     revision: 0, projectName: 'Test', migrationRequestId: 'TEST', mode: 'group',
     groups: [{ id: '1', name: 'Group', members: ['A', 'B'], source: 'A' }],
     countries: ['China', 'Mongolia'], processOptions: [],
-    permissions: { setup: true, weekly: true, unlock: true, extend: true, people: {} },
+    permissions: { setup: true, weekly: true, unlock: true, extend: true, complete: true, people: {} },
     cohorts: [cohort('A', ['China']), cohort('B', ['Mongolia'])],
   }
   let locked = false
@@ -37,7 +37,7 @@ test('Baseline edit session gates source and countries and retains drafts after 
   let posted
   let revoke = false
   const status = () => ({
-    locked, ownerEmail: locked ? 'editor@example.com' : undefined,
+    locked, canEdit: true, ownerEmail: locked ? 'editor@example.com' : undefined,
     serverTime: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 600000).toISOString(),
     heartbeatExpiresAt: new Date(Date.now() + 75000).toISOString(),
@@ -57,7 +57,12 @@ test('Baseline edit session gates source and countries and retains drafts after 
       posted = body
       if (!revoke) {
         data.revision += 1
-        data.cohorts.find(item => item.name === body.cohortName).countries = [...body.countries]
+        if (body.action === 'draft') {
+          data.cohorts = data.cohorts.map((item, index) => ({
+            ...item, countries: [...body.cohorts[index].countries], kpis: structuredClone(body.cohorts[index].kpis),
+          }))
+        }
+        if (body.action === 'complete_artefact') data.artefactCompletion = { at: new Date().toISOString(), by: 'editor@example.com' }
         return { data: structuredClone(data) }
       }
       locked = false
@@ -83,7 +88,7 @@ test('Baseline edit session gates source and countries and retains drafts after 
     const vm = instance.$.setupState
     assert.equal(vm.canEditCountry(), false)
     assert.equal(vm.canEditDefinitions(vm.record.cohorts[0]), false)
-    await vm.startEditing()
+    await vm.session.start()
     assert.equal(vm.dirty, false)
     assert.equal(vm.canEditCountry(), true)
     assert.equal(vm.canEditDefinitions(vm.record.cohorts[0]), true)
@@ -98,27 +103,38 @@ test('Baseline edit session gates source and countries and retains drafts after 
     vm.record.cohorts[0].kpis[0].kpi = 'Unsaved'
     vm.syncGroupDraft(vm.record, vm.record.cohorts[0], 'kpis')
     assert.equal(vm.dirty, true)
-    await vm.saveCountry(vm.record.cohorts[1])
-    assert.equal(vm.record.cohorts[0].kpis[0].kpi, 'Unsaved')
+    await vm.saveDraft()
+    assert.equal(posted.action, 'draft')
+    assert.equal(posted.cohorts[1].kpis[0].kpi, 'Unsaved')
     assert.equal(vm.record.cohorts[1].kpis[0].kpi, 'Unsaved')
+    assert.equal(vm.dirty, false)
+    vm.record.cohorts[0].kpis[0].kpi = 'Unsaved again'
     assert.equal(vm.dirty, true)
-    await vm.finishEditing()
+    await vm.session.finish()
     assert.equal(locked, true)
     confirm = true
     revoke = true
     await vm.saveSetup(vm.record.cohorts[0])
     assert.equal(posted.editToken, 'token')
     assert.equal(vm.canEditCountry(), false)
-    assert.equal(vm.record.cohorts[0].kpis[0].kpi, 'Unsaved')
-    assert.match(vm.leaseError, /revoked/)
-    await vm.startEditing()
+    assert.equal(vm.record.cohorts[0].kpis[0].kpi, 'Unsaved again')
+    assert.match(vm.session.error.value, /revoked/)
+    await vm.session.start()
     assert.equal(vm.canEditCountry(), true)
-    assert.equal(vm.record.cohorts[0].kpis[0].kpi, '')
+    assert.equal(vm.record.cohorts[0].kpis[0].kpi, 'Unsaved')
     vm.record.cohorts[0].kpis[0].kpi = 'Discard on finish'
-    await vm.finishEditing()
+    await vm.session.finish()
     assert.equal(locked, false)
     assert.equal(vm.dirty, false)
     assert.equal(vm.canEditCountry(), false)
+    revoke = false
+    await vm.session.start()
+    await vm.updateArtefactCompletion('complete_artefact')
+    assert.equal(posted.action, 'complete_artefact')
+    assert.ok(vm.artefactCompletion)
+    assert.equal(vm.canEditCountry(), false)
+    assert.equal(vm.canEditDefinitions(vm.record.cohorts[0]), false)
+    await vm.session.finish()
     app.unmount()
   } finally {
     axios.get = original.get

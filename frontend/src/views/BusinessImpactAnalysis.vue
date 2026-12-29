@@ -283,7 +283,7 @@ function addMitigation() {
 }
 async function act(action, extra = {}) {
   const ok = await save(action, { processId: questionnaire.value.id, questionnaire: questionnaire.value, ...extra })
-  if (ok && action !== 'save_comment') { reopenReason.value = ''; reviewComment.value = '' }
+  if (ok && action !== 'save_comment') { reopenReason.value = ''; reviewComment.value = storedComment.value?.comment || '' }
   return ok
 }
 function openUnlockDialog() {

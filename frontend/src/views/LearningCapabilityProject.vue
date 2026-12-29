@@ -5,6 +5,9 @@
       <p v-else-if="error && !project" class="feedback feedback--error" role="alert">{{ error }} <button type="button" @click="loadProject">Retry</button></p>
       <template v-else-if="project">
         <p v-if="error" class="feedback feedback--error" role="alert">{{ error }}</p>
+        <ul v-if="completionBlockers.length" class="feedback feedback--error" aria-label="Incomplete Knowledge Transfer items">
+          <li v-for="blocker in completionBlockers" :key="blocker">{{ blocker }}</li>
+        </ul>
         <p v-if="legacyDraftAvailable" class="note note--warning" role="status">
           This browser contains an older local draft that is not in the project database.
           <button type="button" class="inline-action" :disabled="!canEdit" @click="importLegacyDraft">Import browser draft</button>
@@ -19,28 +22,19 @@
               <span>Area: <b>{{ project.areas?.join(', ') || '—' }}</b></span>
               <span>Product: <b>{{ project.products?.join(', ') || '—' }}</b></span>
             </div>
+            <div class="kt-heading__status" role="status">{{ dirty ? '● Unsaved changes' : success }}</div>
           </div>
-          <button type="button" class="kt-button" @click="exportKnowledgeTransfer">↓ Export</button>
+          <div class="kt-heading__actions compact-actions">
+            <ProjectEditSessionBar :session="session" inline />
+            <mc-button v-if="learningAccess.edit && !artefactCompletion" appearance="neutral" variant="outlined" fit="small" :label="saving ? 'Saving…' : 'Save Draft'" :disabled="!dirty || !canEdit || saving || (legacyDraftAvailable && !legacyDraftHandled)" @click="saveProject" />
+            <mc-button v-if="learningAccess.edit && !artefactCompletion" appearance="primary" fit="small" label="Complete Artefact" :disabled="!canEdit || saving" @click="updateArtefactCompletion('complete_artefact')" />
+            <mc-button v-if="learningAccess.edit && artefactCompletion" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="!leaseCanEdit || saving" @click="updateArtefactCompletion('unlock_artefact')" />
+            <mc-button appearance="neutral" variant="outlined" fit="small" label="Export" icon="tray-arrow-down" @click="exportKnowledgeTransfer" />
+            <mc-button appearance="neutral" variant="outlined" fit="small" label="Reload" icon="arrow-clockwise" :disabled="loading || saving" @click="reloadProject" />
+          </div>
         </div>
-        <section class="kt-session" aria-label="Page edit session">
-          <div class="kt-session__status">
-            <strong v-if="leaseCanEdit">Editing: {{ leaseStatus.ownerEmail }} · {{ Math.floor(leaseRemaining / 60) }}:{{ String(leaseRemaining % 60).padStart(2, '0') }} remaining</strong>
-            <strong v-else-if="leaseStatus.locked">Editing: {{ leaseStatus.ownerEmail }}</strong>
-            <strong v-else>Page is available for editing</strong>
-            <p v-if="leaseCanEdit && leaseRemaining <= 120" class="kt-session__message kt-session__message--warning">Your edit session is ending soon. Save your changes before time runs out.</p>
-            <p v-else-if="leaseToken && !leaseCanEdit" class="kt-session__message">Editing is paused until your session can be verified.</p>
-            <p v-else-if="!leaseCanEdit" class="kt-session__message">This page is read-only until you start an edit session. Sessions last up to 10 minutes.</p>
-            <p v-if="leaseError" class="kt-session__message kt-session__message--error" role="alert">{{ leaseError }}</p>
-          </div>
-          <div class="kt-session__actions">
-            <label v-if="!leaseToken" class="kt-session__refresh"><input v-model="leaseAutoRefresh" type="checkbox" role="switch" /> Auto refresh every 10 seconds</label>
-            <button v-if="!leaseToken" type="button" class="kt-button" :disabled="leaseRefreshing || leaseBusy" @click="refreshLeaseStatus">Refresh</button>
-            <button v-if="!leaseToken && leaseStatus.locked && leaseStatus.canOverride" type="button" class="kt-button" :disabled="overrideBusy || leaseBusy" @click="overrideEditing">Override edit session</button>
-            <button v-if="leaseToken" type="button" class="kt-button" :disabled="saving || leaseBusy" @click="finishEditing">Finish editing</button>
-            <button v-else-if="learningAccess.edit" type="button" class="kt-button kt-button--primary" :disabled="saving || leaseBusy || leaseStatus.locked" @click="startEditing">Edit</button>
-          </div>
-        </section>
         <div class="kt-body">
+        <p v-if="artefactCompletion" class="note" role="status">Artefact locked by {{ artefactCompletion.by }} · {{ formatDateTime(artefactCompletion.at) }}. Unlock before making changes.</p>
         <section class="summary-tiles" aria-label="Project learning summary">
           <article><span>Approved FTEs</span><b>{{ approvedFtes }}</b><small>From project resources</small></article>
           <article><span>Cohorts planned</span><b>{{ cohorts.length }}</b><small>{{ allocatedFtes }} of {{ approvedFtes }} FTE in cohorts</small></article>
@@ -58,7 +52,7 @@
             <button type="button" class="inline-action" @click="downloadFile(file)">Download</button>
           </div>
           <div v-for="(file, index) in pendingAttachments" :key="index" class="attachment-row">
-            <span>{{ file.name }} · Pending upload — click Save below</span>
+            <span>{{ file.name }} · Pending upload — select Save Draft above</span>
             <button type="button" class="inline-action" :disabled="saving || !canEdit" @click="pendingAttachments.splice(index, 1)">Remove</button>
           </div>
           <p v-if="attachmentError" role="alert" class="feedback--error">{{ attachmentError }}</p>
@@ -171,7 +165,7 @@
         </section>
 
         <section v-else class="kt-section">
-          <p class="note">Enter one row per FTE in each cohort. Pass mark: 80%. Foundational scores are N/A when the cohort goes straight to KT. Attach one evidence file for the whole project. Save, then complete GSC (Foundational) and Area (KT) scores separately for each cohort to record their Gantt Actual dates.</p>
+          <p class="note">Enter one row per FTE in each cohort. Pass mark: 80%. Foundational scores are N/A when the cohort goes straight to KT. Attach one evidence file for the whole project. Select Save Draft, then complete GSC (Foundational) and Area (KT) scores separately for each cohort to record their Gantt Actual dates.</p>
           <div v-if="cohorts.length" class="cohort-tabs">
             <button v-for="cohort in cohorts" :key="cohort.name" type="button" :class="{ active: selectedScoreCohort === cohort.name }" @click="selectedScoreCohort = cohort.name">
               {{ cohort.name }}<small>{{ scoreRows(cohort).length }} FTE · {{ scoreCompletion(cohort) }} scored</small>
@@ -224,12 +218,6 @@
           <p v-else class="empty-state">No cohorts yet. Create cohorts in TAA › Resources first.</p>
         </section>
 
-        <footer class="kt-footer">
-          <span role="status">{{ dirty ? '● Unsaved changes' : success }}</span>
-          <span class="toolbar-spacer" />
-          <button type="button" class="kt-button" :disabled="loading" @click="reloadProject">↻ Reload</button>
-          <button type="button" class="kt-button kt-button--primary" :disabled="!dirty || !canEdit || saving || (legacyDraftAvailable && !legacyDraftHandled)" @click="saveProject">{{ saving ? 'Saving…' : 'Save' }}</button>
-        </footer>
         <div v-if="notice" class="kt-toast" role="status">{{ notice }}</div>
         </div>
       </template>
@@ -243,16 +231,11 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import axios from 'axios'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
-import { useProjectPageEditLease } from '../composables/useProjectPageEditLease.js'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 
 const route = useRoute()
 const projectId = computed(() => String(route.params.id || ''))
-const {
-  status: leaseStatus, token: leaseToken, busy: leaseBusy, refreshing: leaseRefreshing,
-  autoRefresh: leaseAutoRefresh, error: leaseError, remaining: leaseRemaining,
-  canEdit: leaseCanEdit, acquire: acquireLease, release: releaseLease,
-  refresh: refreshLeaseStatus, invalidate: invalidateLease,
-} = useProjectPageEditLease(projectId, 'learning-capability')
 const fromTollGates = computed(() => route.query.from === 'toll-gates')
 const backTo = computed(() => fromTollGates.value
   ? { path: '/toll-gates', query: { project: route.params.id, from: 'project-dashboard' } }
@@ -264,10 +247,16 @@ const project = ref(null)
 const record = ref(null)
 const loading = ref(false)
 const error = ref('')
+const completionBlockers = ref([])
 const success = ref('')
 const dirty = ref(false)
 const saving = ref(false)
-const overrideBusy = ref(false)
+// Registered before the session guard so a cancelled discard prompt keeps the edit session.
+onBeforeRouteUpdate(to => String(to.params.id || '') === projectId.value || !dirty.value || window.confirm('Discard unsaved Knowledge Transfer changes?'))
+const session = useArtefactEditSession('learning-capability', {
+  reload: loadProject, dirty, pending: computed(() => loading.value || saving.value), eligible: () => Boolean(learningAccess.value.edit),
+})
+const { token: leaseToken, canEdit: leaseCanEdit, invalidate: invalidateLease } = session
 const notice = ref('')
 const activeTab = ref('foundation')
 const selectedCohort = ref('')
@@ -360,7 +349,8 @@ const storageId = computed(() => project.value?.migrationRequestId || String(rou
 const legacyStorageKey = computed(() => `wpm_kt_v2_${storageId.value}`)
 const legacyEvidenceKey = computed(() => `wpm_kt_evidence_${storageId.value}`)
 const learningCapabilityUrl = computed(() => `/api/migration-dashboard/projects/${encodeURIComponent(route.params.id)}/learning-capability/`)
-const canEdit = computed(() => Boolean(learningAccess.value.edit && leaseCanEdit.value))
+const artefactCompletion = computed(() => learningRecord.value.artefactCompletion)
+const canEdit = computed(() => Boolean(learningAccess.value.edit && leaseCanEdit.value && !artefactCompletion.value))
 useTopbarNotice(computed(() => {
   if (!project.value || loading.value) return null
   const warnings = []
@@ -412,6 +402,7 @@ async function cohortCompletionAction(action, tab, name, reason = '') {
   if (!canEdit.value || saving.value) return
   saving.value = true
   error.value = ''
+  completionBlockers.value = []
   try {
     const { data } = await axios.put(learningCapabilityUrl.value, { action, tab, cohort: name, reason, editToken: leaseToken.value })
     learningRecord.value = { ...learningRecord.value, completion: data.completion, completionHistory: data.completionHistory, revision: data.revision, updatedAt: data.updatedAt, updatedBy: data.updatedBy }
@@ -664,6 +655,7 @@ async function loadProject() {
   }
   loading.value = true
   error.value = ''
+  completionBlockers.value = []
   project.value = null
   try {
     const { data } = await axios.get(`/api/migration-dashboard/projects/${encodeURIComponent(id)}/resources/`)
@@ -699,35 +691,6 @@ async function loadProject() {
     loading.value = false
   }
 }
-async function startEditing() {
-  if (dirty.value && !window.confirm('Reload the latest data and discard unsaved inputs before starting a new edit session?')) return
-  if (!await acquireLease()) return
-  if (!await loadProject() && !await releaseLease()) {
-    await invalidateLease('Unable to load the latest data or release the edit session. The session will expire automatically.')
-  }
-}
-async function finishEditing() {
-  if (dirty.value && !window.confirm('Some inputs are not saved. Discard them and finish editing?')) return
-  if (await releaseLease()) await loadProject()
-}
-async function overrideEditing() {
-  const reason = window.prompt('Reason for overriding the active edit session:')
-  if (reason === null) return
-  if (!reason.trim()) {
-    error.value = 'Enter a reason to override the active edit session.'
-    return
-  }
-  overrideBusy.value = true
-  error.value = ''
-  try {
-    await axios.post(`/api/migration-dashboard/projects/${encodeURIComponent(projectId.value)}/edit-lease/learning-capability/`, { action: 'override', reason: reason.trim() })
-    await refreshLeaseStatus()
-  } catch (caught) {
-    error.value = caught.response?.data?.error || 'Unable to override the edit session.'
-  } finally {
-    overrideBusy.value = false
-  }
-}
 async function reloadProject() {
   if (dirty.value && !window.confirm('Discard unsaved Knowledge Transfer changes?')) return
   success.value = ''
@@ -737,6 +700,7 @@ async function saveProject() {
   if (!canEdit.value || saving.value) return
   saving.value = true
   error.value = ''
+  completionBlockers.value = []
   try {
     const payload = new FormData()
     payload.append('state', JSON.stringify(training.value))
@@ -761,6 +725,41 @@ async function saveProject() {
   } catch (caught) {
     error.value = caught.response?.data?.error || 'Unable to save L&D data to the project database.'
     if (caught.response?.data?.code === 'edit_lease_lost') await invalidateLease(error.value)
+  } finally {
+    saving.value = false
+  }
+}
+async function updateArtefactCompletion(action) {
+  if (!learningAccess.value.edit || !leaseCanEdit.value || saving.value) return
+  completionBlockers.value = []
+  if (dirty.value) {
+    error.value = 'Select Save Draft before completing Knowledge Transfer.'
+    return
+  }
+  let reason = ''
+  if (action === 'unlock_artefact') {
+    const input = window.prompt('Reason for unlocking Knowledge Transfer:')
+    if (input === null) return
+    reason = input.trim()
+    if (!reason) {
+      error.value = 'Enter a reason to unlock Knowledge Transfer.'
+      return
+    }
+  }
+  saving.value = true
+  error.value = ''
+  try {
+    const { data } = await axios.put(learningCapabilityUrl.value, {
+      action, reason, revision: learningRecord.value.revision, editToken: leaseToken.value,
+    })
+    learningRecord.value = data
+    success.value = action === 'complete_artefact' ? 'Knowledge Transfer completed and locked.' : 'Knowledge Transfer unlocked. Cohort completions are unchanged.'
+    showNotice(success.value)
+  } catch (caught) {
+    const details = caught.response?.data
+    error.value = details?.error || 'Unable to update Knowledge Transfer artefact completion.'
+    completionBlockers.value = Array.isArray(details?.blockers) ? details.blockers : []
+    if (details?.code === 'edit_lease_lost') await invalidateLease(error.value)
   } finally {
     saving.value = false
   }
@@ -884,13 +883,6 @@ function beforeUnload(event) {
   event.returnValue = ''
 }
 onBeforeRouteLeave(() => !dirty.value || window.confirm('Discard unsaved Knowledge Transfer changes?'))
-onBeforeRouteUpdate(async to => {
-  if (String(to.params.id || '') !== projectId.value) {
-    if (dirty.value && !window.confirm('Discard unsaved Knowledge Transfer changes?')) return false
-    if (leaseToken.value && !await releaseLease()) return false
-  }
-  return true
-})
 watch(() => route.params.id, loadProject)
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
@@ -904,26 +896,17 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .kt-page { --ink: #101828; --muted: #667085; --line: #d9e1e8; --blue: #0073ab; background: #fff; color: var(--ink); flex: 1 0 auto; min-height: 100%; }
-.kt-content { padding: 22px 24px 40px; }
-.kt-heading, .title-row, .project-context, .toolbar, .kt-footer { align-items: center; display: flex; gap: 10px; }
+.kt-content { padding: 22px 24px 12px; }
+.kt-heading, .title-row, .project-context, .toolbar { align-items: center; display: flex; gap: 10px; }
 .kt-heading { align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
 .kt-heading__details { min-width: 0; }
-.kt-session { align-items: center; background: #f7fafc; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-wrap: wrap; gap: 16px 24px; justify-content: space-between; margin-bottom: 20px; padding: 16px 18px; }
+.kt-heading__actions { justify-content: flex-end; }
+.kt-heading__status { color: var(--muted); font-size: 12px; }
+.kt-heading__status:not(:empty) { margin-top: 4px; }
 .kt-attachments { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; padding: 6px 14px; font-size: 12px; }
 .attachment-row { display: flex; align-items: center; gap: 12px; padding: 5px 0; }
 .attachment-row + .attachment-row { border-top: 1px solid var(--line); }
 .attachment-row span { flex: 1; overflow-wrap: anywhere; color: var(--muted); }
-.kt-session__status { flex: 1 1 320px; min-width: 0; }
-.kt-session__status strong { color: #17324d; font-size: 14px; overflow-wrap: anywhere; }
-.kt-session__message { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 4px 0 0; }
-.kt-session__message--warning { color: #9a5a00; }
-.kt-session__message--error { color: #b42318; }
-.kt-session__actions { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; }
-.kt-session__refresh { align-items: center; color: #344054; cursor: pointer; display: inline-flex; font-size: 12px; gap: 8px; margin-right: 6px; }
-.kt-session__refresh input { accent-color: var(--blue); cursor: pointer; height: 16px; margin: 0; width: 16px; }
-.kt-session .kt-button--primary { min-width: 72px; }
-.kt-session .kt-button--primary:hover:not(:disabled) { background: #005a87; border-color: #005a87; }
-.kt-session .kt-button:focus-visible, .kt-session__refresh input:focus-visible { outline: 2px solid #0073ab; outline-offset: 2px; }
 .title-row { flex-wrap: wrap; gap: 14px; }.title-row h1 { color: #102542; font-family: 'Maersk Headline', 'Maersk Text', sans-serif; font-size: 29px; letter-spacing: -.025em; line-height: 1.15; margin: 0; }
 .project-chip { border-radius: 12px; font-size: 10px; font-weight: 700; padding: 4px 9px; }
 .project-chip { background: #eef2f6; color: #344054; }
@@ -942,8 +925,8 @@ onBeforeUnmount(() => {
 .toolbar { align-items: end; flex-wrap: wrap; margin: 10px 0; }.toolbar label { color: #344054; display: grid; font-size: 10px; font-weight: 700; gap: 4px; min-width: 140px; }.toolbar select { min-width: 150px; }.toolbar-spacer { flex: 1; }.copy-control { min-width: 150px; }.kt-button { align-items: center; background: #fff; border: 1px solid #b9c3cd; border-radius: 5px; color: #344054; cursor: pointer; display: inline-flex; font: 600 10px 'Maersk Text', sans-serif; gap: 5px; justify-content: center; min-height: 29px; padding: 0 10px; text-decoration: none; white-space: nowrap; }.kt-button:hover:not(:disabled) { background: #f3f8fa; }.kt-button:disabled { cursor: not-allowed; opacity: .5; }.kt-button--primary { background: var(--blue); border-color: var(--blue); color: #fff; }.kt-button--danger { color: #b42318; }.expand-button { background: none; border: 0; color: var(--blue); cursor: pointer; font-size: 15px; }.l4-row .indent { padding-left: 24px; }.empty-state { color: var(--muted); padding: 22px !important; text-align: center; white-space: normal !important; }
 .score-summary { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0; max-width: 700px; }.score-summary b { font-size: 18px; }.score-summary article { align-content: center; grid-template-columns: 1fr; }.score-toolbar { align-items: end; }.evidence-link { background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-size: 10px; max-width: 200px; overflow: hidden; padding: 0; text-align: left; text-decoration: underline; text-overflow: ellipsis; white-space: nowrap; }.na-label { color: var(--muted); font-size: 10px; }.result-pill { border-radius: 10px; display: inline-block; font-size: 10px; padding: 3px 8px; }.result-pill--pass { background: #e3f5ea; color: #167a3e; }.result-pill--fail { background: #fde8e7; color: #b42318; }.result-pill--pending { background: #eef0f2; color: #475467; }
 .inline-action { background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-weight: 700; }
-.kt-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; margin-top: 12px; padding: 10px 0; }.feedback { color: var(--muted); font-size: 11px; }.feedback--error { color: #b42318; }.feedback button { background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-weight: 700; }.kt-toast { background: #0b2a4a; border-radius: 7px; bottom: 20px; color: #fff; left: 50%; padding: 9px 15px; position: fixed; transform: translateX(-50%); z-index: 10; }
-.summary-tiles span, .score-summary span, .summary-tiles small, .score-summary small, .legend, .kt-footer { font-size: 12px; }
+.feedback { color: var(--muted); font-size: 11px; }.feedback--error { color: #b42318; }.feedback button { background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-weight: 700; }.kt-toast { background: #0b2a4a; border-radius: 7px; bottom: 20px; color: #fff; left: 50%; padding: 9px 15px; position: fixed; transform: translateX(-50%); z-index: 10; }
+.summary-tiles span, .score-summary span, .summary-tiles small, .score-summary small, .legend { font-size: 12px; }
 .summary-tiles article, .score-summary article { padding: 14px 16px; }
 .kt-tabs button, .cohort-tabs button { font-size: 13px; padding: 10px 14px; }
 .kt-tabs small, .cohort-tabs small { font-size: 11px; }

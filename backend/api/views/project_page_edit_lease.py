@@ -89,13 +89,10 @@ def project_page_edit_lease(request, project_id, page):
             return Response({"error": "You do not have permission to view this page."}, status=403)
         lease = ProjectPageEditLease.objects.filter(project=project, page=page).first()
         if request.method == "GET":
-            return Response({
-                **leases.status(lease),
-                **({"canOverride": is_super_admin(email), "canEdit": can_edit} if page != "baseline-kpis" else {}),
-            })
+            return Response({**leases.status(lease), "canOverride": is_super_admin(email), "canEdit": can_edit})
 
         action = request.data.get("action")
-        if page != "baseline-kpis" and action == "override":
+        if action == "override":
             if not is_super_admin(email):
                 return Response({"error": "Only a Super Admin can override an edit session."}, status=403)
             if not leases.active(lease):

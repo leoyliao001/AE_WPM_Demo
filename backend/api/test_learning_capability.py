@@ -257,6 +257,55 @@ class LearningCapabilityTests(TestCase):
         self.assertNotIn("_completionHistory", reopened.data["state"])
         self.assertFalse(ProjectMilestoneCompletion.objects.filter(milestone_id="kt-gsc-training-plan").exists())
 
+    def test_artefact_requires_all_current_cohorts_and_locks_writes_until_unlocked(self):
+        from api.models import ProjectResources
+        from api.services.gantt_derived import KT_TAB_MILESTONES
+        from api.views.project_gantt import _phase_tracker_states
+
+        resources = ProjectResources.objects.create(project=self.project, rows=[{"id": "r1", "cohort": "Wave 1"}])
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        token = self.acquire()
+
+        def update(**payload):
+            return self.client.put(self.url, {**payload, "editToken": token}, format="json")
+
+        def phase():
+            return _phase_tracker_states(self.project)["phase-knowledge-transfer"]
+
+        saved = update(revision=0, state=self.state())
+        self.assertEqual(saved.status_code, 200, saved.data)
+        revision = saved.data["revision"]
+        blocked = update(action="complete_artefact", revision=revision)
+        self.assertEqual(blocked.status_code, 400)
+        self.assertEqual(len(blocked.data["blockers"]), 4)
+        self.assertIn("Wave 1", blocked.data["blockers"][0])
+        for tab in KT_TAB_MILESTONES:
+            completion = update(action="complete_cohort", tab=tab, cohort="Wave 1")
+            self.assertEqual(completion.status_code, 200, completion.data)
+        self.assertEqual(phase()["status"], "in_progress")
+        revision = completion.data["revision"]
+        locked = update(action="complete_artefact", revision=revision)
+        self.assertEqual(locked.status_code, 200, locked.data)
+        self.assertEqual(locked.data["artefactCompletion"]["by"], "manager@example.com")
+        self.assertEqual(phase()["status"], "secured")
+        revision = locked.data["revision"]
+        self.assertEqual(update(revision=revision, state=self.state()).status_code, 409)
+        self.assertEqual(update(action="reopen_cohort", tab="area", cohort="Wave 1", reason="Revise").status_code, 409)
+
+        resources.rows.append({"id": "r2", "cohort": "Wave 2"})
+        resources.save(update_fields=["rows"])
+        self.assertTrue(phase()["needsReview"])
+        self.assertEqual(phase()["status"], "in_progress")
+        self.assertEqual(update(action="unlock_artefact", revision=revision).status_code, 400)
+        unlocked = update(action="unlock_artefact", revision=revision, reason="New cohort")
+        self.assertEqual(unlocked.status_code, 200, unlocked.data)
+        self.assertIsNone(unlocked.data["artefactCompletion"])
+        self.assertEqual(unlocked.data["completion"], locked.data["completion"])
+        self.assertEqual(unlocked.data["completionHistory"][-1]["reason"], "New cohort")
+        blocked = update(action="complete_artefact", revision=unlocked.data["revision"])
+        self.assertEqual(blocked.status_code, 400)
+        self.assertTrue(all(message.startswith("Wave 2:") for message in blocked.data["blockers"]))
+
     def test_training_scores_complete_per_cohort_and_score_type(self):
         from api.models import ProjectResources
         from api.services.gantt_derived import derived_states

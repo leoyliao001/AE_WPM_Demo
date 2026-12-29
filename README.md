@@ -227,8 +227,16 @@ stored in SQL Server. Only the Migration Manager assigned in Stakeholder
 Registration or a Platform Super Admin can save L&D records. TAA Resources
 continues to use the existing project `ProjectResources` database record.
 The Knowledge Transfer Attachments panel is shared across all tabs for a project.
-Choose Edit → Add files → Save to append multiple files (5 MB each). Project
+Choose Edit → Add files → Save Draft to append multiple files (5 MB each). Project
 viewers can download each file. These attachments do not count as score evidence.
+Save Draft does not complete the artefact. Complete Artefact checks all current
+Resource cohorts for four saved completions: Foundational Training, Area
+Knowledge Transfer, GSC scores and Area scores. It then locks the page and
+marks Knowledge Transfer complete in Toll Gates. Unlock requires a reason
+and preserves existing cohort completions. Individual cohort actions still
+control their Gantt Actual dates.
+Use Reload in the page header to fetch the latest saved data; the page asks
+before discarding unsaved changes.
 
 Baseline & KPIs is stored per project in SQL Server (`baseline_kpi_record`).
 Migration `0081_baselinekpirecord` creates its persistence table. KPI setup is

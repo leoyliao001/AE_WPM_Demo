@@ -725,3 +725,69 @@ class BaselineKpiTests(TestCase):
         self.assertEqual(conflict.status_code, 400)
         self.assertIn("only belong to one group", conflict.data["error"])
         self.assertEqual(BaselineKpiRecord.objects.get(project=self.project).revision, 2)
+
+    def test_draft_saves_incomplete_setup_by_role_without_locking(self):
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        draft = self.client.put(self.url, {"action": "draft", "revision": 0, "cohorts": [{
+            "name": "Cohort A", "countries": ["Croatia"], "startDate": "",
+            "kpis": [{"id": "kpi-1", "process": [], "kpi": "Half done", "globalTarget": "", "weeklyValues": ["1"] * 4}],
+        }]}, format="json")
+        self.assertEqual(draft.status_code, 200, draft.data)
+        cohort = draft.data["cohorts"][0]
+        self.assertFalse(cohort["setupSubmitted"])
+        self.assertEqual((cohort["countries"], cohort["kpis"][0]["kpi"]), (["Croatia"], "Half done"))
+        self.assertEqual(cohort["kpis"][0]["weeklyValues"], [None] * 4)
+
+        conflict = self.client.put(self.url, {"action": "draft", "revision": 1, "cohorts": [
+            {"name": "Cohort B", "countries": ["Croatia"], "startDate": "", "kpis": []},
+        ]}, format="json")
+        self.assertEqual(conflict.status_code, 400)
+        self.assertIn("only be assigned to one Cohort", conflict.data["error"])
+
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-sme@example.com")
+        weekly = self.client.put(self.url, {"action": "draft", "revision": 1, "cohorts": [{
+            "name": "Cohort A", "countries": [], "startDate": "",
+            "kpis": [{"id": "kpi-1", "kpi": "Changed", "weeklyValues": ["1"] * 4}],
+        }]}, format="json")
+        self.assertEqual(weekly.status_code, 200, weekly.data)
+        self.assertEqual(weekly.data["cohorts"][0]["countries"], ["Croatia"])
+        self.assertEqual(weekly.data["cohorts"][0]["kpis"][0]["kpi"], "Half done")
+
+    def test_complete_artefact_requires_locked_setup_and_closed_hypercare(self):
+        from api.views.project_gantt import _phase_tracker_states
+
+        self.assertEqual(self.save_setup().status_code, 200)
+        self.client.credentials(HTTP_X_USER_EMAIL="area-poc@example.com")
+        other_country = next(c for c in self.client.get(self.url).data["countries"] if c != "Croatia")
+        second = self.client.put(self.url, {"action": "setup", "revision": 1, "cohort": {
+            "name": "Cohort B", "countries": [other_country], "startDate": "2026-02-01", "kpis": [self.kpi()],
+        }}, format="json")
+        self.assertEqual(second.status_code, 200, second.data)
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-sme@example.com")
+        self.assertEqual(self.client.put(self.url, {
+            "action": "close_hypercare", "revision": 2, "cohortName": "Cohort A", "kpiId": "kpi-1",
+        }, format="json").status_code, 200)
+
+        blocked = self.client.put(self.url, {"action": "complete_artefact", "revision": 3}, format="json")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertEqual(blocked.data["blockers"], ["Cohort B: close Hypercare for 1 of 1 KPI."])
+
+        self.assertEqual(self.client.put(self.url, {
+            "action": "close_hypercare", "revision": 3, "cohortName": "Cohort B", "kpiId": "kpi-1",
+        }, format="json").status_code, 200)
+        completed = self.client.put(self.url, {"action": "complete_artefact", "revision": 4}, format="json")
+        self.assertEqual(completed.status_code, 200, completed.data)
+        self.assertEqual(completed.data["artefactCompletion"]["by"], "gsc-sme@example.com")
+        phase = _phase_tracker_states(self.project, include_charter_review=False)["phase-baseline-kpis"]
+        self.assertEqual((phase["status"], phase["completedBy"]), ("secured", "gsc-sme@example.com"))
+
+        locked = self.client.put(self.url, {"action": "draft", "revision": 5, "cohorts": []}, format="json")
+        self.assertEqual(locked.status_code, 409)
+        self.assertEqual(self.client.put(self.url, {"action": "unlock_artefact", "revision": 5, "reason": "x"}, format="json").status_code, 403)
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        self.assertEqual(self.client.put(self.url, {"action": "unlock_artefact", "revision": 5}, format="json").status_code, 400)
+        unlocked = self.client.put(self.url, {"action": "unlock_artefact", "revision": 5, "reason": "Fix KPI"}, format="json")
+        self.assertEqual(unlocked.status_code, 200, unlocked.data)
+        self.assertIsNone(unlocked.data["artefactCompletion"])
+        self.assertEqual(unlocked.data["artefactHistory"][-1]["reason"], "Fix KPI")

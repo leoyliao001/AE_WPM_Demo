@@ -39,7 +39,7 @@ from api.models import (
     StakeholderRegistration,
 )
 from api.services.business_case import approval_progress, build_business_case, business_case_completion, case_status
-from api.services.learning_capability import learning_progress_summary
+from api.services.gantt_derived import KT_ARTEFACT_COMPLETION_KEY, baseline_artefact_blockers, kt_artefact_blockers
 from api.services.business_impact_analysis import (
     context as business_impact_context,
     effective_questionnaire,
@@ -362,43 +362,34 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
     )
 
     learning = LearningCapabilityRecord.objects.filter(project=project).first()
-    learning_progress = learning_progress_summary(
-        learning.state if learning else {},
-        bool(learning and learning.evidence),
+    learning_completion = (learning.state.get(KT_ARTEFACT_COMPLETION_KEY) or {}) if learning else {}
+    learning_complete = bool(learning_completion) and not kt_artefact_blockers(
+        project, learning.state, resources.rows if resources and isinstance(resources.rows, list) else [],
     )
-    learning_complete = bool(learning and all(stage == 100 for stage in learning_progress["stages"]))
     set_state(
         "phase-knowledge-transfer",
         complete=learning_complete,
         started=bool(learning),
-        completed_at=learning.updated_at if learning else None,
+        completed_at=parse_datetime(learning_completion["at"]) if learning_complete else None,
+        completed_by=learning_completion.get("by"),
     )
+    states["phase-knowledge-transfer"]["needsReview"] = bool(learning_completion and not learning_complete)
 
     baseline = BaselineKpiRecord.objects.filter(project=project).first()
-    baseline_cohorts = (
-        baseline.state.get("cohorts", {})
-        if baseline and isinstance(baseline.state, dict)
-        else {}
-    )
-    if not isinstance(baseline_cohorts, dict):
-        baseline_cohorts = {}
+    baseline_state = baseline.state if baseline and isinstance(baseline.state, dict) else {}
     cohort_names = _cohort_names(
         resources.rows if resources and isinstance(resources.rows, list) else []
     )
-    cohort_setup = [
-        baseline_cohorts.get(name, {})
-        for name in cohort_names
-    ]
-    baseline_complete = bool(cohort_setup) and all(
-        isinstance(item, dict) and item.get("setupSubmitted") and item.get("setupLocked", True)
-        for item in cohort_setup
-    )
+    baseline_completion = baseline_state.get(KT_ARTEFACT_COMPLETION_KEY) or {}
+    baseline_complete = bool(baseline_completion) and not baseline_artefact_blockers(baseline_state, cohort_names)
     set_state(
         "phase-baseline-kpis",
         complete=baseline_complete,
-        started=bool(baseline and baseline.state),
-        completed_at=baseline.updated_at if baseline else None,
+        started=bool(baseline_state),
+        completed_at=parse_datetime(baseline_completion["at"]) if baseline_complete else None,
+        completed_by=baseline_completion.get("by"),
     )
+    states["phase-baseline-kpis"]["needsReview"] = bool(baseline_completion and not baseline_complete)
 
     lessons = LessonLearnt.objects.filter(project=project).first()
     set_state(

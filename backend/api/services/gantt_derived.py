@@ -27,6 +27,11 @@ KT_TAB_MILESTONES = {
 }
 # Training Scores completions -> the per-FTE score field they lock.
 KT_SCORE_FIELDS = {"gsc-scores": "foundation", "area-scores": "kt"}
+KT_ARTEFACT_COMPLETION_KEY = "_artefactCompletion"
+KT_TAB_LABELS = {
+    "foundation": "GSC L&D Foundational Training", "area": "Area Knowledge Transfer",
+    "gsc-scores": "GSC training scores", "area-scores": "Area training scores",
+}
 
 
 def _as_datetime(value):
@@ -136,6 +141,25 @@ def kt_completion_blockers(state, tab, cohort, fte_count=0):
     return []
 
 
+def kt_artefact_blockers(project, state, rows):
+    sizes = {}
+    for row in rows:
+        name = str(row.get("cohort") or "").strip() if isinstance(row, dict) else ""
+        if name:
+            sizes[name] = sizes.get(name, 0) + 1
+    if not sizes:
+        return ["Add at least one cohort in Resources before completing Knowledge Transfer."]
+    completions = resource_tab_completions(project, KT_TAB_MILESTONES)
+    blockers = []
+    for cohort, size in sizes.items():
+        for tab, label in KT_TAB_LABELS.items():
+            if (tab, cohort) not in completions:
+                blockers.append(f"{cohort}: mark {label} Complete.")
+            else:
+                blockers.extend(f"{label}: {message}" for message in kt_completion_blockers(state, tab, cohort, size))
+    return blockers
+
+
 def impact_questionnaires(project, impact=None):
     impact = impact if impact is not None else BusinessImpactAnalysis.objects.filter(project=project).first()
     source, _ = business_impact_context(project, "")
@@ -154,6 +178,23 @@ def hypercare_state(data):
         any(kpi.get("hypercareClosedAt") or any(value is not None for value in kpi.get("weeklyValues") or []) for kpi in kpis),
         [(kpi.get("hypercareClosedAt"), kpi.get("hypercareClosedBy")) for kpi in kpis],
     )
+
+
+def baseline_artefact_blockers(state, cohort_names):
+    if not cohort_names:
+        return ["Add at least one cohort in Resources before completing Baseline & KPIs."]
+    cohorts = state.get("cohorts") if isinstance(state, dict) and isinstance(state.get("cohorts"), dict) else {}
+    blockers = []
+    for name in cohort_names:
+        data = cohorts.get(name) if isinstance(cohorts.get(name), dict) else {}
+        kpis = [kpi for kpi in data.get("kpis", []) if isinstance(kpi, dict)] if isinstance(data.get("kpis"), list) else []
+        if not (data.get("setupSubmitted") and data.get("setupLocked", True)) or not kpis:
+            blockers.append(f"{name}: complete and lock the KPI setup.")
+            continue
+        open_count = sum(1 for kpi in kpis if not kpi.get("hypercareClosedAt"))
+        if open_count:
+            blockers.append(f"{name}: close Hypercare for {open_count} of {len(kpis)} KPI{'s' if len(kpis) != 1 else ''}.")
+    return blockers
 
 
 def derived_states(project, cohort_names):

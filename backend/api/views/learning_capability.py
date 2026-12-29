@@ -19,19 +19,16 @@ from api.permissions.attributes_access import build_access_snapshot, get_request
 from api.services.learning_capability import validate_learning_state
 from api.services.project_artefacts import project_permissions
 from api.services import project_page_edit_lease as edit_leases
-from api.services.gantt_derived import KT_SCORE_FIELDS, KT_TAB_MILESTONES, cohort_rows, kt_completion_blockers, resource_tab_completions
+from api.services.gantt_derived import (
+    KT_ARTEFACT_COMPLETION_KEY, KT_SCORE_FIELDS, KT_TAB_MILESTONES, cohort_rows,
+    kt_artefact_blockers, kt_completion_blockers, resource_tab_completions,
+)
 
 
 MAX_EVIDENCE_SIZE = 5 * 1024 * 1024
 ALLOWED_EVIDENCE_EXTENSIONS = {".xlsx", ".xls", ".csv", ".pdf", ".msg", ".eml", ".docx"}
 ATTACHMENT_EXTENSIONS = ALLOWED_EVIDENCE_EXTENSIONS | {".pptx", ".ppt", ".doc", ".png", ".jpg", ".jpeg"}
-# Server-managed keys kept in record.state but never accepted from the client.
-PRIVATE_STATE_KEYS = ("_attachments", "_completionHistory")
 KT_TAB_STATE_KEYS = {"foundation": "plans", "area": "kt"}
-KT_TAB_LABELS = {
-    "foundation": "GSC L&D Foundational Training", "area": "Area Knowledge Transfer",
-    "gsc-scores": "GSC training scores", "area-scores": "Area training scores",
-}
 
 
 def _cohort_names(project):
@@ -82,6 +79,7 @@ def _response_data(project, record, permissions):
     state = dict(record.state) if record else {}
     attachments = state.pop("_attachments", [])
     history = state.pop("_completionHistory", [])
+    artefact_completion = state.pop(KT_ARTEFACT_COMPLETION_KEY, None)
     return {
         "projectId": project.pk,
         "state": state,
@@ -99,6 +97,7 @@ def _response_data(project, record, permissions):
         "evidence": _evidence_data(project, record),
         "permissions": permissions,
         "completion": _completion_payload(project),
+        "artefactCompletion": artefact_completion,
         "completionHistory": history if isinstance(history, list) else [],
     }
 
@@ -132,6 +131,8 @@ def learning_capability(request, project_id):
     payload = request.data
     if hasattr(payload, "get") and payload.get("action") in ("complete_cohort", "reopen_cohort"):
         return _cohort_completion(request, project_id, email, payload)
+    if hasattr(payload, "get") and payload.get("action") in ("complete_artefact", "unlock_artefact"):
+        return _artefact_completion(project_id, email, payload)
     raw_state = payload.get("state") if hasattr(payload, "get") else None
     if isinstance(raw_state, str):
         try:
@@ -176,6 +177,8 @@ def learning_capability(request, project_id):
         if not edit_leases.verify(lease, email, payload.get("editToken")):
             return Response({"error": "Your edit session is not active. Reload and start editing again.", "code": "edit_lease_lost"}, status=409)
         record = LearningCapabilityRecord.objects.select_for_update().filter(project=project).first()
+        if record and record.state.get(KT_ARTEFACT_COMPLETION_KEY):
+            return Response({"error": "Unlock Knowledge Transfer before editing."}, status=409)
         current_revision = record.revision if record else 0
         if revision != current_revision:
             return Response({"error": "L&D data changed since it was loaded. Reload before saving; your inputs have been retained."}, status=409)
@@ -247,6 +250,52 @@ def _cohort_fte(project, cohort):
     return len(cohort_rows(resources.rows if resources and isinstance(resources.rows, list) else [], cohort))
 
 
+def _artefact_completion(project_id, email, payload):
+    action = payload["action"]
+    reason = str(payload.get("reason") or "").strip()
+    if action == "unlock_artefact" and not 0 < len(reason) <= 2000:
+        return Response({"error": "Enter an unlock reason of 1 to 2000 characters."}, status=400)
+    try:
+        revision = _parse_revision(payload.get("revision"))
+    except ValueError as exc:
+        return Response({"error": str(exc)}, status=400)
+    with transaction.atomic():
+        project = MigrationIntakeSubmission.objects.select_for_update().filter(pk=project_id).first()
+        if not project:
+            return Response({"error": "Project not found."}, status=404)
+        permissions = _record_permissions(project, email)
+        if not permissions["edit"]:
+            return Response({"error": "Only the assigned Project Migration Manager or a Platform Super Admin can complete or unlock Knowledge Transfer."}, status=403)
+        lease = ProjectPageEditLease.objects.filter(project=project, page="learning-capability").first()
+        if not edit_leases.verify(lease, email, payload.get("editToken")):
+            return Response({"error": "Your edit session is not active. Reload and start editing again.", "code": "edit_lease_lost"}, status=409)
+        record = LearningCapabilityRecord.objects.select_for_update().filter(project=project).first()
+        if revision != (record.revision if record else 0):
+            return Response({"error": "L&D data changed since it was loaded. Reload before continuing."}, status=409)
+        state = dict(record.state) if record else {}
+        at = timezone.now().isoformat()
+        if action == "complete_artefact":
+            if state.get(KT_ARTEFACT_COMPLETION_KEY):
+                return Response({"error": "Knowledge Transfer is already locked."}, status=409)
+            resources = ProjectResources.objects.filter(project=project).only("rows").first()
+            blockers = kt_artefact_blockers(project, state, resources.rows if resources and isinstance(resources.rows, list) else [])
+            if not record:
+                blockers.insert(0, "Save the Knowledge Transfer draft before completing the artefact.")
+            if blockers:
+                return Response({"error": "Complete all Knowledge Transfer tabs before locking the artefact.", "blockers": blockers}, status=400)
+            state[KT_ARTEFACT_COMPLETION_KEY] = {"at": at, "by": email}
+        else:
+            if not state.pop(KT_ARTEFACT_COMPLETION_KEY, None):
+                return Response({"error": "Knowledge Transfer is not locked."}, status=409)
+        history = list(state.get("_completionHistory", []))[-199:]
+        state["_completionHistory"] = [*history, {"action": action, "by": email, "at": at, "reason": reason}]
+        record.state = state
+        record.revision += 1
+        record.updated_by = email
+        record.save(update_fields=["state", "revision", "updated_by", "updated_at"])
+    return Response(_response_data(project, record, permissions))
+
+
 def _cohort_completion(request, project_id, email, payload):
     action = payload.get("action")
     tab = payload.get("tab")
@@ -271,6 +320,8 @@ def _cohort_completion(request, project_id, email, payload):
         if cohort not in _cohort_names(project):
             return Response({"error": "Select a current Resource Cohort."}, status=400)
         record = LearningCapabilityRecord.objects.select_for_update().filter(project=project).first()
+        if record and record.state.get(KT_ARTEFACT_COMPLETION_KEY):
+            return Response({"error": "Unlock Knowledge Transfer before editing."}, status=409)
         milestone = KT_TAB_MILESTONES[tab]
         existing = ProjectMilestoneCompletion.objects.filter(project=project, milestone_id=milestone, cohort=cohort)
         if action == "complete_cohort":

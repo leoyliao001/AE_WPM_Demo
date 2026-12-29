@@ -9,7 +9,12 @@
   >
     <div class="bk-page">
       <div v-if="loading" class="bk-panel" role="status">Loading Baseline &amp; KPIs...</div>
-      <div v-if="error" class="bk-alert bk-alert--error" role="alert">{{ error }}</div>
+      <div v-if="error" class="bk-alert bk-alert--error" role="alert">
+        {{ error }}
+        <ul v-if="completionBlockers.length" aria-label="Incomplete Baseline and KPI items">
+          <li v-for="blocker in completionBlockers" :key="blocker">{{ blocker }}</li>
+        </ul>
+      </div>
       <div v-if="success" class="bk-alert bk-alert--success" role="status">{{ success }}</div>
 
       <template v-if="record && !loading">
@@ -19,29 +24,19 @@
             <h1>Baseline &amp; KPIs</h1>
             <p class="bk-subtitle">Track weekly performance against the approved project baseline.</p>
           </div>
-          <div class="bk-project"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span></div>
+          <div class="bk-heading__side">
+            <div class="compact-actions">
+              <ProjectEditSessionBar :session="session" inline />
+              <mc-button v-if="record.permissions.complete && !artefactCompletion" appearance="neutral" variant="outlined" fit="small" label="Save Draft" :disabled="!dirty || !canWrite || busy" @click="saveDraft" />
+              <mc-button v-if="record.permissions.complete && !artefactCompletion" appearance="primary" fit="small" label="Complete Artefact" :disabled="!canWrite || busy" @click="updateArtefactCompletion('complete_artefact')" />
+              <mc-button v-if="record.permissions.unlock && artefactCompletion" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="!leaseCanEdit || busy" @click="updateArtefactCompletion('unlock_artefact')" />
+            </div>
+            <div class="bk-project"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span></div>
+          </div>
         </header>
-        <section class="bk-panel bk-edit-session" aria-label="Page edit session">
-          <div>
-            <strong v-if="leaseCanEdit">Editing: {{ leaseStatus.ownerEmail }} · {{ formatRemaining(leaseRemaining) }} remaining</strong>
-            <strong v-else-if="leaseStatus.locked">Editing: {{ leaseStatus.ownerEmail }}</strong>
-            <strong v-else>Page is available for editing</strong>
-            <p v-if="leaseCanEdit && leaseRemaining <= 120" class="bk-warning">Your edit session is ending soon. Save your changes before time runs out.</p>
-            <p v-else-if="leaseToken && !leaseCanEdit">Editing is paused until your session can be verified.</p>
-            <p v-else-if="!leaseCanEdit">This page is read-only until you start an edit session. Sessions last up to 10 minutes.</p>
-            <p v-if="!leaseToken" class="bk-hint">Lock status checks every {{ leaseAutoRefresh ? 10 : 45 }} seconds; use Refresh to check now.</p>
-            <p v-if="leaseError" class="bk-alert bk-alert--error" role="alert">{{ leaseError }}</p>
-          </div>
-          <div class="bk-actions__right">
-            <label v-if="!leaseToken" class="bk-refresh-toggle">
-              <input v-model="leaseAutoRefresh" type="checkbox" role="switch" />
-              Auto refresh every 10 seconds
-            </label>
-            <mc-button v-if="!leaseToken" appearance="neutral" variant="outlined" label="Refresh" :disabled="leaseRefreshing || leaseBusy" @click="refreshLeaseStatus" />
-            <mc-button v-if="leaseToken" appearance="neutral" variant="outlined" label="Finish editing" :disabled="busy || leaseBusy" @click="finishEditing" />
-            <mc-button v-else-if="canStartEditing" appearance="primary" label="Edit" :disabled="busy || leaseBusy || leaseStatus.locked" @click="startEditing" />
-          </div>
-        </section>
+        <p v-if="artefactCompletion" class="bk-alert bk-alert--locked" role="status">
+          Artefact completed and locked by {{ artefactCompletion.by }} · {{ formatTimestamp(artefactCompletion.at) }}. A Migration Manager or Super Admin must unlock it before making changes.
+        </p>
         <div class="bk-hero">
           <div class="bk-metrics">
             <article><span>TOTAL COHORTS</span><strong>{{ record.cohorts.length }}</strong></article>
@@ -60,11 +55,11 @@
             <span v-if="!record.permissions.unlock" class="bk-hint">Only the Migration Manager or a Super Admin can change modes or manage groups.</span>
           </div>
           <div class="bk-mode__options">
-            <button type="button" class="bk-mode__option" :class="{ 'is-active': record.mode === 'individual' }" :disabled="busy || !leaseCanEdit || !record.permissions.unlock" :aria-pressed="record.mode === 'individual'" @click="requestMode('individual')">
+            <button type="button" class="bk-mode__option" :class="{ 'is-active': record.mode === 'individual' }" :disabled="busy || !canWrite || !record.permissions.unlock" :aria-pressed="record.mode === 'individual'" @click="requestMode('individual')">
               <strong>Individual mode</strong>
               <span>Maintain each Cohort separately, using the existing workflow.</span>
             </button>
-            <button type="button" class="bk-mode__option" :class="{ 'is-active': record.mode === 'group' }" :disabled="busy || !leaseCanEdit || !record.permissions.unlock" :aria-pressed="record.mode === 'group'" @click="requestMode('group')">
+            <button type="button" class="bk-mode__option" :class="{ 'is-active': record.mode === 'group' }" :disabled="busy || !canWrite || !record.permissions.unlock" :aria-pressed="record.mode === 'group'" @click="requestMode('group')">
               <strong>Group mode</strong>
               <span>Edit the selected source Cohort to synchronize its group; save to keep the changes.</span>
             </button>
@@ -77,7 +72,7 @@
               <h2>Cohort groups</h2>
               <p>Each Cohort can belong to one group. Ungrouped Cohorts remain independent.</p>
             </div>
-            <mc-button v-if="record.permissions.unlock" appearance="primary" label="+ Create group" :disabled="busy || !leaseCanEdit || !record.cohorts.length" @click="openGroup()" />
+            <mc-button v-if="record.permissions.unlock" appearance="primary" label="+ Create group" :disabled="busy || !canWrite || !record.cohorts.length" @click="openGroup()" />
           </div>
           <p v-if="!record.groups.length" class="bk-hint">No groups yet. Select Cohorts and a source when creating a group.</p>
         </section>
@@ -85,15 +80,16 @@
         <details class="bk-guide">
           <summary>How to use Baseline &amp; KPIs</summary>
           <ol>
-            <li>Individual mode keeps each Cohort independent. In Group mode, only the selected source Cohort can be edited; other group members are read-only except for their countries. KPI definitions, results, start date, and comments update immediately across the group as a local draft; save the relevant changes to keep them. Hypercare extensions synchronize when saved.</li>
+            <li>Individual mode keeps each Cohort independent. In Group mode, only the selected source Cohort can be edited; other group members are read-only except for their countries. KPI definitions, results, start date, and comments update immediately across the group as a local draft; select <strong>Save Draft</strong> to keep them. Hypercare extensions synchronize when saved.</li>
             <li>In Group mode, a Migration Manager or Super Admin selects the source Cohort and provides a reason before synchronizing a group. Existing values in other members are overwritten. Unsaved changes are not included. Switching to Individual mode keeps the current data and removes group assignments.</li>
             <li>Expand or collapse a group to view its Cohorts. Cohorts not assigned to a group appear under Ungroup.</li>
-            <li>In Group mode, save each Cohort's country before saving a group KPI setup. Saving a country preserves other draft inputs; other save actions reload the page and discard drafts not included in that action. Existing role permissions, locks, and unlock reasons still apply to normal edits.</li>
+            <li>Select <strong>Save Draft</strong> at the top to save all Cohorts at once without locking anything; incomplete KPI rows are allowed. Only the fields your role can edit are saved. In Group mode, save each Cohort's country before completing a group KPI setup. Other actions (Complete KPI setup, Unlock, Extend, Close Hypercare) reload the page and discard unsaved drafts.</li>
             <li>Select countries and a Hypercare start date for each Cohort. Countries can belong to only one Cohort.</li>
-            <li>Add KPI rows, complete the KPI definition fields, then save to lock them. Only the assigned Migration Manager or a Super Admin can unlock them with a recorded reason; saving changes locks them again.</li>
-            <li>Country, Hypercare start date, and Additional Comments stay editable after setup is locked. Use <strong>Save Cohort details &amp; comments</strong> to persist those changes.</li>
-            <li>Setup locking does not lock weekly results. Assigned weekly editors can enter and save results after setup is saved; results are compared with the chosen target baseline.</li>
+            <li>Add KPI rows, complete the KPI definition fields, then select <strong>Complete KPI setup</strong> to lock them and record the Gantt KPI definition milestone. Only the assigned Migration Manager or a Super Admin can unlock them with a recorded reason; completing again locks them.</li>
+            <li>Country, Hypercare start date, and Additional Comments stay editable after setup is locked. Use <strong>Save Draft</strong> to persist those changes.</li>
+            <li>Setup locking does not lock weekly results. Assigned weekly editors can enter results after setup is completed and keep them with <strong>Save Draft</strong>; results are compared with the chosen target baseline. Select <strong>Close Hypercare</strong> per KPI when monitoring ends; weekly results do not all need to be filled.</li>
             <li>To add monitoring time, select <strong>+ Extend Hypercare weeks</strong>, enter the number of weeks and a reason, then select <strong>Add weeks</strong>. The total cannot exceed 10 weeks.</li>
+            <li>When every Cohort's KPI setup is completed and Hypercare is closed for every KPI, select <strong>Complete Artefact</strong> to lock the whole page and complete the Baseline &amp; KPIs phase on the Gantt. Only the Migration Manager or a Super Admin can unlock it, with a reason.</li>
           </ol>
         </details>
 
@@ -112,8 +108,8 @@
               <span v-if="displayGroup.group" class="bk-group-toggle__count">Source: {{ displayGroup.group.source || 'Select a source in Edit group' }}</span>
             </button>
             <div v-if="displayGroup.group && record.permissions.unlock" class="bk-actions__right">
-              <mc-button appearance="neutral" variant="outlined" label="Edit group" :disabled="busy || !leaseCanEdit" @click="openGroup(displayGroup.group)" />
-              <mc-button appearance="neutral" variant="outlined" label="Delete group" :disabled="busy || !leaseCanEdit" @click="groupToDelete = displayGroup.group" />
+              <mc-button appearance="neutral" variant="outlined" label="Edit group" :disabled="busy || !canWrite" @click="openGroup(displayGroup.group)" />
+              <mc-button appearance="neutral" variant="outlined" label="Delete group" :disabled="busy || !canWrite" @click="groupToDelete = displayGroup.group" />
             </div>
           </div>
           <div :id="`bk-cohorts-${displayGroup.key}`" v-show="record.mode !== 'group' || !collapsedGroups.has(displayGroup.key)">
@@ -194,7 +190,6 @@
                 <p class="bk-hint">Countries already assigned to another Cohort are unavailable.</p>
                 <p v-if="!availableCountries(cohort).length" class="bk-hint">No eligible countries for this project's Region and Area.</p>
                 <p class="bk-selected"><strong>Selected:</strong> {{ cohort.countries.join(', ') || 'None' }}</p>
-                <mc-button v-if="record.mode === 'group' && canEditCountry()" appearance="neutral" variant="outlined" fit="small" label="Save Cohort country" :disabled="busy || !cohort.countries.length" @click="saveCountry(cohort)" />
               </div>
               <label class="bk-field">
                 <span>Hypercare start date</span>
@@ -420,7 +415,7 @@
                           variant="outlined"
                           fit="small"
                           label="Reopen"
-                          :disabled="busy || !leaseCanEdit"
+                          :disabled="busy || !canWrite"
                           @click="reopenHypercare(cohort, kpi)"
                         />
                       </template>
@@ -454,7 +449,7 @@
                   appearance="neutral"
                   variant="outlined"
                   label="Unlock KPI setup"
-                  :disabled="busy || !leaseCanEdit"
+                  :disabled="busy || !canWrite"
                   @click="cohort.unlockOpen = true"
                 />
                 <mc-button
@@ -462,32 +457,17 @@
                   appearance="neutral"
                   variant="outlined"
                   label="+ Extend Hypercare weeks"
-                  :disabled="busy || !leaseCanEdit"
+                  :disabled="busy || !canWrite"
                   @click="cohort.extensionOpen = true"
                 />
               </div>
               <div class="bk-actions__right">
                 <mc-button
-                  v-if="cohort.setupSubmitted && cohort.setupLocked && canEditDetails(cohort)"
-                  appearance="neutral"
-                  variant="outlined"
-                  label="Save Cohort details & comments"
-                  :disabled="busy || !leaseCanEdit"
-                  @click="saveDetails(cohort)"
-                />
-                <mc-button
                   v-if="canEditDefinitions(cohort)"
                   appearance="primary"
-                  :label="cohort.setupSubmitted ? 'Save KPI setup and lock' : 'Save and lock KPI setup'"
-                  :disabled="busy || !leaseCanEdit"
+                  label="Complete KPI setup"
+                  :disabled="busy || !canWrite"
                   @click="saveSetup(cohort)"
-                />
-                <mc-button
-                  v-if="canEditWeekly(cohort)"
-                  appearance="primary"
-                  label="Submit weekly results"
-                  :disabled="busy || !leaseCanEdit"
-                  @click="saveWeekly(cohort)"
                 />
               </div>
             </div>
@@ -500,7 +480,7 @@
                   :rows="3"
                   maxlength="2000"
                   :value.prop="cohort.unlockReason"
-                  :disabled="busy || !leaseCanEdit"
+                  :disabled="busy || !canWrite"
                   @input="cohort.unlockReason = $event.target.value"
                 />
               </label>
@@ -510,7 +490,7 @@
                   <mc-button
                     appearance="primary"
                     label="Unlock setup"
-                    :disabled="busy || !leaseCanEdit || !cohort.unlockReason.trim()"
+                    :disabled="busy || !canWrite || !cohort.unlockReason.trim()"
                     @click="unlockSetup(cohort)"
                   />
                   <mc-button
@@ -546,7 +526,7 @@
                   :max="maxWeeks - cohort.weeks"
                   step="1"
                   :value.prop="cohort.additionalWeeks"
-                  :disabled="busy || !leaseCanEdit"
+                  :disabled="busy || !canWrite"
                   @input="cohort.additionalWeeks = $event.target.value"
                 />
               </label>
@@ -558,7 +538,7 @@
                   :rows="3"
                   maxlength="2000"
                   :value.prop="cohort.extensionReason"
-                  :disabled="busy || !leaseCanEdit"
+                  :disabled="busy || !canWrite"
                   @input="cohort.extensionReason = $event.target.value"
                 />
               </label>
@@ -568,7 +548,7 @@
                   <mc-button
                     appearance="primary"
                     label="Add weeks"
-                    :disabled="busy || !leaseCanEdit || !cohort.extensionReason.trim() || !Number(cohort.additionalWeeks) || Number(cohort.additionalWeeks) > maxWeeks - cohort.weeks"
+                    :disabled="busy || !canWrite || !cohort.extensionReason.trim() || !Number(cohort.additionalWeeks) || Number(cohort.additionalWeeks) > maxWeeks - cohort.weeks"
                     @click="extendHypercare(cohort)"
                   />
                   <mc-button appearance="neutral" variant="outlined" label="Cancel" :disabled="busy" @click="cohort.extensionOpen = false" />
@@ -595,36 +575,36 @@
         <p>Unsaved changes on this page will be discarded. Continue?</p>
         <p v-if="error" class="bk-alert bk-alert--error" role="alert">{{ error }}</p>
         <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" @click="pendingMode = ''" />
-        <mc-button slot="primaryAction" appearance="primary" label="Switch mode" :disabled="busy || !leaseCanEdit" @click="confirmMode" />
+        <mc-button slot="primaryAction" appearance="primary" label="Switch mode" :disabled="busy || !canWrite" @click="confirmMode" />
       </mc-dialog>
       <mc-dialog :open="groupDialogOpen" :heading="groupDraft.id ? 'Edit group' : 'Create group'" dimension="medium" showclosebutton hasfooterslot @closing="groupDialogOpen = false">
         <div class="bk-group-form">
-          <label>Group name <input v-model.trim="groupDraft.name" maxlength="100" type="text" :disabled="!leaseCanEdit || busy" /></label>
-          <fieldset :disabled="!leaseCanEdit || busy">
+          <label>Group name <input v-model.trim="groupDraft.name" maxlength="100" type="text" :disabled="!canWrite || busy" /></label>
+          <fieldset :disabled="!canWrite || busy">
             <legend>Cohorts</legend>
             <label v-for="cohort in availableGroupCohorts" :key="cohort.name" class="bk-group-choice">
               <input v-model="groupDraft.members" type="checkbox" :value="cohort.name" /> {{ cohort.name }}
             </label>
           </fieldset>
           <label>Source Cohort
-            <select v-model="groupDraft.source" :disabled="!leaseCanEdit || busy">
+            <select v-model="groupDraft.source" :disabled="!canWrite || busy">
               <option value="">Select a source</option>
               <option v-for="name in groupDraft.members" :key="name" :value="name">{{ name }}</option>
             </select>
           </label>
           <p class="bk-warning">Only the selected source Cohort can be edited. Confirming overwrites the other selected Cohorts' saved KPI definitions, weekly results, dates, weeks, comments, and setup lock state with the source. Countries and audit history remain separate. Unsaved changes are discarded.</p>
-          <label>Reason for synchronization <textarea v-model.trim="groupDraft.reason" rows="3" maxlength="2000" :disabled="!leaseCanEdit || busy" /></label>
+          <label>Reason for synchronization <textarea v-model.trim="groupDraft.reason" rows="3" maxlength="2000" :disabled="!canWrite || busy" /></label>
           <p v-if="groupFormError" class="bk-alert bk-alert--error" role="alert">{{ groupFormError }}</p>
         </div>
         <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" @click="groupDialogOpen = false" />
-        <mc-button slot="primaryAction" appearance="primary" label="Confirm and synchronize" :disabled="busy || !leaseCanEdit" @click="saveGroup" />
+        <mc-button slot="primaryAction" appearance="primary" label="Confirm and synchronize" :disabled="busy || !canWrite" @click="saveGroup" />
       </mc-dialog>
       <mc-dialog :open="Boolean(groupToDelete)" heading="Delete group?" dimension="small" showclosebutton hasfooterslot @closing="groupToDelete = null">
         <p>This removes the group assignment. Cohorts keep their current data and can be edited independently.</p>
         <p>Unsaved changes on this page will be discarded.</p>
         <p v-if="error" class="bk-alert bk-alert--error" role="alert">{{ error }}</p>
         <mc-button slot="secondaryAction" appearance="neutral" variant="outlined" label="Cancel" @click="groupToDelete = null" />
-        <mc-button slot="primaryAction" appearance="error" label="Delete group" :disabled="busy || !leaseCanEdit" @click="deleteGroup" />
+        <mc-button slot="primaryAction" appearance="error" label="Delete group" :disabled="busy || !canWrite" @click="deleteGroup" />
       </mc-dialog>
     </div>
   </PageShell>
@@ -632,7 +612,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-input'
@@ -643,10 +623,11 @@ import '@maersk-global/mds-components-core/mc-textarea'
 import '@maersk-global/mds-components-core/mc-dialog'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
-import { useProjectPageEditLease } from '../composables/useProjectPageEditLease.js'
+import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { canEditGroupCohort as isGroupSourceOrUngrouped, nextGroupName, syncGroupDraft } from '../utils/baselineKpiGroups.js'
 import PageShell from '../components/PageShell.vue'
+import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -667,12 +648,6 @@ const groupDraft = ref({ id: '', name: '', members: [], source: '', reason: '' }
 const collapsedGroups = ref(new Set())
 const savedContent = ref('')
 const groupDraftBaseline = ref('')
-const {
-  status: leaseStatus, token: leaseToken, busy: leaseBusy, error: leaseError,
-  refreshing: leaseRefreshing, autoRefresh: leaseAutoRefresh, refresh: refreshLeaseStatus,
-  remaining: leaseRemaining, canEdit: leaseCanEdit, acquire: acquireLease, release: releaseLease,
-  invalidate: invalidateLease,
-} = useProjectPageEditLease(projectId, 'baseline-kpis')
 const content = cohorts => JSON.stringify((cohorts || []).map(cohort => ({
   name: cohort.name, countries: cohort.countries, startDate: cohort.startDate, kpis: cohort.kpis,
 })))
@@ -682,13 +657,20 @@ const dirty = computed(() => Boolean(record.value) && (
   || record.value.cohorts.some(cohort =>
     cohort.unlockReason || cohort.extensionReason || (cohort.extensionOpen && cohort.additionalWeeks !== '1'))
 ))
-useUnsavedChanges(dirty, computed(() => loading.value || busy.value || leaseBusy.value))
-onBeforeRouteUpdate(async to => {
-  if (String(to.params.id || '') !== projectId.value && leaseToken.value) {
-    return await releaseLease()
-  }
-  return true
+const session = useArtefactEditSession('baseline-kpis', {
+  reload: reloadForSession,
+  dirty,
+  pending: busy,
+  eligible: () => canStartEditing.value,
 })
+const {
+  status: leaseStatus, token: leaseToken, busy: leaseBusy,
+  remaining: leaseRemaining, canEdit: leaseCanEdit, invalidate: invalidateLease,
+} = session
+const completionBlockers = ref([])
+const artefactCompletion = computed(() => record.value?.artefactCompletion || null)
+const canWrite = computed(() => Boolean(leaseCanEdit.value && !artefactCompletion.value))
+useUnsavedChanges(dirty, computed(() => loading.value || busy.value || leaseBusy.value))
 const canStartEditing = computed(() => Boolean(record.value && Object.values({
   setup: record.value.permissions.setup,
   weekly: record.value.permissions.weekly,
@@ -809,9 +791,6 @@ async function deleteGroup() {
   }
 }
 
-async function saveCountry(cohort) {
-  await saveAction('country', { cohortName: cohort.name, countries: [...cohort.countries] }, `${cohort.name} country saved.`)
-}
 
 async function load() {
   loading.value = true
@@ -936,13 +915,13 @@ function weekStatus(kpi, index) {
 }
 
 function canEditWeekly(cohort) {
-  return Boolean(leaseCanEdit.value && record.value?.permissions?.weekly && cohort?.setupSubmitted && canEditGroupCohort(cohort))
+  return Boolean(canWrite.value && record.value?.permissions?.weekly && cohort?.setupSubmitted && canEditGroupCohort(cohort))
 }
 
 function canEditDefinitions(cohort) {
   return Boolean(
     record.value?.permissions?.setup
-    && leaseCanEdit.value
+    && canWrite.value
     && canEditGroupCohort(cohort)
     && (!cohort?.setupSubmitted || !cohort?.setupLocked),
   )
@@ -953,7 +932,7 @@ function canEditGroupCohort(cohort) {
 }
 
 function canEditCountry() {
-  return Boolean(leaseCanEdit.value && record.value?.permissions?.setup)
+  return Boolean(canWrite.value && record.value?.permissions?.setup)
 }
 
 function canEditDetails(cohort) {
@@ -989,12 +968,14 @@ function removeKpi(cohort, id) {
 }
 
 async function saveAction(action, payload, message) {
-  if (busy.value || !leaseCanEdit.value) return false
-  if (dirty.value && ['setup', 'details', 'weekly', 'unlock', 'extend', 'close_hypercare', 'reopen_hypercare'].includes(action)
-      && !window.confirm('This action reloads the page. Other unsaved inputs not included in this action will be discarded. Continue?')) return false
+  const allowed = ['complete_artefact', 'unlock_artefact'].includes(action) ? leaseCanEdit.value : canWrite.value
+  if (busy.value || !allowed) return false
+  if (dirty.value && ['setup', 'unlock', 'extend', 'close_hypercare', 'reopen_hypercare'].includes(action)
+      && !window.confirm('This action reloads the page. Other unsaved inputs not included in this action will be discarded. Select Cancel and use Save Draft first to keep them. Continue?')) return false
   busy.value = true
   error.value = ''
   success.value = ''
+  completionBlockers.value = []
   try {
     const { data } = await axios.put(endpoint.value, {
       action,
@@ -1051,11 +1032,46 @@ async function saveAction(action, payload, message) {
     return true
   } catch (caught) {
     error.value = caught.response?.data?.error || 'Unable to save Baseline & KPI data.'
+    completionBlockers.value = Array.isArray(caught.response?.data?.blockers) ? caught.response.data.blockers : []
     if (caught.response?.data?.code === 'edit_lease_lost') await invalidateLease(error.value)
     return false
   } finally {
     busy.value = false
   }
+}
+
+async function saveDraft() {
+  await saveAction('draft', {
+    cohorts: record.value.cohorts.map(cohort => ({
+      name: cohort.name,
+      countries: [...cohort.countries],
+      startDate: cohort.startDate,
+      kpis: cohort.kpis.map(kpi => ({ ...kpi, process: [...kpi.process], weeklyValues: [...kpi.weeklyValues] })),
+    })),
+  }, 'Baseline & KPIs draft saved.')
+}
+
+async function updateArtefactCompletion(action) {
+  if (busy.value || !leaseCanEdit.value) return
+  if (action === 'complete_artefact' && dirty.value) {
+    completionBlockers.value = []
+    success.value = ''
+    error.value = 'Select Save Draft before completing Baseline & KPIs.'
+    return
+  }
+  let reason = ''
+  if (action === 'unlock_artefact') {
+    const input = window.prompt('Reason for unlocking Baseline & KPIs:')
+    if (input === null) return
+    reason = input.trim()
+    if (!reason) {
+      error.value = 'Enter a reason to unlock Baseline & KPIs.'
+      return
+    }
+  }
+  await saveAction(action, { reason }, action === 'complete_artefact'
+    ? 'Baseline & KPIs completed and locked.'
+    : 'Baseline & KPIs unlocked. Reason recorded.')
 }
 
 async function saveSetup(cohort) {
@@ -1065,23 +1081,6 @@ async function saveSetup(cohort) {
   await saveAction('setup', { cohort }, message)
 }
 
-async function saveDetails(cohort) {
-  await saveAction(
-    'details',
-    {
-      cohort: {
-        name: cohort.name,
-        countries: [...cohort.countries],
-        startDate: cohort.startDate,
-        kpis: cohort.kpis.map(kpi => ({
-          id: kpi.id,
-          additionalComments: kpi.additionalComments,
-        })),
-      },
-    },
-    `${cohort.name} Cohort details and comments saved.`,
-  )
-}
 
 async function unlockSetup(cohort) {
   if (!record.value?.permissions?.unlock || !cohort?.setupLocked) return
@@ -1096,21 +1095,6 @@ async function unlockSetup(cohort) {
   }
 }
 
-async function saveWeekly(cohort) {
-  if (!canEditWeekly(cohort)) return
-  const saved = await saveAction(
-    'weekly',
-    {
-      cohortName: cohort.name,
-      kpis: cohort.kpis.map(kpi => ({
-        id: kpi.id,
-        weeklyValues: [...kpi.weeklyValues],
-      })),
-    },
-    `${cohort.name} weekly results saved.`,
-  )
-  if (!saved) return
-}
 
 async function extendHypercare(cohort) {
   const added = Number(cohort.additionalWeeks)
@@ -1167,27 +1151,11 @@ function openResources() {
   router.push(`/migration-dashboard/${projectId.value}/resources`)
 }
 
-function formatRemaining(seconds) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-}
-
-async function startEditing() {
-  if (dirty.value && !window.confirm('Reload the latest data and discard unsaved inputs before starting a new edit session?')) return
-  if (!await acquireLease()) return
+async function reloadForSession() {
   groupDialogOpen.value = false
   groupToDelete.value = null
   pendingMode.value = ''
-  if (!await load() && !await releaseLease()) {
-    await invalidateLease('Unable to load the latest data or release the edit session. The session will expire automatically.')
-  }
-}
-
-async function finishEditing() {
-  if (dirty.value && !window.confirm('Some inputs are not saved. Discard them and finish editing?')) return
-  if (await releaseLease()) {
-    groupDialogOpen.value = false
-    await load()
-  }
+  return await load()
 }
 
 onMounted(load)
@@ -1204,9 +1172,7 @@ watch(projectId, () => {
 .bk-panel, .bk-hero { background: #fff; border: 1px solid #dbe5ea; border-radius: 8px; box-shadow: 0 3px 12px #163c500d; margin: 0 0 16px; padding: 18px; }
 .bk-heading { margin: 0 -24px 16px; padding: 8px 24px; }
 .bk-title-row, .bk-cohort__head, .bk-section-head { align-items: center; display: flex; gap: 16px; justify-content: space-between; }
-.bk-edit-session { align-items: center; display: flex; gap: 16px; justify-content: space-between; }
-.bk-edit-session p { margin: 6px 0 0; }
-.bk-refresh-toggle { align-items: center; display: inline-flex; gap: 6px; font-size: 13px; }
+.bk-heading__side { align-items: flex-end; display: flex; flex-direction: column; gap: 8px; }
 .bk-title-row h1 { color: #002b45; font-size: 28px; margin: 2px 0 4px; }
 .bk-subtitle, .bk-cohort__meta, .bk-section-head p { color: #62798a; margin: 0; }
 .bk-eyebrow { color: #0077b8; font-size: 11px; font-weight: 800; letter-spacing: .1em; margin: 0; text-transform: uppercase; }
@@ -1306,6 +1272,8 @@ watch(projectId, () => {
 .bk-alert { border-radius: 5px; margin: 0 0 12px; padding: 10px 14px; }
 .bk-alert--error { background: #fff0ef; border: 1px solid #f1c7c3; color: #9c201b; }
 .bk-alert--success { background: #e8f6ec; border: 1px solid #c3e3cb; color: #176f35; }
+.bk-alert--locked { background: #eef6fb; border: 1px solid #c9dfeb; color: #17324d; }
+.bk-alert ul { margin: 6px 0 0; padding-left: 20px; }
 .bk-empty { text-align: center; }
 .bk-empty h2 { color: #17324d; }
 .bk-empty p { color: #62798a; }
