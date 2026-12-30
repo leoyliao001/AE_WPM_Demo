@@ -74,6 +74,7 @@ ul.bc-error, ul.bc-warning { padding-left: 34px; }
 .bc-workspace .bc-updated { margin-left: auto; overflow-wrap: anywhere; }
 .bc-workspace .bc-record-status { text-transform: capitalize; }
 .bc-workspace mc-button { flex-shrink: 0; }
+.bc-unlock-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .bc-workspace mc-notification { display: block; min-width: 0; }
 .bc-workspace .bc-section-nav { display: flex; flex-wrap: wrap; gap: 12px 28px; padding: 16px 20px; background: rgba(255,255,255,.75); border: 1px solid var(--bc-line); border-radius: 14px; margin-bottom: 8px; }
 .bc-workspace .bc-section-nav a { display: flex; align-items: center; gap: 10px; color: var(--bc-ink); font-size: 13px; font-weight: 600; text-decoration: none; }

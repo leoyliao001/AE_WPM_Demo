@@ -54,7 +54,7 @@ const OACsv = (() => {
     return [headers, ...lines].map(line => line.map(cell).join(',')).join('\r\n')
   }
 
-  function prepareUpload(text, { mode, migrationId, catalogue, groups, tasks, countries, locations, columns, editFields, rowFromCat, seq }) {
+  function prepareUpload(text, { mode, migrationId, catalogue, groups, tasks, countries, columns, editFields, rowFromCat, seq }) {
     const records = parse(text)
     if (!records.length) throw new Error('The CSV file is empty.')
     const headers = records.shift().fields.map(header => header.trim())
@@ -145,7 +145,7 @@ const OACsv = (() => {
             next = selected.length === countries.length ? 'All' : selected.join('; ')
           }
         }
-        if ((column.k === 'loc' && next && !locations.includes(next)) || (column.o && next && !column.o.includes(next))) {
+        if (column.o && next && !column.o.includes(next)) {
           fail(`Invalid ${column.h}: ${next}.`); invalid = true; continue
         }
         const limits = { task: 255, uom: 128, vol: 64, tpu: 64, hrs: 64 }

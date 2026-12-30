@@ -36,9 +36,9 @@
                   <section>
                     <h3>Who can view, edit or complete Scope?</h3>
                     <ul>
-                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> table access, and GSC Leaders, Area POC or Migration Manager with locked assignments can view this page.</li>
-                      <li>Only people assigned as <strong>GSC Leaders</strong> or <strong>Area POC (Migration Owner)</strong> in a completed (locked) Stakeholder Registration can edit Assumptions and job-level FTE, upload attachments, and use <strong>Complete Artefact</strong> or <strong>Unlock</strong>.</li>
-                      <li>People assigned as <strong>Migration Manager</strong> or <strong>Area POC (Migration Owner)</strong> in Stakeholder Registration (whether or not Stakeholder Registration is completed), or a <strong>Super Admin</strong>, can enter and confirm the top-level <strong>Migratable FTE</strong>. This permission alone does not let a Migration Manager or Super Admin edit other Scope details, complete the page, or unlock it.</li>
+                      <li>The project Requestor (<strong>{{ statement.requestor }}</strong>), users with <strong>Scope Statement</strong> table access, GSC Leaders, Area POC or Migration Manager with locked assignments, and <strong>Super Admins</strong> can view this page.</li>
+                      <li>People assigned as <strong>GSC Leaders</strong> or <strong>Area POC (Migration Owner)</strong> in a completed (locked) Stakeholder Registration, and <strong>Super Admins</strong>, can edit Assumptions and job-level FTE, upload attachments, and use <strong>Complete Artefact</strong> or <strong>Unlock</strong>.</li>
+                      <li>People assigned as <strong>Migration Manager</strong> or <strong>Area POC (Migration Owner)</strong> in Stakeholder Registration (whether or not Stakeholder Registration is completed), or a <strong>Super Admin</strong>, can enter and confirm the top-level <strong>Migratable FTE</strong>. A Migration Manager without another qualifying role can edit only that top-level value.</li>
                       <li>Being the Requestor or being on the Project Team does not by itself grant editing or completion rights. Unlocked GSC Leader, Area POC or Migration Manager assignments do not grant those rights either.</li>
                     </ul>
                   </section>
@@ -54,14 +54,14 @@
                     <p>Current state: <strong>{{ pageLocked ? 'Locked - read-only' : 'Open for editing' }}</strong><template v-if="statement.reviewRequired">; <strong>Scope review required</strong></template>.</p>
                     <ul>
                       <li><strong>Save draft</strong> saves the fields you have permission to edit. You can leave fields incomplete and continue later without locking the page.</li>
-                      <li>A locked page is read-only for everyone, including Super Admins. An authorized GSC Leader or Area POC must select <strong>Unlock</strong> and enter a reason (up to 2,000 characters). Unlocking preserves all values and attachments.</li>
+                      <li>A locked page is read-only until an authorized GSC Leader, Area POC or Super Admin selects <strong>Unlock</strong> and enters a reason (up to 2,000 characters). Unlocking preserves all values and attachments.</li>
                     </ul>
                   </section>
                   <section>
                     <h3>Complete Artefact requirements</h3>
                     <ol>
                       <li>The Migration Manager, Area POC or a Super Admin must enter a non-negative whole number for the top-level <strong>Migratable FTE</strong> and tick <strong>I confirm this Migratable FTE</strong>. The suggested value comes from the Final agreement total, but the confirmed value is independent. Changing it clears the confirmation.</li>
-                      <li>For each of <strong>JL1, JL2, JL3 and JL4</strong>, enter both <strong>Migratable FTE</strong> and <strong>Final agreement</strong> as non-negative whole numbers. The sum of job-level Migratable FTE cannot exceed the Intake ambition.</li>
+                      <li>Enter <strong>Migratable FTE</strong> and <strong>Final agreement</strong> as non-negative whole numbers in the GSC/Country detail rows. JL and project totals are calculated automatically; a JL with no detail rows totals zero. The Migratable FTE total cannot exceed the Intake ambition.</li>
                       <li>Assumptions and attachments are optional. Exception FTE and reasons come from Opportunity Assessment tasks marked <strong>No</strong>; an unlocked Opportunity Assessment shows a warning but does not block completion.</li>
                       <li><strong>Complete Artefact</strong> checks the required values, saves the current changes and locks the whole page. You do not need to select <strong>Save draft</strong> first.</li>
                     </ol>
@@ -157,7 +157,7 @@
           <div><strong>{{ submissionReminder.title }}</strong><ul><li v-for="message in submissionReminder.messages" :key="message">{{ message }}</li></ul></div>
         </section>
         <div v-if="!pageLocked && !(canEditMigratableFte && !canEdit) && !canManage" class="notice notice--info">
-          <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by the locked GSC Leaders and Area POC assignments; the top-level Migratable FTE is editable only by the assigned Migration Manager, Area POC or a Super Admin.</span>
+          <mc-icon icon="mi-shield" size="18" /><span>Read-only view. Scope details are editable only by locked GSC Leader or Area POC assignments and Super Admins; the top-level Migratable FTE is editable only by the assigned Migration Manager, Area POC or a Super Admin.</span>
         </div>
         <div class="agreement-exceptions-row">
           <section class="agreement-card" aria-labelledby="agreement-title">
@@ -169,7 +169,7 @@
             <span class="source-badge"><span /> Migratable and final FTE manually maintained</span>
           </header>
           <div class="agreement-intro">
-            <p>Confirm the top-level Migratable FTE and fill in both FTE values for every job level, then select Complete Artefact at the top to secure the page.</p>
+            <p>Enter FTE in the GSC/Country detail rows and confirm the top-level Migratable FTE, then select Complete Artefact to secure the page. JL totals are calculated automatically; empty details total zero.</p>
             <span>{{ evidenceCount }} file{{ evidenceCount === 1 ? '' : 's' }} attached</span>
           </div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Headcount agreement by job level">
@@ -177,42 +177,80 @@
               <thead>
                 <tr>
                   <th scope="col">Job level</th>
-                  <th scope="col">Migratable FTE <span>Manual whole numbers · total ≤ Intake ambition</span></th>
-                  <th scope="col">Final agreement <span>Whole numbers · FTE</span></th>
+                  <th scope="col">Migratable FTE <span class="column-hint" :class="{ 'column-hint--error': migratableHeaderError }" :title="migratableHeaderHint">{{ migratableHeaderHint }}</span></th>
+                  <th scope="col">GSC</th>
+                  <th scope="col">Country</th>
+                  <th scope="col">Final agreement <span class="column-hint" :class="{ 'column-hint--error': finalHeaderError }" :title="finalHeaderHint">{{ finalHeaderHint }}</span></th>
                   <th scope="col">Variance <span>Final − agreed</span></th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="line in lines" :key="line.jobLevel" :class="{ 'agreement-row--locked': line.lockedAt }">
-                  <th scope="row"><span class="job-level">{{ line.jobLevel }}</span></th>
-                  <td>
-                    <div class="agreement-input-wrap">
-                      <input v-model="line.agreedFte" :aria-label="`${line.jobLevel} Migratable FTE`" :aria-invalid="line.agreedFte !== '' && (!validNumber(line.agreedFte, true) || agreedFteExceedsAmbition)" :disabled="!canEdit || isBusy || !!line.lockedAt" type="number" min="0" :max="maxAgreedFte(line)" step="1" placeholder="0" class="number-input" @focus="activeAgreedFteJobLevel = line.jobLevel" @input="activeAgreedFteJobLevel = line.jobLevel" @blur="clearActiveAgreedFteJobLevel(line.jobLevel)" />
-                      <span v-if="activeAgreedFteJobLevel === line.jobLevel && agreedFteExceedsAmbition" class="agreement-inline-validation" role="alert">Total exceeds the Intake ambition of {{ formatNumber(ambition) }} FTE.</span>
-                    </div>
-                  </td>
-                  <td>
-                    <div class="agreement-input-wrap">
-                      <input v-model="line.finalFte" :aria-label="`${line.jobLevel} final FTE`" :disabled="!canEdit || isBusy || !!line.lockedAt" type="number" min="0" max="99999999" step="1" placeholder="0" class="number-input number-input--final" @focus="activeFinalFteJobLevel = line.jobLevel" @input="handleFinalFteInput(line, $event)" @blur="clearActiveFinalFteJobLevel(line.jobLevel)" />
-                      <span v-if="activeFinalFteJobLevel === line.jobLevel && finalTotalExceedsMigratableFte" class="agreement-inline-validation" role="alert">Final agreement total exceeds confirmed Migratable FTE of {{ formatNumber(migratableFte) }} FTE. Uncheck “I confirm this Migratable FTE” to increase it.</span>
-                    </div>
-                  </td>
-                  <td><span class="variance" :class="{ 'variance--negative': variance(line) < 0, 'variance--positive': variance(line) > 0 }">{{ varianceText(line) }}</span></td>
-                </tr>
+                <template v-for="line in lines" :key="line.jobLevel">
+                  <tr :class="{ 'agreement-row--locked': line.lockedAt }">
+                    <th scope="row">
+                      <button type="button" class="job-level-toggle" :aria-expanded="isAllocationExpanded(line.jobLevel)" :aria-label="`${isAllocationExpanded(line.jobLevel) ? 'Collapse' : 'Expand'} ${line.jobLevel} GSC/Country allocations`" @click="toggleAllocationDetails(line.jobLevel)">
+                        <span aria-hidden="true">{{ isAllocationExpanded(line.jobLevel) ? '−' : '+' }}</span>{{ line.jobLevel }}
+                      </button>
+                    </th>
+                    <td><output class="derived-number" :aria-label="`${line.jobLevel} Migratable FTE total`">{{ formatNumber(line.agreedFte) }}</output></td>
+                    <td class="allocation-summary">{{ allocationSummary(line, 'gsc') }}</td>
+                    <td class="allocation-summary">{{ allocationSummary(line, 'country') }}</td>
+                    <td><output class="derived-number derived-number--final" :aria-label="`${line.jobLevel} Final agreement total`">{{ formatNumber(line.finalFte) }}</output></td>
+                    <td><span class="variance" :class="{ 'variance--negative': variance(line) < 0, 'variance--positive': variance(line) > 0 }">{{ varianceText(line) }}</span></td>
+                  </tr>
+                  <template v-if="isAllocationExpanded(line.jobLevel)">
+                    <tr class="allocation-toolbar-row">
+                      <td colspan="6">
+                        <div class="allocation-toolbar">
+                          <span>Enter both FTE values by GSC and Country. Values are whole numbers; each added pair must allocate at least 1 FTE. JL totals update automatically.</span>
+                          <button v-if="canEdit && !line.lockedAt" type="button" class="allocation-add-button" :disabled="isBusy || !gscOptions.length || !countryOptions.length" @click="addAllocation(line)">Add GSC/Country</button>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr v-if="!line.allocations.length" class="allocation-empty-row">
+                      <td colspan="6">No GSC/Country allocations added for {{ line.jobLevel }}.</td>
+                    </tr>
+                    <tr v-for="(allocation, index) in line.allocations" :key="`${line.jobLevel}-${allocation.gsc}-${allocation.country}-${index}`" class="allocation-detail-row">
+                      <th scope="row"><span class="allocation-row-label">{{ line.jobLevel }} · Split {{ index + 1 }}</span></th>
+                      <td><input v-model="allocation.migratableFte" :aria-label="`${line.jobLevel} split ${index + 1} Migratable FTE`" :disabled="!canEdit || isBusy || !!line.lockedAt" type="number" min="0" step="1" placeholder="0" class="number-input allocation-number-input" @input="refreshLineTotals(line)" /></td>
+                      <td>
+                        <select v-model="allocation.gsc" :aria-label="`${line.jobLevel} split ${index + 1} GSC`" :disabled="!canEdit || isBusy || !!line.lockedAt" class="allocation-select">
+                          <option value="">Select GSC</option>
+                          <option v-for="gsc in gscOptions" :key="gsc" :value="gsc">{{ gsc }}</option>
+                        </select>
+                      </td>
+                      <td>
+                        <select v-model="allocation.country" :aria-label="`${line.jobLevel} split ${index + 1} Country`" :disabled="!canEdit || isBusy || !!line.lockedAt" class="allocation-select">
+                          <option value="">Select Country</option>
+                          <option v-for="country in countryOptions" :key="country" :value="country">{{ country }}</option>
+                        </select>
+                      </td>
+                      <td><input v-model="allocation.finalFte" :aria-label="`${line.jobLevel} split ${index + 1} Final agreement`" :disabled="!canEdit || isBusy || !!line.lockedAt" type="number" min="0" step="1" placeholder="0" class="number-input allocation-number-input" @input="refreshLineTotals(line)" /></td>
+                      <td>
+                        <span class="variance" :class="{ 'variance--negative': allocationVariance(allocation) < 0, 'variance--positive': allocationVariance(allocation) > 0 }">{{ allocationVarianceText(allocation) }}</span>
+                        <button v-if="canEdit && !line.lockedAt" type="button" class="allocation-remove-button" :disabled="isBusy" :aria-label="`Remove ${line.jobLevel} GSC/Country allocation ${index + 1}`" @click="removeAllocation(line, index)">Remove</button>
+                      </td>
+                    </tr>
+                    <tr v-if="allocationProblem(line)" class="allocation-validation-row">
+                      <td colspan="6">{{ allocationProblem(line) }}</td>
+                    </tr>
+                  </template>
+                </template>
               </tbody>
               <tfoot>
                 <tr>
                   <th scope="row">Total FTE</th>
                   <td>{{ totalDisplay('agreedFte') }}</td>
+                  <td>—</td>
+                  <td>—</td>
                   <td>{{ totalDisplay('finalFte') }}</td>
                   <td><span class="variance" :class="{ 'variance--negative': totalVariance < 0 }">{{ totalVariance === null ? '—' : signedNumber(totalVariance) }}</span></td>
                 </tr>
               </tfoot>
             </table>
           </div>
-          <p v-if="agreedFteHasFraction" class="agreement-validation" role="alert">Each Migratable FTE value must be a non-negative whole number.</p>
-          <p v-else-if="agreedFteExceedsAmbition && !activeAgreedFteJobLevel" class="agreement-validation" role="alert">The Migratable FTE total cannot exceed the Intake ambition of {{ formatNumber(ambition) }} FTE.</p>
-          <p v-if="finalTotalExceedsMigratableFte && !activeFinalFteJobLevel" class="agreement-validation" role="alert">Final agreement total exceeds confirmed Migratable FTE of {{ formatNumber(migratableFte) }} FTE. Uncheck “I confirm this Migratable FTE” to increase it.</p>
+          <p v-if="agreedFteExceedsAmbition" class="agreement-validation" role="alert">The Migratable FTE total cannot exceed the Intake ambition of {{ formatNumber(ambition) }} FTE.</p>
+          <p v-if="finalTotalExceedsMigratableFte" class="agreement-validation" role="alert">Final agreement total exceeds confirmed Migratable FTE of {{ formatNumber(migratableFte) }} FTE. Review the confirmed top-level Migratable FTE.</p>
           <div class="scope-attachments">
             <div class="scope-attachments__heading">
               <div><h3>Attachement</h3><p class="section-description">Shared files for the entire headcount agreement. Existing attachment records are retained in this list.</p></div>
@@ -355,11 +393,10 @@ const projectId = computed(() => String(route.params.id))
 const backTo = computed(() => `/toll-gates?project=${projectId.value}`)
 const statement = ref(null)
 const lines = ref([])
+const expandedLevels = ref({})
 const migratableFte = ref('')
 const migratableFteConfirmed = ref(false)
 const migratableFteTouched = ref(false)
-const activeAgreedFteJobLevel = ref('')
-const activeFinalFteJobLevel = ref('')
 const assumptions = ref('')
 const revisionReason = ref('')
 const reopenDialogOpen = ref(false)
@@ -376,6 +413,8 @@ const canEdit = computed(() => leaseCanEdit.value && canManage.value && !pageLoc
 const canEditMigratableFte = computed(() => leaseCanEdit.value && Boolean(statement.value?.canEditMigratableFte) && !pageLocked.value)
 const canSave = computed(() => canEdit.value || canEditMigratableFte.value)
 const ambition = computed(() => Number(statement.value?.ambitionFte || 0))
+const gscOptions = computed(() => statement.value?.gscOptions || [])
+const countryOptions = computed(() => statement.value?.countryOptions || [])
 const opportunityAssessmentFte = computed(() => {
   const value = statement.value?.opportunityAssessmentFte
   if (value === null || value === undefined || value === '') return null
@@ -390,9 +429,29 @@ const lockedTotal = computed(() => lines.value.filter((line) => line.lockedAt).r
 const attachments = computed(() => statement.value?.attachments || [])
 const evidenceCount = computed(() => attachments.value.length)
 const agreedTotal = computed(() => sumField('agreedFte'))
-const agreedFteHasFraction = computed(() => lines.value.some((line) => line.agreedFte !== '' && !validNumber(line.agreedFte, true)))
 const agreedFteExceedsAmbition = computed(() => agreedTotal.value > ambition.value)
-const agreedFteWithinAmbition = computed(() => !agreedFteHasFraction.value && !agreedFteExceedsAmbition.value)
+const hasInvalidMigratableAllocation = computed(() => lines.value.some((line) =>
+  (line.allocations || []).some((allocation) => allocationNumber(allocation.migratableFte) === null)))
+const hasInvalidFinalAllocation = computed(() => lines.value.some((line) =>
+  (line.allocations || []).some((allocation) => allocationNumber(allocation.finalFte) === null)))
+const hasEmptyAllocationPair = computed(() => lines.value.some((line) =>
+  (line.allocations || []).some((allocation) =>
+    allocationNumber(allocation.migratableFte) === 0 && allocationNumber(allocation.finalFte) === 0)))
+const migratableHeaderError = computed(() => hasInvalidMigratableAllocation.value ||
+  agreedFteExceedsAmbition.value || hasEmptyAllocationPair.value)
+const migratableHeaderHint = computed(() => {
+  if (hasInvalidMigratableAllocation.value) return 'Use non-negative whole numbers'
+  if (agreedFteExceedsAmbition.value) return `Exceeds Intake ambition by ${formatNumber(agreedTotal.value - ambition.value)} FTE`
+  if (hasEmptyAllocationPair.value) return 'Each detail pair needs at least 1 FTE'
+  return 'Calculated from GSC/Country rows'
+})
+const finalHeaderError = computed(() => hasInvalidFinalAllocation.value || hasEmptyAllocationPair.value)
+const finalHeaderHint = computed(() => {
+  if (hasInvalidFinalAllocation.value) return 'Use non-negative whole numbers'
+  if (hasEmptyAllocationPair.value) return 'Each detail pair needs at least 1 FTE'
+  return 'Calculated from GSC/Country rows'
+})
+const agreedFteWithinAmbition = computed(() => !agreedFteExceedsAmbition.value)
 const exceptionTotal = computed(() => exceptionGroups.value.reduce((sum, group) => sum + Number(group.fteCalculation || 0), 0))
 const finalTotal = computed(() => sumField('finalFte'))
 const finalTotalExceedsMigratableFte = computed(() => migratableFteConfirmed.value &&
@@ -423,18 +482,11 @@ const submissionReminder = computed(() => {
     messages.push('The Migration Manager, Area POC or a Super Admin must confirm the Migratable FTE.')
   }
 
-  const incompleteLevels = lines.value
-    .filter((line) =>
-      !validNumber(line.agreedFte, true) ||
-      !validNumber(line.finalFte, true)
-    )
-    .map((line) => line.jobLevel)
-  if (incompleteLevels.length) {
-    messages.push(`Complete agreed and whole-number final FTE for ${incompleteLevels.join(', ')}.`)
-  }
+  const allocationIssues = lines.value.map((line) => allocationProblem(line)).filter(Boolean)
+  messages.push(...allocationIssues)
 
   if (agreedFteExceedsAmbition.value) messages.push(`The JL Migratable FTE total cannot exceed Intake ambition of ${formatNumber(ambition.value)} FTE.`)
-  if (!canManage.value) messages.push('Only GSC Leaders or the Area POC in a completed Stakeholder Registration can complete this Scope Statement.')
+  if (!canManage.value) messages.push('Only assigned GSC Leaders, the Area POC or a Super Admin can complete this Scope Statement.')
 
   if (!messages.length) {
     return { title: 'Ready to complete', complete: true, messages: ['All completion requirements are met. Select Complete Artefact.'] }
@@ -467,31 +519,6 @@ function totalDisplay(key) {
   return completeField(key) ? formatNumber(sumField(key)) : '—'
 }
 
-function maxAgreedFte(line) {
-  const otherTotal = lines.value.reduce((sum, item) => item === line || !validNumber(item.agreedFte) ? sum : sum + Number(item.agreedFte), 0)
-  return Math.max(0, Math.floor(ambition.value - otherTotal))
-}
-
-function clearActiveAgreedFteJobLevel(jobLevel) {
-  if (activeAgreedFteJobLevel.value === jobLevel) activeAgreedFteJobLevel.value = ''
-}
-
-function handleFinalFteInput(line, event) {
-  activeFinalFteJobLevel.value = line.jobLevel
-  if (migratableFteConfirmed.value) return
-
-  const inputValue = event.target.value
-  const total = lines.value.reduce((sum, item) => {
-    const value = item === line ? inputValue : item.finalFte
-    return sum + (validNumber(value, true) ? Number(value) : 0)
-  }, 0)
-  migratableFte.value = String(total)
-}
-
-function clearActiveFinalFteJobLevel(jobLevel) {
-  if (activeFinalFteJobLevel.value === jobLevel) activeFinalFteJobLevel.value = ''
-}
-
 function signedNumber(value) {
   return `${value > 0 ? '+' : ''}${formatNumber(value)}`
 }
@@ -505,8 +532,89 @@ function varianceText(line) {
   return value === null ? '—' : signedNumber(value)
 }
 
+function allocationNumber(value) {
+  if (value === '' || value === null || value === undefined) return 0
+  return validNumber(value, true) ? Number(value) : null
+}
+
+function allocationProblem(line) {
+  const seen = new Set()
+  for (const [index, allocation] of (line.allocations || []).entries()) {
+    if (!gscOptions.value.includes(allocation.gsc)) return `${line.jobLevel}: select a valid GSC for split ${index + 1}.`
+    if (!countryOptions.value.includes(allocation.country)) return `${line.jobLevel}: select a valid Country for split ${index + 1}.`
+    const pair = `${allocation.gsc.toLowerCase()}\u0000${allocation.country.toLowerCase()}`
+    if (seen.has(pair)) return `${line.jobLevel}: each GSC/Country combination can only be used once.`
+    seen.add(pair)
+    const migratable = allocationNumber(allocation.migratableFte)
+    const final = allocationNumber(allocation.finalFte)
+    if (migratable === null || final === null) return `${line.jobLevel}: allocation values must be non-negative whole numbers.`
+    if (migratable === 0 && final === 0) return `${line.jobLevel}: each GSC/Country split must allocate at least 1 FTE.`
+  }
+  return ''
+}
+
+function refreshLineTotals(line) {
+  const total = (key) => (line.allocations || []).reduce((sum, allocation) => {
+    const value = allocationNumber(allocation[key])
+    return sum + (value === null ? 0 : value)
+  }, 0)
+  line.agreedFte = total('migratableFte')
+  line.finalFte = total('finalFte')
+}
+
+function allocationSummary(line, key) {
+  const values = [...new Set((line.allocations || []).map((allocation) => allocation[key]).filter(Boolean))]
+  return values.length ? values.join(', ') : '—'
+}
+
+function isAllocationExpanded(jobLevel) {
+  return Boolean(expandedLevels.value[jobLevel])
+}
+
+function toggleAllocationDetails(jobLevel) {
+  expandedLevels.value = { ...expandedLevels.value, [jobLevel]: !expandedLevels.value[jobLevel] }
+}
+
+function addAllocation(line) {
+  const used = new Set((line.allocations || []).map((allocation) =>
+    `${allocation.gsc.toLowerCase()}\u0000${allocation.country.toLowerCase()}`))
+  let pair
+  for (const gsc of gscOptions.value) {
+    pair = countryOptions.value
+      .map((country) => ({ gsc, country }))
+      .find((candidate) => !used.has(`${candidate.gsc.toLowerCase()}\u0000${candidate.country.toLowerCase()}`))
+    if (pair) break
+  }
+  if (!pair) {
+    error.value = 'There are no unused GSC/Country combinations available for this job level.'
+    return
+  }
+  line.allocations.push({ gsc: pair.gsc, country: pair.country, migratableFte: '', finalFte: '' })
+  refreshLineTotals(line)
+  expandedLevels.value = { ...expandedLevels.value, [line.jobLevel]: true }
+  error.value = ''
+}
+
+function removeAllocation(line, index) {
+  line.allocations.splice(index, 1)
+  refreshLineTotals(line)
+}
+
+function allocationVariance(allocation) {
+  const migratable = allocationNumber(allocation.migratableFte)
+  const final = allocationNumber(allocation.finalFte)
+  return migratable === null || final === null || (migratable === 0 && final === 0)
+    ? null
+    : final - migratable
+}
+
+function allocationVarianceText(allocation) {
+  const value = allocationVariance(allocation)
+  return value === null ? '—' : signedNumber(value)
+}
+
 const canLockPage = computed(() => completeField('agreedFte') && agreedFteWithinAmbition.value &&
-  allFinalEntered.value &&
+  allFinalEntered.value && lines.value.every((line) => !allocationProblem(line)) &&
   validNumber(migratableFte.value, true) && migratableFteConfirmed.value)
 useTopbarNotice(computed(() => {
   if (!statement.value || loading.value) return null
@@ -529,18 +637,37 @@ useTopbarNotice(computed(() => {
 }))
 
 function snapshot() {
-  return JSON.stringify({ migratableFte: migratableFte.value, migratableFteConfirmed: migratableFteConfirmed.value, assumptions: assumptions.value, lines: lines.value.map((line) => [line.jobLevel, line.agreedFte, line.finalFte]) })
+  return JSON.stringify({
+    migratableFte: migratableFte.value,
+    migratableFteConfirmed: migratableFteConfirmed.value,
+    assumptions: assumptions.value,
+    lines: lines.value.map((line) => [
+      line.jobLevel, line.agreedFte, line.finalFte,
+      (line.allocations || []).map((allocation) => [
+        allocation.gsc, allocation.country, allocation.migratableFte, allocation.finalFte,
+      ]),
+    ]),
+  })
 }
 
 function applyResponse(data) {
   statement.value = data
   assumptions.value = data.assumptions ?? ''
-  lines.value = data.lines.map((line) => ({
-    ...line,
-    agreedFte: line.agreedFte === null ? '' : Number(line.agreedFte),
-    notAgreedFte: line.notAgreedFte === null ? '' : Number(line.notAgreedFte),
-    finalFte: line.finalFte === null ? '' : line.finalFte
-  }))
+  lines.value = data.lines.map((line) => {
+    const mappedLine = {
+      ...line,
+      notAgreedFte: line.notAgreedFte === null ? '' : Number(line.notAgreedFte),
+      allocations: (line.allocations || []).map((allocation) => ({
+      ...allocation,
+      migratableFte: allocation.migratableFte === null || allocation.migratableFte === undefined
+        ? '' : String(allocation.migratableFte),
+      finalFte: allocation.finalFte === null || allocation.finalFte === undefined
+        ? '' : String(allocation.finalFte),
+      })),
+    }
+    refreshLineTotals(mappedLine)
+    return mappedLine
+  })
   migratableFte.value = data.migratableFte != null
     ? String(Number(data.migratableFte))
     : String(sumField('finalFte'))
@@ -613,18 +740,18 @@ async function persist(action, extra = {}) {
     error.value = 'Migratable FTE must be a non-negative whole number.'
     return false
   }
+  if (canEdit.value) lines.value.forEach(refreshLineTotals)
   const editableLines = canEdit.value ? lines.value.filter((line) => !line.lockedAt) : []
-  if (canEdit.value && editableLines.some((line) => ['agreedFte', 'finalFte'].some((key) =>
-    line[key] !== '' && !validNumber(line[key], key === 'finalFte' || key === 'agreedFte')
-  ))) {
-    error.value = 'Enter non-negative FTE values. Migratable FTE and Final agreement must be whole numbers.'
+  if (canEdit.value && !agreedFteWithinAmbition.value) {
+    error.value = `The Migratable FTE total cannot exceed the Intake ambition of ${formatNumber(ambition.value)} FTE.`
     return false
   }
-  if (canEdit.value && !agreedFteWithinAmbition.value) {
-    error.value = agreedFteHasFraction.value
-      ? 'Each Migratable FTE value must be a non-negative whole number.'
-      : `The Migratable FTE total cannot exceed the Intake ambition of ${formatNumber(ambition.value)} FTE.`
-    return false
+  if (canEdit.value) {
+    const allocationIssue = editableLines.map((line) => allocationProblem(line)).find(Boolean)
+    if (allocationIssue) {
+      error.value = allocationIssue
+      return false
+    }
   }
   const payload = {
     action,
@@ -641,8 +768,12 @@ async function persist(action, extra = {}) {
       assumptions: assumptions.value,
       lines: editableLines.map((line) => ({
         jobLevel: line.jobLevel,
-        agreedFte: line.agreedFte === '' ? null : line.agreedFte,
-        finalFte: line.finalFte === '' ? null : line.finalFte
+        allocations: (line.allocations || []).map((allocation) => ({
+          gsc: allocation.gsc,
+          country: allocation.country,
+          migratableFte: allocation.migratableFte === '' ? null : allocation.migratableFte,
+          finalFte: allocation.finalFte === '' ? null : allocation.finalFte,
+        })),
       })),
     })
   }
@@ -795,22 +926,45 @@ h2 { margin: 0; font-size: 17px; line-height: 1.35; letter-spacing: -.02em; font
 .agreement-intro > span { white-space: nowrap; font-size: 10px; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
-.agreement-table { min-width: 540px; }
+.agreement-table { min-width: 930px; }
 .agreement-table thead { background: var(--mds_brand_appearance_neutral_weakest_background-color, #f7f7f7); border-top: 1px solid #edf1f4; border-bottom: 1px solid var(--scope-line); }
 .agreement-table thead th { padding: 13px 18px; font-size: 11px; color: var(--scope-muted); font-weight: 600; white-space: nowrap; }
 .agreement-table thead th > span { display: block; font-size: 10px; font-weight: 400; color: var(--scope-muted); margin-top: 4px; }
+.agreement-table thead th > .column-hint { box-sizing: border-box; height: 12px; overflow: hidden; font-size: 8px; line-height: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.agreement-table thead th > .column-hint--error { color: #b42318; font-weight: 600; }
 .agreement-table thead th:first-child, .agreement-table tbody th, .agreement-table tfoot th { padding-left: 24px; }
 .agreement-table tbody th, .agreement-table tbody td { border-bottom: 1px solid #edf1f4; padding: 12px 18px; vertical-align: middle; }
 .agreement-table tbody th { width: 145px; }
 .job-level { display: block; font-weight: 600; font-size: 13px; white-space: nowrap; }
+.job-level-toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; padding: 4px 0; background: none; color: var(--scope-navy); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.job-level-toggle > span { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: 1px solid #d5e1e9; border-radius: 4px; color: #387c9c; font-size: 13px; line-height: 1; }
+.job-level-toggle:focus-visible, .allocation-add-button:focus-visible, .allocation-remove-button:focus-visible { outline: 2px solid #42b0d5; outline-offset: 2px; }
+.allocation-summary { max-width: 180px; color: var(--scope-muted); font-size: 10px; line-height: 1.5; }
 .number-input { box-sizing: border-box; width: 104px; max-width: 100%; height: 36px; border: 1px solid #dce5ec; border-radius: 6px; padding: 6px 10px; background: #fff; font-family: inherit; font-size: 12px; color: var(--scope-navy); font-variant-numeric: tabular-nums; transition: border-color .15s, box-shadow .15s; }
 .number-input--final { font-weight: 600; background: #fbfdff; }
 .number-input::placeholder { color: var(--scope-muted); }
 .number-input:disabled { background: #f4f7f9; border-color: #e9eef2; color: var(--scope-muted); opacity: 1; }
 .number-input:focus, textarea:focus { outline: none; border-color: #46a8cf; box-shadow: 0 0 0 3px #42b0d517; }
+.derived-number { display: block; min-width: 72px; color: var(--scope-navy); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.derived-number--final { color: #3a5b74; }
+.allocation-select { box-sizing: border-box; width: 160px; max-width: 100%; min-height: 36px; border: 1px solid #dce5ec; border-radius: 6px; padding: 6px 8px; background: #fff; color: var(--scope-navy); font: inherit; font-size: 11px; }
+.allocation-select:disabled { background: #f4f7f9; border-color: #e9eef2; color: var(--scope-muted); opacity: 1; }
+.allocation-number-input { width: 90px; }
 .variance { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--scope-muted); }
 .variance--negative { color: #bb5757; }
 .variance--positive { color: #287cab; }
+.allocation-toolbar-row > td { padding: 8px 18px !important; background: #f7fbfd; }
+.allocation-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; color: var(--scope-muted); font-size: 10px; line-height: 1.5; }
+.allocation-add-button { border: 1px solid #c8dce7; border-radius: 5px; padding: 6px 9px; background: #fff; color: #287b9e; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.allocation-add-button:hover:not(:disabled) { background: #eef7fb; border-color: #6eb3cf; }
+.allocation-add-button:disabled { color: var(--scope-muted); cursor: not-allowed; }
+.allocation-empty-row td { padding: 10px 24px !important; background: #fbfdff; color: var(--scope-muted); font-size: 10px; }
+.allocation-detail-row th, .allocation-detail-row td { background: #fcfdff; }
+.allocation-detail-row th { padding-left: 46px !important; }
+.allocation-row-label { color: var(--scope-muted); font-size: 10px; font-weight: 500; white-space: nowrap; }
+.allocation-remove-button { display: block; margin-top: 5px; border: 0; padding: 0; background: none; color: #9c5252; font: inherit; font-size: 10px; cursor: pointer; }
+.allocation-remove-button:disabled { color: var(--scope-muted); cursor: not-allowed; }
+.allocation-validation-row td { padding: 8px 24px !important; background: #fff9f5; color: #9b5531; font-size: 10px; }
 .scope-attachments { padding: 20px 24px; border-bottom: 1px solid var(--scope-line); }
 .scope-attachments__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .scope-attachments h3 { margin: 0; font-size: 13px; }
@@ -835,7 +989,7 @@ table { width: 100%; border-collapse: collapse; text-align: left; }
 .action-heading, .row-action { text-align: right; padding-right: 24px !important; }
 .agreement-table tfoot { background: var(--mds_brand_appearance_neutral_weakest_background-color, #f7f7f7); }
 .agreement-table tfoot th, .agreement-table tfoot td { padding: 15px 18px; font-size: 11px; font-weight: 600; color: #3a5b74; font-variant-numeric: tabular-nums; }
-.agreement-table tfoot td:nth-child(5), .agreement-table tfoot td:nth-child(6) { color: var(--scope-muted); font-size: 10px; }
+.agreement-table tfoot td:nth-child(3), .agreement-table tfoot td:nth-child(4), .agreement-table tfoot td:nth-child(6) { color: var(--scope-muted); font-size: 10px; }
 .agreement-note { display: flex; align-items: flex-start; gap: 8px; padding: 14px 24px; font-size: 11px; color: var(--scope-muted); line-height: 1.7; }
 .agreement-note mc-icon { flex-shrink: 0; margin-top: 1px; }
 .agreement-warning { margin: 0; padding: 10px 24px; border-top: 1px solid #f2e7cf; background: #fffbf2; color: #99752f; font-size: 11px; }

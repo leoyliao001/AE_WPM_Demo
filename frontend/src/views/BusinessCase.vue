@@ -15,7 +15,7 @@
             <ProjectEditSessionBar :session="session" inline />
             <mc-button appearance="neutral" variant="outlined" fit="small" label="Save draft" :loading="pending" :disabled="!editable || blocked" @click="persist('save')" />
             <mc-button appearance="primary" fit="small" label="Complete Artefact" :disabled="!record.canSubmit || !editable || blocked || dirty || record.reviewRequired || record.sourceChanged" @click="persist('submit')" />
-            <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="blocked || !leaseCanEdit" @click="showUnlock = !showUnlock" />
+            <mc-button v-if="record.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="blocked || !leaseCanEdit" @click="openUnlockDialog" />
             <mc-menu position="bottom-right">
               <mc-button slot="trigger" class="icon-only" appearance="neutral" variant="plain" fit="small" icon="ellipsis-vertical" hiddenlabel label="More actions" title="More actions" />
               <mc-list>
@@ -33,13 +33,15 @@
           <span aria-live="polite">Revision {{ record.revision }} · {{ dirty ? 'Unsaved changes' : record.saved ? 'Saved' : 'Not yet saved' }}</span>
           <span v-if="record.updatedAt" class="bc-updated">Updated {{ date(record.updatedAt) }} · {{ record.updatedBy || '—' }}</span>
         </div>
-        <form v-if="record.canUnlock && showUnlock" class="bc-no-print" @submit.prevent="unlock">
-          <p class="bc-note">Unlocking resets the current approval. Previous decisions remain in the history.</p>
-          <label>Unlock reason<textarea v-model="unlockReason" :disabled="blocked || !leaseCanEdit" required rows="2" /></label>
-          <mc-button type="submit" appearance="neutral" variant="outlined" fit="medium" label="Confirm unlock" :disabled="blocked || !leaseCanEdit || !unlockReason.trim()" />
-          <mc-button type="button" appearance="neutral" variant="plain" fit="medium" label="Cancel" :disabled="blocked" @click="cancelUnlock" />
-        </form>
       </header>
+      <mc-dialog :open="showUnlock" heading="Unlock Business Case" dimension="small" showclosebutton @closing="cancelUnlock">
+        <p>Unlocking resets the current approval. Previous decisions remain in the history. Enter a reason; it will be saved in the history.</p>
+        <mc-textarea label="Unlock reason" :value.prop="unlockReason" :disabled="blocked || !leaseCanEdit" maxlength="2000" :rows="3" fit="medium" width="full-width" @input="unlockReason = $event.target.value" />
+        <div class="bc-unlock-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="blocked" @click="cancelUnlock" />
+          <mc-button type="button" appearance="primary" label="Confirm unlock" :disabled="blocked || !leaseCanEdit || !unlockReason.trim()" @click="unlock" />
+        </div>
+      </mc-dialog>
       <nav class="bc-section-nav bc-no-print" aria-label="Business Case sections">
         <a href="#bc-overview"><span><mc-icon icon="mi-map" size="20" /></span> Project overview</a>
         <a href="#bc-scope"><span><mc-icon icon="mi-file" size="20" /></span> Scope &amp; plan</a>
@@ -63,11 +65,11 @@
         </dl>
         <mc-notification v-if="editIntake" class="bc-no-print" appearance="info" fit="medium" heading="You're editing the original project record." body="Changes will sync to Migration Intake. Changes to locations, function or dates may require Scope review." />
         <mc-notification v-if="editIntake && intakeIssues.length" appearance="warning" fit="medium" heading="Review project selections" role="status"><ul><li v-for="issue in intakeIssues" :key="issue">{{ issue }}</li></ul></mc-notification>
-        <p v-if="editIntake" class="bc-note bc-no-print">Project Name, Migration Type, Function, Product, Region and Area are read-only here. Other editable source details follow Migration Intake; unavailable existing values are marked for review.</p>
+        <p v-if="editIntake" class="bc-note bc-no-print">Project Name, Migration Type, Function, Product, Region, Area, Source countries, Target start date and Target end date are read-only here. Target dates follow the Planned dates for the Business Case milestone in Gantt. Other editable source details follow Migration Intake; unavailable existing values are marked for review.</p>
         <fieldset v-if="editIntake && editable" :disabled="blocked" class="bc-fields bc-fields--columns bc-intake-fields bc-no-print">
           <template v-for="field in visibleIntakeFields" :key="field.key">
             <div v-if="field.key === 'countries'" class="bc-source-countries">
-              <mc-multi-select :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
+              <mc-multi-select :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked || isReadOnlyIntakeField(field.key)" listsearch fit="medium" width="full-width" optionsheight="320px" placeholder="Select one or more" @optionselected="changeIntakeChoice(field.key, $event)">
                 <mc-option v-for="option in displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
               </mc-multi-select>
             </div>
@@ -202,6 +204,7 @@ import '@maersk-global/mds-components-core/mc-menu'
 import '@maersk-global/mds-components-core/mc-list'
 import '@maersk-global/mds-components-core/mc-list-item'
 import '@maersk-global/mds-components-core/mc-tag'
+import '@maersk-global/mds-components-core/mc-dialog'
 import '@maersk-global/mds-components-core/mc-notification'
 import '@maersk-global/mds-components-core/mc-multi-select'
 import '@maersk-global/mds-components-core/mc-option'
@@ -320,7 +323,10 @@ const intakeFields = [
   { key: 'target_end_date', label: 'Target end date', type: 'date' },
   { key: 'initial_rationale', label: 'Initial rationale' }
 ]
-const readOnlyIntakeFields = new Set(['project_name', 'migration_type', 'function_name', 'products', 'region', 'areas'])
+const readOnlyIntakeFields = new Set([
+  'project_name', 'migration_type', 'function_name', 'products', 'region', 'areas',
+  'countries', 'target_start_date', 'target_end_date'
+])
 function isReadOnlyIntakeField(key) {
   return readOnlyIntakeFields.has(key)
 }
@@ -449,6 +455,10 @@ async function persist(action) {
 function cancelUnlock() {
   showUnlock.value = false
   unlockReason.value = ''
+}
+function openUnlockDialog() {
+  unlockReason.value = ''
+  showUnlock.value = true
 }
 async function unlock() {
   if (!leaseCanEdit.value || !record.value?.canUnlock || !unlockReason.value.trim() || blocked.value) return

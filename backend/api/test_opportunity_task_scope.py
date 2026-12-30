@@ -33,7 +33,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
 
     def row(self, ref=0, row_id="t1"):
         item = _catalogue()[ref]
-        return {"id": row_id, "ref": ref, "ctry": "Singapore; Malaysia", "loc": "Manila",
+        return {"id": row_id, "ref": ref, "ctry": "Singapore; Malaysia",
                 "p": item[0], "l1": item[1], "l2": item[2], "l3": item[3], "l4": item[4],
                 "task": "Task", "desc": "Details", "cx": "High", "sop": "Y", "freq": "Daily",
                 "uom": "Cases", "vol": "400", "tpu": "2", "hrs": 140, "mgsc": "Yes", "exc": "Language Barrier"}
@@ -224,6 +224,21 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.save(state, revision=2).status_code, 200)
         self.assertEqual(OpportunityAssessment.objects.get().upstream, "Original upstream")
 
+    def test_removed_location_is_ignored_and_project_site_is_retained(self):
+        self.project.default_location_strategies = ["Manila"]
+        self.project.save(update_fields=["default_location_strategies"])
+        state = {"cat": None, "task": [self.row()], "seq": 2, "mode": "task"}
+        state["task"][0]["loc"] = "Obsolete location"
+
+        response = self.save(state)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn("loc", response.data["state"]["task"][0])
+        assessment = OpportunityAssessment.objects.get()
+        self.assertEqual(assessment.gsc_site, "Manila")
+        self.assertNotIn("loc", assessment.scope_details)
+        self.assertNotIn("location", [field.name for field in assessment._meta.fields])
+
     def test_access_control_and_project_isolation(self):
         self.client.credentials(HTTP_X_USER_EMAIL="other@example.com")
         self.assertEqual(self.client.get(self.url).status_code, 403)
@@ -348,7 +363,7 @@ class OpportunityTaskScopeTests(PageEditTestMixin, TestCase):
 
     def test_untouched_generated_catalogue_does_not_start_assessment(self):
         item = _catalogue()[0]
-        row = {"ref": 0, "loc": "Manila", "task": item[8] or "", "tpu": item[7] or ""}
+        row = {"ref": 0, "task": item[8] or "", "tpu": item[7] or ""}
         scope = OpportunityAssessmentScope(project=self.project, state={
             "mode": "cat", "catGroups": [{"label": "Singapore", "rows": [row]}],
         })

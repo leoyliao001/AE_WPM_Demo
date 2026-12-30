@@ -150,10 +150,6 @@
               </div>
               <div class="artefact-card__rag">
                 <strong class="artefact-card__pct">{{ stage.pct }}%</strong>
-                <span class="artefact-rag">
-                  <span class="artefact-dot" :class="`artefact-dot--rag-${stage.rag}`" />
-                  {{ stage.rag.toUpperCase() }}
-                </span>
               </div>
               <div class="artefact-card__count">
                 <span>Artefacts</span>

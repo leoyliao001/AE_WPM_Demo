@@ -19,6 +19,7 @@ from api.models import (
     ScopeStatement,
     ScopeStatementEvidence,
     ScopeStatementLine,
+    ScopeStatementLineAllocation,
     StakeholderRegistration,
 )
 from api.services.opportunity_assessment_fte import LEGACY_PRODUCTIVE_HOURS, calculate_migratable_fte
@@ -87,7 +88,9 @@ def _assigned_role_emails(project, role_codes, require_locked=True):
 
 
 def _can_edit_scope_details(project, email):
-    return normalize_email(email) in _assigned_role_emails(project, {"gsc_leaders", "area_poc"})
+    return is_super_admin(email) or normalize_email(email) in _assigned_role_emails(
+        project, {"gsc_leaders", "area_poc"},
+    )
 
 
 def _can_edit_migratable_fte(project, email):
@@ -114,7 +117,75 @@ def _statement_for_project(project, *, for_update=False):
     statements = ScopeStatement.objects.filter(project=project)
     if for_update:
         statements = statements.select_for_update()
-    return statements.prefetch_related("lines__evidence", "attachments").first()
+    return statements.prefetch_related("lines__evidence", "lines__allocations", "attachments").first()
+
+
+def _allocation_options(project):
+    sites = (
+        project.custom_location_strategies
+        if project.location_strategy_custom
+        else project.default_location_strategies
+    )
+    gsc_options = list(dict.fromkeys(
+        str(value).strip() for value in (sites or []) if str(value).strip()
+    ))
+    country_options = list(dict.fromkeys(
+        str(value).strip() for value in (project.countries or []) if str(value).strip()
+    ))
+    return gsc_options, country_options
+
+
+def _parse_line_allocations(project, job_level, raw_allocations):
+    if not isinstance(raw_allocations, list) or len(raw_allocations) > 2000:
+        raise ValueError(f"{job_level}: GSC/Country allocations must be a list of at most 2,000 rows.")
+    gsc_options, country_options = _allocation_options(project)
+    valid_gscs = set(gsc_options)
+    valid_countries = set(country_options)
+    seen = set()
+    parsed = []
+    for allocation in raw_allocations:
+        if not isinstance(allocation, dict):
+            raise ValueError(f"{job_level}: each GSC/Country allocation must be an object.")
+        gsc = allocation.get("gsc")
+        country = allocation.get("country")
+        if not isinstance(gsc, str) or gsc not in valid_gscs:
+            raise ValueError(f"{job_level}: select a valid GSC for every allocation.")
+        if not isinstance(country, str) or country not in valid_countries:
+            raise ValueError(f"{job_level}: select a valid Country for every allocation.")
+        pair = (gsc.casefold(), country.casefold())
+        if pair in seen:
+            raise ValueError(f"{job_level}: each GSC/Country combination can only be allocated once.")
+        seen.add(pair)
+        migratable_fte = _number(
+            allocation.get("migratableFte"), f"{job_level} allocated Migratable FTE",
+            allow_none=True, whole=True,
+        ) or 0
+        final_fte = _number(
+            allocation.get("finalFte"), f"{job_level} allocated Final agreement",
+            allow_none=True, whole=True,
+        ) or 0
+        if migratable_fte == 0 and final_fte == 0:
+            raise ValueError(f"{job_level}: each GSC/Country row must allocate at least 1 FTE.")
+        parsed.append({
+            "gsc": gsc,
+            "country": country,
+            "migratable_fte": migratable_fte,
+            "final_fte": final_fte,
+        })
+    return parsed
+
+
+def _allocation_totals(allocations):
+    migratable_total = 0
+    final_total = 0
+    for allocation in allocations:
+        if isinstance(allocation, dict):
+            migratable_total += allocation["migratable_fte"]
+            final_total += allocation["final_fte"]
+        else:
+            migratable_total += allocation.migratable_fte
+            final_total += allocation.final_fte
+    return migratable_total, final_total
 
 
 def _opportunity_assessment_fte(project):
@@ -216,17 +287,30 @@ def _number(value, label, *, allow_none=False, whole=False):
 def _serialize_statement(project, statement, email):
     exception_summary = _opportunity_assessment_exception_summary(project)
     lines = {line.job_level: line for line in (statement.lines.all() if statement else [])}
+    gsc_options, country_options = _allocation_options(project)
     opportunity_scope = OpportunityAssessmentScope.objects.filter(project=project).only("locked_at").first()
     items = []
     for job_level in JOB_LEVELS:
         line = lines.get(job_level)
+        allocations = list(line.allocations.all()) if line else []
+        migratable_total, final_total = _allocation_totals(allocations)
         items.append({
             "jobLevel": job_level,
-            "agreedFte": str(line.agreed_fte) if line and line.agreed_fte is not None else None,
+            "agreedFte": str(migratable_total),
             "notAgreedFte": str(line.not_agreed_fte) if line and line.not_agreed_fte is not None else None,
-            "finalFte": line.final_fte if line else None,
+            "finalFte": final_total,
             "lockedAt": line.locked_at.isoformat() if line and line.locked_at else None,
             "lockedBy": line.locked_by if line else "",
+            "allocations": [
+                {
+                    "id": allocation.id,
+                    "gsc": allocation.gsc,
+                    "country": allocation.country,
+                    "migratableFte": allocation.migratable_fte,
+                    "finalFte": allocation.final_fte,
+                }
+                for allocation in allocations
+            ],
             "evidence": [
                 {
                     "id": item.id,
@@ -265,6 +349,8 @@ def _serialize_statement(project, statement, email):
         "submittedBy": statement.submitted_by if statement else "",
         "auditLog": statement.audit_log if statement else [],
         "lines": items,
+        "gscOptions": gsc_options,
+        "countryOptions": country_options,
         "pageLocked": any(line.locked_at for line in lines.values()),
         "attachments": [
             {"id": item.id, "name": item.file_name, "size": item.file_size,
@@ -408,7 +494,7 @@ def save_scope_statement_database(request):
                     is_new = statement is None
 
                 if not _can_edit_scope_details(project, email):
-                    raise ValueError("Only assigned GSC Leaders or the Area POC can edit Scope details.")
+                    raise ValueError("Only assigned GSC Leaders, the Area POC or a Super Admin can edit Scope details.")
                 if statement and statement.lines.filter(locked_at__isnull=False).exists():
                     raise ValueError("Scope Statement is locked. Unlock the page before editing.")
                 if blocked := check_external_write(request, project, "scope-statement", email, "admin_save"):
@@ -578,9 +664,9 @@ def save_scope_statement(request, project_id):
     can_edit_details = _can_edit_scope_details(project, email)
     can_edit_fte = _can_edit_migratable_fte(project, email)
     if not can_edit_details and action != "save":
-        return Response({"error": "Only assigned GSC Leaders or the Area POC can manage Scope details."}, status=403)
+        return Response({"error": "Only assigned GSC Leaders, the Area POC or a Super Admin can manage Scope details."}, status=403)
     if not can_edit_details and any(key in payload for key in ("assumptions", "lines")):
-        return Response({"error": "Only assigned GSC Leaders or the Area POC can edit Scope details."}, status=403)
+        return Response({"error": "Only assigned GSC Leaders, the Area POC or a Super Admin can edit Scope details."}, status=403)
     if not can_edit_fte and any(key in payload for key in ("migratableFte", "migratableFteConfirmed", "migratableFteManual")):
         return Response({"error": "Only the assigned Migration Manager, Area POC or a Super Admin can enter or confirm Migratable FTE."}, status=403)
     if "migratableFteManual" in payload and not isinstance(payload["migratableFteManual"], bool):
@@ -641,6 +727,7 @@ def save_scope_statement(request, project_id):
         lines_payload = payload.get("lines")
         changed_lines = []
         final_fte_changed = False
+        allocation_updates = {}
         if isinstance(lines_payload, list):
             seen = set()
             for row in lines_payload:
@@ -649,26 +736,51 @@ def save_scope_statement(request, project_id):
                 job_level = row.get("jobLevel")
                 seen.add(job_level)
                 line = next(line for line in all_lines if line.job_level == job_level)
+                if "allocations" not in row:
+                    return reject(
+                        f"{job_level}: provide GSC/Country rows; JL FTE totals are calculated automatically."
+                    )
                 try:
-                    line.agreed_fte = _number(row.get("agreedFte"), f"{job_level} Migratable FTE", allow_none=True, whole=True)
                     if "notAgreedFte" in row:
                         line.not_agreed_fte = _number(row["notAgreedFte"], f"{job_level} exception FTE", allow_none=True)
-                    final_fte = _number(row.get("finalFte"), f"{job_level} final FTE", allow_none=True, whole=True)
-                    final_fte_changed = final_fte_changed or final_fte != line.final_fte
-                    line.final_fte = final_fte
+                    allocation_updates[line.pk] = _parse_line_allocations(
+                        project, job_level, row["allocations"],
+                    )
                 except ValueError as exc:
                     return reject(str(exc))
-                changed_lines.append(line)
         elif lines_payload is not None:
             return reject("Lines must be a list.")
 
-        if any(
-            line.agreed_fte is not None
-            and Decimal(str(line.agreed_fte)) != Decimal(str(line.agreed_fte)).to_integral_value()
-            for line in all_lines
-        ):
-            return reject("Each Migratable FTE value must be a whole number.")
-        agreed_total = sum((line.agreed_fte or Decimal("0")) for line in all_lines)
+        calculated_totals = {}
+        recalculate_lines = lines_payload is not None or action == "lock"
+        for line in all_lines:
+            allocations = allocation_updates.get(line.pk)
+            if allocations is None:
+                allocations = list(line.allocations.all())
+            migratable_total, final_total = _allocation_totals(allocations)
+            calculated_totals[line.pk] = (migratable_total, final_total)
+            if recalculate_lines:
+                previous_agreed_fte = line.agreed_fte
+                previous_final_fte = line.final_fte
+                line.agreed_fte = (
+                    Decimal(migratable_total)
+                    if allocations or previous_agreed_fte is not None or action == "lock"
+                    else None
+                )
+                line.final_fte = (
+                    final_total
+                    if allocations or previous_final_fte is not None or action == "lock"
+                    else None
+                )
+                final_fte_changed = final_fte_changed or final_total != int(previous_final_fte or 0)
+                if (
+                    lines_payload is not None
+                    or line.agreed_fte != previous_agreed_fte
+                    or line.final_fte != previous_final_fte
+                ):
+                    changed_lines.append(line)
+
+        agreed_total = sum(Decimal(calculated_totals[line.pk][0]) for line in all_lines)
         displayed_ambition = statement.ambition_fte
         if displayed_ambition is None:
             displayed_ambition = project.fte_number or 0
@@ -684,11 +796,6 @@ def save_scope_statement(request, project_id):
             confirmed_migratable_fte = Decimal(str(statement.migratable_fte))
             if confirmed_migratable_fte != confirmed_migratable_fte.to_integral_value():
                 return reject("Migratable FTE must be a whole number before locking the page.")
-            if len(all_lines) != len(JOB_LEVELS) or any(
-                line.agreed_fte is None or line.final_fte is None
-                for line in all_lines
-            ):
-                return reject("Complete all job-level values before locking the page.")
             total = sum(line.final_fte for line in all_lines)
             now = timezone.now()
             for line in all_lines:
@@ -703,6 +810,12 @@ def save_scope_statement(request, project_id):
             statement.status = "draft"
         for line in changed_lines:
             line.save()
+        for line_id, allocations in allocation_updates.items():
+            ScopeStatementLineAllocation.objects.filter(line_id=line_id).delete()
+            ScopeStatementLineAllocation.objects.bulk_create([
+                ScopeStatementLineAllocation(line_id=line_id, **allocation)
+                for allocation in allocations
+            ])
         statement.revision += 1
         audit_entry = {
             "action": action,
@@ -757,7 +870,7 @@ def upload_scope_evidence(request, project_id, job_level=None):
     if not _has_scope_statement_access(project, email):
         return _scope_statement_access_denied()
     if not _can_edit_scope_details(project, email):
-        return Response({"error": "Only assigned GSC Leaders or the Area POC can upload Scope evidence."}, status=403)
+        return Response({"error": "Only assigned GSC Leaders, the Area POC or a Super Admin can upload Scope evidence."}, status=403)
 
     if job_level is not None and job_level not in JOB_LEVELS:
         return Response({"error": "Unknown job level."}, status=status.HTTP_404_NOT_FOUND)

@@ -8,8 +8,7 @@ const template = readFileSync(new URL('../../refer doc/WPM_Pulse_OA_Task_Scoping
 const view = readFileSync(new URL('../src/views/OpportunityAssessment.vue', import.meta.url), 'utf8')
 const csv = vm.runInNewContext(`${source}\nOACsv`)
 const columnsSource = template.match(/const COLS=\[[\s\S]*?\];/)[0]
-const locations = ['Manila', 'Pune']
-const columns = vm.runInNewContext(`${columnsSource}\nCOLS`, { LOCATIONS: locations })
+const columns = vm.runInNewContext(`${columnsSource}\nCOLS`)
 const editFields = JSON.parse(template.match(/const EDIT=(\[[^\r\n]+\]);/)[1])
 const catalogue = [
   ['P', 'L1', 'L2', 'L3', 'L4', 'In', 'GSC', '', 'Task'],
@@ -21,7 +20,7 @@ function row(ref, id, country = 'All') {
   const c = catalogue[ref]
   return {
     id, ref, p: c[0], l1: c[1], l2: c[2], l3: c[3], l4: c[4], dir: c[5], mig: c[6],
-    ctry: country, loc: 'Manila', task: c[8], desc: 'Description', cx: 'Low', sop: 'Y',
+    ctry: country, task: c[8], desc: 'Description', cx: 'Low', sop: 'Y',
     freq: 'Monthly', uom: 'items', vol: '10', tpu: '5', mgsc: 'Yes', exc: '',
   }
 }
@@ -29,7 +28,7 @@ function row(ref, id, country = 'All') {
 function options(overrides = {}) {
   return {
     mode: 'task', migrationId: 'PROJECT', catalogue, groups: [], tasks: [],
-    countries: ['China', 'Japan'], locations, columns, editFields,
+    countries: ['China', 'Japan'], columns, editFields,
     rowFromCat: ref => row(ref, ''), seq: 10, ...overrides,
   }
 }
@@ -44,6 +43,8 @@ function mutateCell(text, from, to) {
 }
 
 test('duplicate catalogue hierarchies round-trip to their exact scope rows in both modes', () => {
+  assert.equal(columns.some(column => column.k === 'loc' || column.h === 'Location'), false)
+  assert.equal(file([row(0, 'schema')]).includes('"Location"'), false)
   const first = row(0, 'first'), second = row(1, 'second')
   const result = csv.prepareUpload(file([first, second]), options({ tasks: [first, second] }))
   assert.equal(result.updates.length, 2)
@@ -75,7 +76,7 @@ test('editable productive hours default to zero and round-trip as per-row values
 test('editing productive hours on a new grid row recalculates FTE and marks the draft dirty', () => {
   const calc = { textContent: '' }
   const context = vm.createContext({
-    CAT: catalogue, DEFAULT_LOC: 'Manila', esc: String, COLS: columns,
+    CAT: catalogue, esc: String, COLS: columns,
     tasks: [], rows() { return context.tasks }, view() { return context.tasks }, tiles() {},
     setDirty(value) { context.dirty = value },
   })
@@ -111,10 +112,10 @@ test('old CSV files work when the hierarchy is unique, but ambiguous matches are
 
 test('invalid fields and duplicate rows reject the entire upload without changing drafts', () => {
   const first = row(0, 'first'), second = row(2, 'second')
-  const input = mutateCell(file([first, second]), 'Manila', 'Invalid location')
-  assert.throws(() => csv.prepareUpload(input, options({ tasks: [first, second] })), /Line 2: Invalid Location/)
-  assert.equal(first.loc, 'Manila')
-  assert.equal(second.loc, 'Manila')
+  const input = mutateCell(file([first, second]), 'Low', 'Invalid')
+  assert.throws(() => csv.prepareUpload(input, options({ tasks: [first, second] })), /Line 2: Invalid Business Criticality/)
+  assert.equal(first.cx, 'Low')
+  assert.equal(second.cx, 'Low')
   assert.throws(() => csv.prepareUpload(file([first, first]), options({ tasks: [first] })), /same scope row/)
   assert.throws(() => csv.prepareUpload(mutateCell(file([first]), 'All', 'China; Unknown'), options({ tasks: [first] })), /Country contains an invalid/)
   assert.throws(() => csv.prepareUpload(mutateCell(file([first]), '10', '-1'), options({ tasks: [first] })), /finite non-negative/)
@@ -168,7 +169,7 @@ test('CSV actions require an editable session and both downloads include every r
     OACsv: csv, mode: 'task', OA_LOCKED: true, sessionEditable: false, CAT: catalogue, S: { task: tasks, seq: 1 },
     window: { OA_CONFIG: { permissions: { edit: true } } },
     MIGRATION_ID: 'PROJECT', COLS: columns, EDIT: editFields,
-    COUNTRIES: ['China', 'Japan'], LOCATIONS: locations, dirty: false,
+    COUNTRIES: ['China', 'Japan'], dirty: false,
     $: id => elements[id] ||= { hidden: true },
     catalogueGroups: () => groups, rows: () => tasks, view: () => [tasks[0]],
     sel: new Set(['one']), fte: () => null, download: (name, text) => downloads.push({ name, text }),

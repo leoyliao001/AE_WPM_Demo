@@ -246,7 +246,6 @@ function buildDocument(data) {
     .replace(/const INTAKE=.*?;\r?\n/, 'const INTAKE=window.OA_CONFIG.intake;\n')
     .replace('From project intake', 'Owner from Stakeholder Registration')
     .replace('textContent=INTAKE.owner;', 'textContent=INTAKE.owner || "Unassigned";')
-    .replace(/const LOCATIONS=.*?;[^\r\n]*/, 'const LOCATIONS=window.OA_CONFIG.locations,DEFAULT_LOC=window.OA_CONFIG.default_location;')
     .replace('<input type="file" id="file" accept=".csv" hidden>', '<div id="csvFeedback" class="csv-feedback" role="alert" hidden><button type="button" id="csvFeedbackClose" aria-label="Dismiss upload errors">×</button><strong>Upload failed. No changes were applied.</strong><pre id="csvFeedbackDetails"></pre></div><input type="file" id="file" accept=".csv" hidden>')
     .replace(/function load\(\)\{[^\r\n]*/, 'function load(){S=JSON.parse(JSON.stringify(window.OA_CONFIG.state));S.task=S.task||[]}')
     .replace('opt([INTAKE.product])', 'opt(INTAKE.catalogue_products.length?INTAKE.catalogue_products:[INTAKE.product])')
@@ -533,7 +532,7 @@ $("file").onchange=event=>{
   reader.onload=()=>{
     try{
       if(!canEditAssessment())return;
-      const result=OACsv.prepareUpload(String(reader.result),{mode,migrationId:MIGRATION_ID,catalogue:CAT,groups:catalogueGroups(),tasks:S.task,countries:COUNTRIES,locations:LOCATIONS,columns:COLS,editFields:EDIT,rowFromCat,seq:S.seq});
+      const result = OACsv.prepareUpload(String(reader.result),{mode,migrationId:MIGRATION_ID,catalogue:CAT,groups:catalogueGroups(),tasks:S.task,countries:COUNTRIES,columns:COLS,editFields:EDIT,rowFromCat,seq:S.seq});
       result.updates.forEach(({target,values})=>Object.assign(target,values));
       S.task.push(...result.additions);S.seq=result.nextSeq;
       clearYesExceptions(result.updates.map(item=>item.target).concat(result.additions));

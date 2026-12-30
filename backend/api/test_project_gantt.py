@@ -380,6 +380,28 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
             fte_number="1",
         )
 
+    def test_business_case_milestone_plan_syncs_target_dates_to_intake(self):
+        self.project.target_start_date = "2027-02-01"
+        self.project.target_end_date = "2027-06-30"
+        self.project.save(update_fields=["target_start_date", "target_end_date"])
+        url = f"/api/migration-dashboard/projects/{self.project.pk}/gantt/"
+
+        response = self.edit_request("put", url, {"milestones": {
+            "business-case-submitted": {
+                "plan": {"start": "2027-03-01", "end": "2027-07-31"},
+            },
+        }})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.target_start_date, "2027-03-01")
+        self.assertEqual(self.project.target_end_date, "2027-07-31")
+        audit = self.project.intake_audit_log[-1]
+        self.assertEqual(audit["from"], "gantt_business_case_milestone")
+        self.assertEqual(audit["changes"]["target_start_date"], {
+            "old": "2027-02-01", "new": "2027-03-01",
+        })
+
     @patch("api.views.project_gantt._phase_tracker_states", return_value={"phase-resources": {"status": "secured"}})
     def test_mobilization_end_syncs_all_hiring_types_and_clears_only_its_cohort(self, _states):
         from api.models import ProjectMilestoneCompletion, ProjectResources

@@ -399,6 +399,28 @@ class ScopeStatementLine(models.Model):
         return f"{self.statement.project.migration_request_id} — {self.job_level}"
 
 
+class ScopeStatementLineAllocation(models.Model):
+    line = models.ForeignKey(
+        ScopeStatementLine,
+        on_delete=models.CASCADE,
+        related_name="allocations",
+    )
+    gsc = models.CharField(max_length=128)
+    country = models.CharField(max_length=128)
+    migratable_fte = models.PositiveIntegerField(default=0)
+    final_fte = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "scope_statement_line_allocation"
+        ordering = ["gsc", "country", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["line", "gsc", "country"],
+                name="scope_alloc_unique_line_gsc_country",
+            ),
+        ]
+
+
 class ScopeStatementEvidence(models.Model):
     statement = models.ForeignKey(
         ScopeStatement, on_delete=models.CASCADE, related_name="attachments",
@@ -662,7 +684,6 @@ class OpportunityAssessment(models.Model):
     migration_request_id = models.CharField(max_length=32, db_index=True)
     product = models.CharField(max_length=128, blank=True, default="")
     owner = models.CharField(max_length=128, blank=True, default="")
-    location = models.CharField(max_length=128, blank=True, default="")
     l1 = models.CharField(max_length=128, blank=True, default="")
     l2 = models.CharField(max_length=128, blank=True, default="")
     l3 = models.CharField(max_length=128, blank=True, default="")

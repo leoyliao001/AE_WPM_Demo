@@ -57,7 +57,6 @@ from api.services.people_directory import search_people
 from api.services.project_page_edit_lease import require_write
 from api.views.stakeholder_registration import stakeholder_status
 from api.views.opportunity_task_scope import opportunity_status
-from api.views.opportunity_assessment import _build_setup_context
 
 MAX_WEEK = 44
 MIN_WEEK = 1
@@ -177,11 +176,7 @@ def _phase_tracker_states(project, plan=None, include_charter_review=True):
     has_assessments = OpportunityAssessment.objects.filter(
         migration_request_id=project.migration_request_id
     ).exists()
-    default_location = "Manila"
-    if opportunity_scope and (opportunity_scope.state or {}).get("mode") == "cat":
-        setup = _build_setup_context(project)
-        default_location = setup["location_options"][0] if setup["location_options"] else "Manila"
-    oa_status = opportunity_status(opportunity_scope, has_assessments, default_location)
+    oa_status = opportunity_status(opportunity_scope, has_assessments)
     set_state(
         "phase-opportunity-assessment",
         complete=oa_status == "secured",
@@ -952,11 +947,13 @@ def _save_project_gantt(request, project_id):
         planning_cohorts = cohort_names
         existing = ProjectGanttPlan.objects.filter(project=project).first()
         milestones = None
+        previous_milestone_items = {}
         if "milestones" in request.data:
             from api.services import gantt_milestones as gm
+            previous_milestone_items = gm.saved_items(existing, planning_cohorts, project.created_at)
             items = gm.normalize_milestone_payload(
                 request.data.get("milestones"),
-                gm.saved_items(existing, planning_cohorts, project.created_at),
+                previous_milestone_items,
                 planning_cohorts,
             )
             milestones = {"version": 1, "items": items}
@@ -985,6 +982,32 @@ def _save_project_gantt(request, project_id):
     if milestones is not None:
         defaults["milestones"] = milestones
     plan, _created = ProjectGanttPlan.objects.update_or_create(project=project, defaults=defaults)
+    if milestones is not None:
+        milestone_id = "business-case-submitted"
+        previous_plan = (previous_milestone_items.get(milestone_id) or {}).get("plan")
+        planned = (milestones["items"].get(milestone_id) or {}).get("plan")
+        if planned or previous_plan:
+            target_dates = {
+                "target_start_date": planned["start"] if planned else "",
+                "target_end_date": planned["end"] if planned else "",
+            }
+            changes = {
+                key: {"old": getattr(project, key), "new": value}
+                for key, value in target_dates.items()
+                if getattr(project, key) != value
+            }
+            if changes:
+                for key, value in target_dates.items():
+                    setattr(project, key, value)
+                project.intake_audit_log = [*project.intake_audit_log, {
+                    "by": email,
+                    "at": timezone.now().isoformat(),
+                    "from": "gantt_business_case_milestone",
+                    "changes": changes,
+                }]
+                project.save(update_fields=[
+                    "target_start_date", "target_end_date", "intake_audit_log", "updated_at",
+                ])
     from api.services.gantt_milestones import resource_rows_with_planned_doj
     resources = ProjectResources.objects.select_for_update().filter(project=project).first()
     if resources:

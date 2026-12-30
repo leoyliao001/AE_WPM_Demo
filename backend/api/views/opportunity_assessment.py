@@ -38,7 +38,6 @@ OA_FIELD_LABELS = {
     "migration_request_id": "migration_request_id",
     "product": "Product",
     "owner": "Owner",
-    "location": "Location",
     "l1": "L1",
     "l2": "L2",
     "l3": "L3",
@@ -272,7 +271,6 @@ def _apply_fte_calculation(payload: dict, mode: str, lookup: dict, defaults: dic
         hours = _lookup_working_hours(
             lookup.get("gsc") or {},
             payload.get("gsc_site"),
-            payload.get("location"),
             defaults.get("gsc_site"),
         )
     payload["fte_calculation"] = _calculate_fte_value(

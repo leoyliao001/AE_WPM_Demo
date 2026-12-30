@@ -117,6 +117,8 @@ def _update_intake(project, values, email):
             value = raw
         else:
             value = _text(raw, key, 10000 if key == "initial_rationale" else 255)
+        if key in {"target_start_date", "target_end_date"} and value != getattr(project, key):
+            raise ValueError(f"{key} is managed by the Business Case milestone Plan in Gantt.")
         if value != getattr(project, key):
             changes[key] = {"old": getattr(project, key), "new": value}
             setattr(project, key, value)

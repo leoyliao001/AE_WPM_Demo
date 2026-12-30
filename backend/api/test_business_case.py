@@ -238,6 +238,19 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(MigrationIntakeSubmission.objects.count(), 1)
         self.assertEqual(self.project.intake_audit_log[-1]["changes"]["project_name"]["old"], "Online BC")
 
+    def test_target_dates_are_read_only_in_business_case_intake(self):
+        response = self.save(intake={
+            "target_start_date": self.project.target_start_date,
+            "target_end_date": self.project.target_end_date,
+            "initial_rationale": "Dates unchanged",
+        })
+        self.assertEqual(response.status_code, 200, response.data)
+
+        response = self.save(intake={"target_start_date": "2027-03-01"})
+        self.assertEqual(response.status_code, 400, response.data)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.target_start_date, "2027-02-01")
+
     def test_business_owner_selection_saves_and_audits_existing_intake_field(self):
         response = self.save(intake={"business_owner": "Alex Kim"})
         self.assertEqual(response.status_code, 200, response.data)

@@ -199,7 +199,6 @@ def import_project_tracker(clear=False):
             defaults={
                 "product": product_name,
                 "owner": mm_name,
-                "location": gsc_site,
                 "l1": function_name,
                 "l2": function_name,
                 "l3": area or region,

@@ -20,7 +20,7 @@ from api.views.stakeholder_registration import _assigned_role_emails, _saved_mig
 
 
 FIELD_MAP = {
-    "p": "product", "loc": "location", "l1": "l1", "l2": "l2", "l3": "l3", "l4": "l4",
+    "p": "product", "l1": "l1", "l2": "l2", "l3": "l3", "l4": "l4",
     "task": "task_name", "desc": "task_description", "mig": "migratable_to_gsc",
     "cx": "business_criticality", "sop": "sop_iop_exists", "freq": "task_frequency",
     "uom": "unit_of_measure", "vol": "volume_monthly", "tpu": "task_time_per_unit_min",
@@ -108,6 +108,7 @@ def _validate_state(raw, project):
             row_id = row.get("id") if isinstance(row, dict) else None
             if not isinstance(row_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", row_id) or row_id in all_ids:
                 raise ValueError("Missing or duplicate row ID.")
+            row.pop("loc", None)
             all_ids.add(row_id)
             ids.add(row_id)
             legacy = row.get("legacy_fields", {})
@@ -221,7 +222,7 @@ def _lock_blockers(state):
     if not rows:
         return [{"key": "rows", "message": "Add at least one complete task."}]
     required = (
-        ("p", "Product"), ("ctry", "Country"), ("loc", "Location"),
+        ("p", "Product"), ("ctry", "Country"),
         ("l1", "L1"), ("l2", "L2"), ("l3", "L3"), ("l4", "L4"),
         ("task", "Task Name"), ("desc", "Task Description"),
         ("mig", "Migratable to GSC as per service catalogue"),
@@ -254,7 +255,7 @@ def _lock_blockers(state):
     return blockers
 
 
-def opportunity_status(scope, has_legacy_rows=False, default_location="Manila"):
+def opportunity_status(scope, has_legacy_rows=False):
     if scope and scope.locked_at:
         return "secured"
     if not scope:
@@ -273,8 +274,7 @@ def opportunity_status(scope, has_legacy_rows=False, default_location="Manila"):
             if item is None:
                 return "in_progress"
             if (str(row.get("task") or "").strip() != str(item[8] or "").strip()
-                    or str(row.get("tpu") or "").strip() != str(item[7] or "").strip()
-                    or str(row.get("loc") or "").strip() != str(default_location or "").strip()):
+                    or str(row.get("tpu") or "").strip() != str(item[7] or "").strip()):
                 return "in_progress"
     return "not_started"
 
@@ -302,7 +302,7 @@ def _sync_rows(project, state, setup, owner):
                 setattr(item, field, row["legacy_fields"][field])
         item.owner = owner[:OpportunityAssessment._meta.get_field("owner").max_length]
         item.area = setup["default_area"]
-        item.gsc_site = row.get("loc", "")
+        item.gsc_site = item.gsc_site or setup.get("default_gsc_site", "")
         item.fte_calculation = row.get("fte", "")
         item.task_found_in_service_catalog = "Y" if row.get("ref") is not None else "N"
         item.scope_details = {**row, "method": mode, "row_id": row["id"]}
@@ -436,6 +436,4 @@ def opportunity_task_scope(request, project_id):
                    "catalogue_products": [re.sub(r"^General\s+", "", product, flags=re.IGNORECASE).strip() for product in (project.products or [])],
                    "owner": ", ".join(person["name"] for person in managers), "countries": project.countries or [],
                    "catalogue_countries": _catalogue_countries(project)},
-        "locations": list(dict.fromkeys([*setup["location_options"], "Manila", "Pune", "Mumbai", "Chengdu", "Ho Chi Minh City"])),
-        "default_location": setup["location_options"][0] if setup["location_options"] else "Manila",
     })

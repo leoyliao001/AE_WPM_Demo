@@ -37,7 +37,6 @@ FIELD_BY_HEADER = {
     "migration_request_id": "migration_request_id",
     "owner": "owner",
     "product": "product",
-    "location": "location",
     "l1": "l1",
     "l2": "l2",
     "l3": "l3",
@@ -370,7 +369,6 @@ def parse_opportunity_workbook(file_obj, expected_migration_request_id: str) -> 
             "migration_request_id": cell(row_idx, "migration_request_id"),
             "owner": cell(row_idx, "owner"),
             "product": cell(row_idx, "product"),
-            "location": cell(row_idx, "location"),
             "l1": cell(row_idx, "l1"),
             "l2": cell(row_idx, "l2"),
             "l3": cell(row_idx, "l3"),
@@ -398,7 +396,6 @@ def parse_opportunity_workbook(file_obj, expected_migration_request_id: str) -> 
         content_fields = [
             "product",
             "owner",
-            "location",
             "l1",
             "l2",
             "l3",
