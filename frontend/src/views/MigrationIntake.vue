@@ -33,6 +33,13 @@
         <mc-icon icon="mi-lock" size="20" />
         <span>This migration request has been submitted and is now read-only.</span>
       </div>
+      <mc-notification
+        v-if="optionsLoadError"
+        appearance="error"
+        fit="medium"
+        heading="Unable to load Intake choices"
+        :body="optionsLoadError"
+      />
 
       <div class="intake-form" :class="{ 'intake-form--complete': submissionComplete }">
         <div class="intake-form-content" :inert="submissionComplete">
@@ -66,14 +73,17 @@
                 width="full-width"
                 @input="onTextInput('projectName', $event)"
               />
-              <mc-input
+              <mc-select
                 label="Program"
-                placeholder="Defaults to project name if left blank"
+                placeholder="Select program (optional)"
                 :value="form.program"
-                maxlength="255"
                 width="full-width"
-                @input="onTextInput('program', $event)"
-              />
+                @optionselected="onSelect('program', $event)"
+                @opened="onDropdownOpened('project-details')"
+                @closed="onDropdownClosed('project-details')"
+              >
+                <mc-option v-for="program in programs" :key="program.value" :value="program.value">{{ program.label }}</mc-option>
+              </mc-select>
             </div>
 
             <div class="field-row field-row--two">
@@ -610,6 +620,7 @@
               fit="medium"
               label="Review and Submit"
               trailingicon="mi-arrow-right"
+              :disabled="!optionsLoaded"
               @click="onReviewAndSubmit"
             />
           </div>
@@ -783,7 +794,7 @@ import {
 } from '../data/areaLocationStrategyMapping'
 import { languageOptions } from '../data/languageOptions'
 import { functions, getProductsForFunction } from '../data/functionProductMapping'
-import { migrationTypes } from '../data/intakeOptions'
+import { loadIntakeOptions, migrationTypes, programs } from '../data/intakeOptions'
 import {
   buildSubmissionPreview,
   collectValidationErrors,
@@ -895,6 +906,8 @@ const elevatedSection = ref(null)
 const openDropdownCount = ref(0)
 const submitting = ref(false)
 const notice = reactive({ type: 'success', title: '', message: '' })
+const optionsLoaded = ref(false)
+const optionsLoadError = ref('')
 
 const readEventValue = (event) => {
   const target = event?.target
@@ -1502,6 +1515,10 @@ const validateForm = () =>
   })
 
 const onReviewAndSubmit = () => {
+  if (!optionsLoaded.value) {
+    showNotice('error', 'Intake options unavailable', optionsLoadError.value || 'Reload the page after Intake choices are available.')
+    return
+  }
   clearNotice()
   const missing = validateForm()
   if (missing.length) {
@@ -1551,7 +1568,15 @@ const onSubmit = async () => {
   }
 }
 
-onMounted(loadDraft)
+onMounted(async () => {
+  try {
+    await loadIntakeOptions({ force: true })
+    optionsLoaded.value = true
+    loadDraft()
+  } catch (error) {
+    optionsLoadError.value = error.message
+  }
+})
 </script>
 
 <style scoped>

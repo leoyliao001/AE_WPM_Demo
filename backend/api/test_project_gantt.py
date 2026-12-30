@@ -370,6 +370,8 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
     edit_page = "gantt"
 
     def setUp(self):
+        self.client = APIClient()
+        self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         self.project = MigrationIntakeSubmission.objects.create(
             migration_request_id="GANTT-PHASE-TEST",
             requestor="owner@example.com",
@@ -478,14 +480,14 @@ class ProjectGanttPhaseStateTests(PageEditTestMixin, TestCase):
         scope = ScopeStatement.objects.create(
             project=self.project,
             status="submitted",
-            final_project_fte=1,
+            migratable_fte=1, migratable_fte_confirmed=True,
             submitted_at=timezone.now(),
         )
         for level, fte in (("JL1", 0), ("JL2", 1), ("JL3", 0), ("JL4", 0)):
             ScopeStatementLine.objects.create(
                 statement=scope,
                 job_level=level,
-                final_fte=fte,
+                migratable_fte=fte,
                 locked_at=timezone.now(),
             )
 

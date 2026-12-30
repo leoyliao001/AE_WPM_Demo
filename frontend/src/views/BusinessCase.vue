@@ -121,9 +121,9 @@
         </div>
         <div class="bc-headcount-overview">
           <article class="bc-headcount-stat">
-            <span>Final project headcount</span>
-            <strong>{{ record.scope?.finalProjectFte ?? '—' }} <small>FTE</small></strong>
-            <p>Owned and locked in Scope</p>
+            <span>Confirmed Migratable FTE</span>
+            <strong>{{ record.scope?.migratableFteConfirmed ? record.scope.migratableFte : '—' }} <small>FTE</small></strong>
+            <p>Manually confirmed and locked in Scope</p>
           </article>
           <article class="bc-headcount-stat">
             <span>Migratable FTE</span>
@@ -131,11 +131,11 @@
             <p>{{ record.scope?.migratableFteConfirmed ? 'Manually confirmed in Scope' : 'Manual confirmation pending in Scope' }}</p>
           </article>
           <div class="bc-headcount-table-wrap">
-            <div class="bc-scroll"><table class="bc-headcount-table"><caption>Locked Scope headcount</caption><thead><tr><th scope="col">Job level</th><th scope="col">Final FTE</th></tr></thead>
-              <tbody><tr v-for="line in record.scope?.lines || []" :key="line.jobLevel"><th scope="row">{{ line.jobLevel }}</th><td>{{ line.finalFte ?? '—' }}</td></tr></tbody>
+            <div class="bc-scroll"><table class="bc-headcount-table"><caption>Locked Scope Migratable FTE</caption><thead><tr><th scope="col">Job level</th><th scope="col">Migratable FTE</th></tr></thead>
+              <tbody><tr v-for="line in record.scope?.lines || []" :key="line.jobLevel"><th scope="row">{{ line.jobLevel }}</th><td>{{ line.migratableFte ?? '—' }}</td></tr></tbody>
             </table></div>
           </div>
-          <p class="bc-headcount-note">Migratable FTE is an independently confirmed Scope total. Financial calculations continue to use locked Final FTE by job level.</p>
+          <p class="bc-headcount-note">Financial calculations use Migratable FTE by job level. The top-level Migratable FTE remains independently confirmed.</p>
         </div>
         <details class="bc-no-print"><summary>Scope audit log</summary><pre>{{ JSON.stringify(record.scope?.auditLog || [], null, 2) }}</pre></details>
       </section>
@@ -211,7 +211,7 @@ import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
 import '@maersk-global/mds-components-core/mc-input'
 import '@maersk-global/mds-components-core/mc-textarea'
-import { migrationTypes } from '../data/intakeOptions'
+import { loadIntakeOptions, migrationTypes } from '../data/intakeOptions'
 import { regions, getAreasForRegion } from '../data/regionAreaMapping'
 import { getCountriesForAreas } from '../data/areaCountryMapping'
 import { functions, getProductsForFunction } from '../data/functionProductMapping'
@@ -284,7 +284,7 @@ const submissionBlockers = computed(() => {
   if (!intake.business_owner) blockers.push('Provide a Business owner in Project overview.')
   if (!intake.target_start_date) blockers.push('Provide a Target start date in Project overview.')
   if (!intake.target_end_date) blockers.push('Provide a Target end date in Project overview.')
-  if (!scope.finalProjectFte && scope.finalProjectFte !== 0) blockers.push('Complete and lock the final FTE in Scope.')
+  if (!scope.migratableFteConfirmed || scope.migratableFte == null) blockers.push('Enter and confirm Migratable FTE in Scope.')
   if (!financials.ready) blockers.push('Refresh the financial calculation after completing the source data above.')
   ;(financials.errors || []).forEach((message) => blockers.push(message))
   detailFields.filter((field) => field.required).forEach((field) => {
@@ -482,7 +482,14 @@ function printPage() {
   document.querySelectorAll('.bc-rate-basis').forEach(element => { element.open = true })
   window.print()
 }
-onMounted(loadCostRatesAccess)
+onMounted(async () => {
+  try {
+    await loadIntakeOptions({ force: true })
+  } catch (optionsError) {
+    error.value = optionsError.message
+  }
+  await loadCostRatesAccess()
+})
 watch(() => route.params.id, () => {
   ownerQuery.value = ''
   resetOwnerSearch()

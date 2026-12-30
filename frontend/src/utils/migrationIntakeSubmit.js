@@ -161,7 +161,7 @@ export const buildSubmissionPreview = ({
 
     projectName: form.projectName.trim(),
 
-    program: form.program?.trim() || form.projectName.trim(),
+    program: form.program?.trim() || '',
 
     migrationType: resolveMigrationTypeLabel(form.migrationType, migrationTypes),
 

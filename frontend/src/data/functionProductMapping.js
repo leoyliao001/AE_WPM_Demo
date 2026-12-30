@@ -1,8 +1,5 @@
-import intakeOptions from '../../../backend/api/data/intake_options.json'
+import { functionProductMapping, functions } from './intakeOptions'
 
-/** Function → Product mapping from Function Product Mapping.xlsx */
-export const functionProductMapping = intakeOptions.functionProductMapping
-
-export const functions = Object.keys(functionProductMapping)
+export { functionProductMapping, functions }
 
 export const getProductsForFunction = (fn) => functionProductMapping[fn] ?? []

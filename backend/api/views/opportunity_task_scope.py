@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from api.models import MigrationIntakeSubmission, OpportunityAssessment, OpportunityAssessmentScope, ServiceCatalogue, StakeholderRegistration
 from api.permissions.attributes_access import get_request_email, is_super_admin, normalize_email
 from api.services.opportunity_assessment_fte import FREQUENCIES, LEGACY_PRODUCTIVE_HOURS, calculate_task_fte
-from api.services.intake_options import INTAKE_OPTIONS
+from api.services.intake_options import get_intake_options
 from api.services.project_page_edit_lease import require_write
 from api.views.opportunity_assessment import _build_setup_context, _deny_unless_requestor, _get_project, _parse_number
 from api.views.fpo_catalogue_requests import catalogue_request_reminders
@@ -40,7 +40,7 @@ def _migration_manager_emails(project, registration):
 
 
 def _catalogue_countries(project):
-    mapping = INTAKE_OPTIONS["areaCountryMapping"]
+    mapping = get_intake_options()["areaCountryMapping"]
     return list(dict.fromkeys(
         country
         for area in (project.areas or [])

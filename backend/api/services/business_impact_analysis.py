@@ -230,7 +230,7 @@ ROLE_LABELS = {
     "gsc_leaders": "GSC Leaders", "gsc_head_1": "GSC Head-1", "business_resilience": "Business Resilience",
 }
 SCOPE_FIELDS = {
-    "population": "Population", "finalFteByLevel": "Final FTE by level", "status": "Scope status",
+    "population": "Population", "migratableFteByLevel": "Migratable FTE by level", "status": "Scope status",
     "reviewRequired": "Scope review required", "ready": "Scope ready",
 }
 INTAKE_FIELDS = {

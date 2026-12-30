@@ -26,11 +26,11 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
             countries=["Egypt"], products=["General Ocean"], default_location_strategies=["Pune"],
         )
         self.scope = ScopeStatement.objects.create(
-            project=self.project, final_project_fte=1, status="submitted",
+            project=self.project, migratable_fte=1, migratable_fte_confirmed=True, status="submitted",
         )
         for level in ("JL1", "JL2", "JL3", "JL4"):
             ScopeStatementLine.objects.create(
-                statement=self.scope, job_level=level, final_fte=1 if level == "JL2" else 0, locked_at=timezone.now(),
+                statement=self.scope, job_level=level, migratable_fte=1 if level == "JL2" else 0, locked_at=timezone.now(),
             )
         self.client = APIClient()
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
@@ -93,13 +93,13 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         return response
 
-    def test_get_is_read_only_and_population_is_final_fte_not_migratable(self):
+    def test_get_is_read_only_and_population_uses_confirmed_migratable_fte(self):
         self.scope.migratable_fte = 9
         self.scope.migratable_fte_confirmed = True
         self.scope.save()
         for kind in ("resources", "access-enablement"):
             data = self.get(kind).data
-            self.assertEqual(data["source"]["population"], 1)
+            self.assertEqual(data["source"]["population"], 9)
             self.assertFalse(data["saved"])
         self.assertFalse(ProjectResources.objects.exists())
         self.assertFalse(AccessEnablement.objects.exists())
@@ -230,15 +230,15 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("JL1, JL2, JL3 or JL4", response.data["error"])
 
-    def test_jl4_requires_positive_scope_final_agreement(self):
+    def test_jl4_requires_positive_scope_migratable_fte(self):
         source = self.get("resources").data["source"]
-        self.assertEqual(source["finalFteByLevel"], {"JL1": 0, "JL2": 1, "JL3": 0, "JL4": 0})
+        self.assertEqual(source["migratableFteByLevel"], {"JL1": 0, "JL2": 1, "JL3": 0, "JL4": 0})
         response = self.post("resources", rows=[{**self.resource(), "jobLevel": "JL4"}])
         self.assertEqual(response.status_code, 400)
         self.assertIn("JL4 is unavailable", response.data["error"])
 
-        self.scope.lines.filter(job_level="JL2").update(final_fte=0)
-        self.scope.lines.filter(job_level="JL4").update(final_fte=1)
+        self.scope.lines.filter(job_level="JL2").update(migratable_fte=0)
+        self.scope.lines.filter(job_level="JL4").update(migratable_fte=1)
         self.scope.revision += 1
         self.scope.save(update_fields=["revision"])
         response = self.post("resources", rows=[{**self.resource(), "jobLevel": "JL4"}])
@@ -607,7 +607,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         # Versions stored before the revision was dropped from the hash stay valid.
         source = scope_source(self.project)
         legacy = hashlib.sha256(json.dumps({
-            key: source[key] for key in ("scopeRevision", "status", "reviewRequired", "population", "finalFteByLevel")
+            key: source[key] for key in ("scopeRevision", "status", "reviewRequired", "population", "migratableFteByLevel")
         }, sort_keys=True).encode()).hexdigest()
         record = AccessEnablement.objects.get(project=self.project)
         AccessEnablement.objects.filter(pk=record.pk).update(
@@ -623,7 +623,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(state["status"], "secured")
         self.assertFalse(state["needsReview"])
 
-        self.scope.lines.filter(job_level="JL3").update(final_fte=1)
+        self.scope.lines.filter(job_level="JL3").update(migratable_fte=1)
         data = self.get("access-enablement").data
         self.assertEqual(data["status"], "needs_review")
         self.assertFalse(data["summary"]["itConfirmed"])
@@ -664,7 +664,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         record.source_fingerprint = build_business_case(self.project, record)[3]
         record.save(update_fields=["source_fingerprint"])
         response = self.client.get("/api/migration-dashboard/resources/")
-        self.assertEqual(response.data["rows"][0]["pipelineFte"], 1)
+        self.assertEqual(response.data["rows"][0]["pipelineFte"], "1.0000")
         self.scope.status = "draft"
         self.scope.save()
         response = self.client.get("/api/migration-dashboard/resources/")
@@ -810,9 +810,10 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.data["count"], 21)
 
     def test_population_zero_can_be_explicitly_confirmed_without_fake_resource_rows(self):
-        self.scope.final_project_fte = 0
+        self.scope.migratable_fte = 0
+        self.scope.migratable_fte_confirmed = True
         self.scope.save()
-        self.scope.lines.update(final_fte=0)
+        self.scope.lines.update(migratable_fte=0)
         response = self.post("resources", "submit", rows=[])
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["status"], "confirmed")

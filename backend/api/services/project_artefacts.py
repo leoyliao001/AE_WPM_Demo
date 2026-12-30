@@ -1,12 +1,12 @@
 import hashlib
 import json
 from datetime import date
-from pathlib import Path
 
 from django.db.models import Q
 
 from api.models import MigrationTeam, ScopeStatement, StakeholderRegistration
 from api.permissions.attributes_access import build_access_snapshot, normalize_email
+from api.services.intake_options import get_intake_options
 
 SYSTEM_CATALOGUE = [
     {"id": "salesforce", "label": "Salesforce"},
@@ -34,8 +34,6 @@ def hiring_types_for_site(site):
         return [value for value in HIRING_TYPES if value != "Temporary"]
     return list(HIRING_TYPES)
 HIRING_STATUSES = ["Pending", "In Progress", "At Risk", "Onboarded"]
-with (Path(__file__).resolve().parent.parent / "data" / "languageOptions.json").open(encoding="utf-8") as source:
-    LANGUAGES = json.load(source)
 JOB_LEVELS = ["JL1", "JL2", "JL3", "JL4"]
 EXECUTION_FIELDS = ["cohort", "site", "hiringType", "language", "pidCreationDate", "gscPid", "deletedPid", "jobLevel"]
 AREA_FIELDS = ["region", "area", "country", "areaPid", "areaApmmId", "releaseDate"]
@@ -154,24 +152,25 @@ def visible_resource_projects(projects, email):
 
 
 def scope_source(project):
-    from api.services.scope_status import locked_final_fte
+    from api.services.scope_status import locked_migratable_fte
 
     try:
         scope = project.scope_statement
     except ScopeStatement.DoesNotExist:
         scope = None
     lines = list(scope.lines.all()) if scope else []
-    final_fte_by_level = {
-        level: next((line.final_fte for line in lines if line.job_level == level), None)
+    migratable_fte_by_level = {
+        level: next((int(line.migratable_fte) if line.migratable_fte is not None else None
+                     for line in lines if line.job_level == level), None)
         for level in JOB_LEVELS
     }
-    final_fte = locked_final_fte(scope, lines)
-    ready = bool(scope and not scope.review_required and final_fte is not None)
+    migratable_fte = locked_migratable_fte(scope, lines)
+    ready = bool(scope and not scope.review_required and migratable_fte is not None)
     basis = {
         "status": scope.status if scope else "missing",
         "reviewRequired": scope.review_required if scope else False,
-        "population": final_fte if ready else None,
-        "finalFteByLevel": final_fte_by_level,
+        "population": migratable_fte if ready else None,
+        "migratableFteByLevel": migratable_fte_by_level,
     }
     # The revision is exposed (BIA fingerprints it) but excluded from the version, so
     # unlocking and re-completing Scope with unchanged FTE does not invalidate dependants.
@@ -189,7 +188,7 @@ def scope_version_matches(stored, source):
         return True
     # Versions stored before the revision was dropped also hashed scopeRevision; accept
     # them when every other Scope input is unchanged.
-    basis = {key: source[key] for key in ("status", "reviewRequired", "population", "finalFteByLevel")}
+    basis = {key: source[key] for key in ("status", "reviewRequired", "population", "migratableFteByLevel")}
     return any(
         _scope_hash({**basis, "scopeRevision": revision}) == stored
         for revision in range(source["scopeRevision"] + 1)

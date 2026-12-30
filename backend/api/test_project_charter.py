@@ -80,12 +80,12 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
         self.project.save()
         scope = ScopeStatement.objects.create(
             project=self.project, assumptions="Assume source procedures remain current.",
-            status="submitted", final_project_fte=12
+            status="submitted", migratable_fte=12, migratable_fte_confirmed=True
         )
         for level in ("JL1", "JL2", "JL3", "JL4"):
             ScopeStatementLine.objects.create(
                 statement=scope, job_level=level,
-                final_fte=0 if level == "JL1" else 4, locked_at=timezone.now(),
+                migratable_fte=0 if level == "JL1" else 4, locked_at=timezone.now(),
             )
         data = self.client.get(self.url).data
         self.assertTrue(data["sourceUpdated"])
@@ -99,11 +99,11 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
     def test_scope_decimal_fte_values_can_be_read_and_tracked(self):
         scope = ScopeStatement.objects.create(project=self.project)
         line = ScopeStatementLine.objects.create(
-            statement=scope, job_level="JL1", agreed_fte="1.2500", not_agreed_fte="0.5000",
+            statement=scope, job_level="JL1", migratable_fte="1.2500", not_agreed_fte="0.5000",
         )
         self.assertEqual(self.client.get(self.url).status_code, 200)
         self.assertEqual(self.save().status_code, 200)
-        line.agreed_fte = "1.5000"
+        line.migratable_fte = "1.5000"
         line.save()
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
@@ -221,9 +221,11 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
 
     def test_locked_roles_and_business_approval_gate(self):
         now = timezone.now()
-        scope = ScopeStatement.objects.create(project=self.project, status="submitted", final_project_fte=0)
+        scope = ScopeStatement.objects.create(
+            project=self.project, status="submitted", migratable_fte=0, migratable_fte_confirmed=True,
+        )
         for level in ("JL1", "JL2", "JL3", "JL4"):
-            ScopeStatementLine.objects.create(statement=scope, job_level=level, final_fte=0, locked_at=now)
+            ScopeStatementLine.objects.create(statement=scope, job_level=level, migratable_fte=0, locked_at=now)
         roles = ("project_sponsor", "elt", "area_functional_leader", "gsc_head_1")
         StakeholderRegistration.objects.create(
             project=self.project,
@@ -282,9 +284,11 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
 
     def ready_sources(self):
         now = timezone.now()
-        scope = ScopeStatement.objects.create(project=self.project, status="submitted", final_project_fte=0)
+        scope = ScopeStatement.objects.create(
+            project=self.project, status="submitted", migratable_fte=0, migratable_fte_confirmed=True,
+        )
         for level in ("JL1", "JL2", "JL3", "JL4"):
-            ScopeStatementLine.objects.create(statement=scope, job_level=level, final_fte=0, locked_at=now)
+            ScopeStatementLine.objects.create(statement=scope, job_level=level, migratable_fte=0, locked_at=now)
         roles = ("project_sponsor", "elt", "area_functional_leader", "gsc_head_1")
         registration = StakeholderRegistration.objects.create(
             project=self.project,

@@ -19,6 +19,7 @@ from api.models import MigrationIntakeAttachment
 from api.permissions.attributes_access import get_request_email
 from api.services.migration_intake import create_submission_from_payload
 from api.services.migration_intake_notifications import send_migration_intake_notification
+from api.services.intake_options import validate_intake_payload
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +165,10 @@ def submit_intake(request):
     error = _validate_payload(payload)
     if error:
         return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        validate_intake_payload(payload)
+    except ValueError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     for f in files:
         ext = Path(f.name).suffix.lower()

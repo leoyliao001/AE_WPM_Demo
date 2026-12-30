@@ -207,7 +207,7 @@ class LifecycleStageTests(TestCase):
         )
         self.source = {
             "ready": True, "population": 2, "version": "v1", "scopeRevision": 0, "status": "submitted",
-            "reviewRequired": False, "finalFteByLevel": {},
+            "reviewRequired": False, "migratableFteByLevel": {},
         }
         self.rows = [
             {"hiringType": "External", "hiringStatus": "Onboarded", "requisitionId": "R1", "cohort": "Cohort A"},
@@ -579,7 +579,7 @@ class PortfolioAssignmentsTests(TestCase):
         stale_registration = self.client.post(
             f"/api/migration-dashboard/projects/{self.project.id}/stakeholder-registration/save/",
             {"action": "unlock_page", "revision": 0},
-            content_type="application/json", HTTP_X_USER_EMAIL=self.focal.email,
+            content_type="application/json", HTTP_X_USER_EMAIL=self.manager.email,
         )
         self.assertEqual(stale_registration.status_code, 409)
 

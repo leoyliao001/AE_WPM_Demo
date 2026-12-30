@@ -182,6 +182,17 @@ const allTables = [
     actionLabel: 'Open Migration Intake'
   },
   {
+    id: 'migration-intake-options',
+    tableKey: 'migration_intake_options',
+    superAdminOnly: true,
+    title: 'Migration Intake Options',
+    description: 'Maintain Migration Type, Program, Region / Area / Country, destination, Function / Product and Language choices used by Intake.',
+    icon: 'mi-list-bullets',
+    accent: '#6B4EFF',
+    route: '/migration-intake-options',
+    actionLabel: 'Maintain Intake Options'
+  },
+  {
     id: 'approval-workflow',
     tableKey: 'approval_workflow',
     title: 'Approval Workflow',
@@ -322,7 +333,9 @@ const allTables = [
 ]
 
 const visibleTables = computed(() =>
-  allTables.filter((item) => canAccessAttributesTable(access.value, item.tableKey))
+  allTables.filter((item) => item.superAdminOnly
+    ? Boolean(access.value?.is_super_admin)
+    : canAccessAttributesTable(access.value, item.tableKey))
 )
 
 const openTable = (route) => {

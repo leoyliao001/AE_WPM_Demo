@@ -23,7 +23,7 @@ from api.permissions.attributes_access import (
     get_request_email,
     normalize_email,
 )
-from api.services.intake_options import INTAKE_OPTIONS
+from api.services.intake_options import get_intake_options
 from api.services import project_page_edit_lease as edit_leases
 from api.services.gantt_derived import KT_ARTEFACT_COMPLETION_KEY as ARTEFACT_COMPLETION_KEY, baseline_artefact_blockers
 from api.services.project_artefacts import project_permissions
@@ -97,7 +97,8 @@ def _process_options(project):
 
 
 def _project_countries(project):
-    areas_for_region = set(INTAKE_OPTIONS["regionAreaMapping"].get(project.region, []))
+    intake_options = get_intake_options()
+    areas_for_region = set(intake_options["regionAreaMapping"].get(project.region, []))
     areas = [
         area for area in (project.areas or [])
         if isinstance(area, str) and area in areas_for_region
@@ -105,7 +106,7 @@ def _project_countries(project):
     countries = {
         country
         for area in areas
-        for country in INTAKE_OPTIONS["areaCountryMapping"].get(area, [])
+        for country in intake_options["areaCountryMapping"].get(area, [])
     }
     return sorted(countries)
 

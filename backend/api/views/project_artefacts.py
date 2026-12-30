@@ -13,12 +13,12 @@ from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.business_case import approval_progress, build_business_case, case_status, online_case_is_approved
 from api.services.project_artefacts import (
     AREA_FIELDS, BARRIER_TYPES, EXECUTION_FIELDS, HIRING_STATUSES, HIRING_TYPES, HR_HIRING_TYPES, JOB_LEVELS,
-    HR_FIELDS, IT_ITEMS, LANGUAGES, SYSTEM_CATALOGUE, access_summary, date_value,
+    HR_FIELDS, IT_ITEMS, SYSTEM_CATALOGUE, access_summary, date_value,
     integer, hiring_types_for_site, migration_manager_emails, project_permissions, resource_audit_changes, resource_ready, resource_sites,
     rows_list, scope_source, scope_version_matches, text, visible_resource_projects,
 )
 from api.views.gsc_site_requests import project_gsc_site_requests
-from api.services.intake_options import all_location_strategy_options
+from api.services.intake_options import all_location_strategy_options, get_intake_options
 from api.services.gantt_milestones import resource_rows_with_planned_doj
 from api.services.resource_cohorts import (
     DEFAULT_COHORT, cohort_names, planning_cohort_names,
@@ -79,7 +79,7 @@ def _serialize(project, record, kind, email):
         business_case_source = {
             "locked": locked,
             "status": business_case_status,
-            "population": sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if current else None,
+            "population": business_case_scope["migratableFte"] if current else None,
         }
     permissions = project_permissions(project, email, kind)
     changed = bool(record and not scope_version_matches(record.source_version, source))
@@ -131,7 +131,7 @@ def _serialize(project, record, kind, email):
             "cohortMode": "custom" if uses_custom_cohorts(record) else "default",
             "defaultCohortName": DEFAULT_COHORT,
             "cohortCompletion": _cohort_completion_payload(project),
-            "hiringStatuses": HIRING_STATUSES, "languages": LANGUAGES,
+            "hiringStatuses": HIRING_STATUSES, "languages": get_intake_options()["languageOptions"],
             "siteOptions": resource_sites(project),
             "gscSiteOptions": resource_sites(project),
             "gscSiteRequestOptions": all_location_strategy_options(),
@@ -212,6 +212,7 @@ def _resource_rows(payload, record, permissions, action, email, source, complete
             raise ValueError(f"{cohort} is marked Complete. Reopen it before removing its positions.")
     area_cohort = str(payload.get("cohort") or "").strip() if action in {"submit_area", "reopen_area"} else ""
     result = []
+    allowed_languages = set(get_intake_options()["languageOptions"])
     for row in raw:
         old = previous.get(row["id"], {})
         normalized = {"id": row["id"]}
@@ -238,15 +239,15 @@ def _resource_rows(payload, record, permissions, action, email, source, complete
         )
         if normalized["jobLevel"] and normalized["jobLevel"] not in JOB_LEVELS:
             raise ValueError("Choose JL1, JL2, JL3 or JL4 for each resource.")
-        if normalized["jobLevel"] == "JL4" and not source["finalFteByLevel"].get("JL4") and old.get("jobLevel") != "JL4":
-            raise ValueError("JL4 is unavailable because Scope has no positive JL4 final agreement.")
+        if normalized["jobLevel"] == "JL4" and not source["migratableFteByLevel"].get("JL4") and old.get("jobLevel") != "JL4":
+            raise ValueError("JL4 is unavailable because Scope has no positive JL4 Migratable FTE.")
         if normalized["hiringType"] and normalized["hiringType"] not in HIRING_TYPES:
             raise ValueError("Choose Efficiency, Backfill, External, IJP, Intern or Temporary for each resource.")
         if action == "submit" and not normalized["hiringType"]:
             raise ValueError("Choose a Hiring Type for each resource before submitting Resources.")
         if normalized["hiringType"] == "Temporary" and normalized["site"].strip() in {"Mumbai", "Chennai", "Pune"}:
             raise ValueError("Temporary is unavailable for Mumbai, Chennai and Pune.")
-        if normalized["language"] and normalized["language"] not in LANGUAGES:
+        if normalized["language"] and normalized["language"] not in allowed_languages:
             raise ValueError("Choose a language from the catalogue.")
         if normalized["hiringStatus"] not in HIRING_STATUSES + ["Not Applicable"]:
             raise ValueError("Choose a valid hiring status.")
@@ -610,7 +611,7 @@ def resource_projects(request):
             business_case["locked"] = case.status == "submitted"
             business_case["status"] = business_case_status
             current = business_case_status in {"submitted", "approved"}
-            business_case["population"] = sum(line["finalFte"] or 0 for line in business_case_scope["lines"]) if current else None
+            business_case["population"] = business_case_scope["migratableFte"] if current else None
             approved = business_case["status"] == "approved"
         else:
             progress = legacy_progress.get(project.migration_request_id)

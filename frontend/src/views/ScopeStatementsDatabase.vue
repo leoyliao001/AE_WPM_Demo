@@ -96,7 +96,7 @@
                 v-model="row[column.key]"
                 :type="isNumericColumn(column.key) ? 'number' : 'text'"
                 :min="isNumericColumn(column.key) ? 0 : undefined"
-                :step="column.key.endsWith('_final_fte') ? 1 : 0.0001"
+                :step="column.key.endsWith('_migratable_fte') ? 1 : 0.0001"
                 :aria-label="column.label"
               />
               <span v-else>{{ displayCell(row, column) }}</span>
@@ -168,7 +168,7 @@ function canEditCell(row, column) {
 }
 
 function isNumericColumn(key) {
-  return key === 'ambition_fte' || /_(agreed_fte|not_agreed_fte|final_fte)$/.test(key)
+  return key === 'ambition_fte' || /_(migratable_fte|not_agreed_fte)$/.test(key)
 }
 
 function rawCell(value) {
@@ -220,9 +220,8 @@ function buildSavePayload(row) {
     assumptions: row.assumptions ?? ''
   }
   for (const level of ['jl2', 'jl3', 'jl4']) {
-    payload[`${level}_agreed_fte`] = row[`${level}_agreed_fte`]
+    payload[`${level}_migratable_fte`] = row[`${level}_migratable_fte`]
     payload[`${level}_not_agreed_fte`] = row[`${level}_not_agreed_fte`]
-    payload[`${level}_final_fte`] = row[`${level}_final_fte`]
   }
   return payload
 }

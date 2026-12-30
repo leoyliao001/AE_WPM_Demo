@@ -108,16 +108,23 @@ test('A JL without GSC/Country rows totals zero, ignoring legacy manual totals',
   assert.ok(page.lines.value.every(line => line.agreedFte === 0 && line.finalFte === 0))
 })
 
-test('Numeric allocation problems are surfaced under their matching column headers', () => {
+test('Intake ambition does not constrain Migratable FTE while allocation errors remain visible', async () => {
   const initial = state()
-  const { page } = workspace(initial, { post: async () => ({ data: initial }) })
-  const allocation = page.lines.value[1].allocations[0]
+  const calls = []
+  const { page } = workspace(initial, { post: async (_url, payload) => {
+    calls.push(payload)
+    return { data: initial }
+  } })
+  let allocation = page.lines.value[1].allocations[0]
 
   allocation.migratableFte = '3'
   page.refreshLineTotals(page.lines.value[1])
-  assert.match(page.migratableHeaderHint.value, /Exceeds Intake ambition by 1 FTE/)
-  assert.equal(page.migratableHeaderError.value, true)
+  assert.match(page.migratableHeaderHint.value, /Calculated from GSC\/Country rows/)
+  assert.equal(page.migratableHeaderError.value, false)
+  await page.saveData('save')
+  assert.equal(calls.length, 1)
 
+  allocation = page.lines.value[1].allocations[0]
   allocation.migratableFte = '0.5'
   page.refreshLineTotals(page.lines.value[1])
   assert.match(page.migratableHeaderHint.value, /non-negative whole numbers/)

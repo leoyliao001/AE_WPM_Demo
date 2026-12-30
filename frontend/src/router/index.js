@@ -49,6 +49,7 @@ import LessonsLearntDatabase from '../views/LessonsLearntDatabase.vue'
 import BauControls from '../views/BAUControls.vue'
 import BauControlsDatabase from '../views/BAUControlsDatabase.vue'
 import BaselineKpisDatabase from '../views/BaselineKpisDatabase.vue'
+import MigrationIntakeOptions from '../views/MigrationIntakeOptions.vue'
 import {
   canAccessAttributesTable,
   fetchMyAttributesAccess
@@ -76,7 +77,8 @@ const ATTRIBUTE_ROUTE_KEYS = {
   '/migration-team': 'migration_team',
   '/lessons-learnt-database': 'lessons_learnt',
   '/bau-controls-database': 'bau_control_agreement',
-  '/baseline-kpis-database': 'baseline_kpis'
+  '/baseline-kpis-database': 'baseline_kpis',
+  '/migration-intake-options': 'migration_intake_options'
 }
 
 const routes = [
@@ -165,6 +167,7 @@ const routes = [
     name: 'ProjectAttributesDatabase',
     component: ProjectAttributesDatabase
   },
+  { path: '/migration-intake-options', name: 'MigrationIntakeOptions', component: MigrationIntakeOptions },
   {
     path: '/lessons-learnt-database',
     name: 'LessonsLearntDatabase',

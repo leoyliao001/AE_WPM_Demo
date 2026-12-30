@@ -117,6 +117,7 @@ import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-select'
 import { getProductsForFunction, functions } from '../../data/functionProductMapping.js'
 import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
+import { loadIntakeOptions } from '../../data/intakeOptions.js'
 import { months } from '../../data/leadershipDashboardDemo.js'
 
 const props = defineProps({ active: Boolean })
@@ -143,11 +144,11 @@ const loadError = ref('')
 const retry = ref(0)
 const rulesDialog = ref(null)
 const rulesTrigger = ref(null)
-const products = [...new Set(functions.flatMap(getProductsForFunction))].sort((a, b) => a.localeCompare(b))
-const allAreas = [...new Set(regions.flatMap(getAreasForRegion))].sort((a, b) => a.localeCompare(b))
+const products = computed(() => [...new Set(functions.flatMap(getProductsForFunction))].sort((a, b) => a.localeCompare(b)))
+const allAreas = computed(() => [...new Set(regions.flatMap(getAreasForRegion))].sort((a, b) => a.localeCompare(b)))
 const areas = computed(() => filters.region.length
   ? [...new Set(filters.region.flatMap(getAreasForRegion))].sort((a, b) => a.localeCompare(b))
-  : allAreas)
+  : allAreas.value)
 const countries = computed(() => [...new Set(projects.value
   .filter(project => (!filters.product.length || filters.product.includes(project.product)) &&
     (!filters.region.length || filters.region.includes(project.region)) &&
@@ -175,6 +176,7 @@ watch([() => filters.year, () => props.active, retry], async ([year, active], _,
   loading.value = true
   loadError.value = ''
   try {
+    await loadIntakeOptions({ force: true })
     const data = demoMode
       ? (await import('./bowlerDemo.js')).buildBowlerDemo(year)
       : (await axios.get('/api/migration-dashboard/bowlers/', { params: { year }, signal: controller.signal })).data
@@ -193,7 +195,7 @@ function setMultiFilter(key, event) {
     : Array.isArray(event?.detail?.value)
       ? event.detail.value
       : []
-  const allowed = new Set({ product: products, region: regions, area: areas.value, country: countries.value, rag: ragOptions }[key])
+  const allowed = new Set({ product: products.value, region: regions, area: areas.value, country: countries.value, rag: ragOptions }[key])
   filters[key] = [...new Set(selected
     .map(option => typeof option === 'string' ? option : option?.value)
     .filter(value => typeof value === 'string' && allowed.has(value)))]

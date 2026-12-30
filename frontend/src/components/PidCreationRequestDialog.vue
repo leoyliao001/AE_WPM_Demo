@@ -123,6 +123,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getCountriesForAreas } from '../data/areaCountryMapping'
+import { loadIntakeOptions } from '../data/intakeOptions'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-notification'
 import '@maersk-global/mds-components-core/mc-option'
@@ -215,7 +216,14 @@ const summary = computed(() => ({
   Status: props.viewOnly ? 'Submitted' : 'Draft',
 }))
 
-onMounted(() => dialog.value.showModal())
+onMounted(async () => {
+  try {
+    await loadIntakeOptions({ force: true })
+  } catch (requestError) {
+    issue.value = { step: 0, message: requestError.message || 'Unable to load Intake country choices.' }
+  }
+  dialog.value.showModal()
+})
 onBeforeUnmount(() => dialog.value.close())
 
 function selectChoice(key, event) {

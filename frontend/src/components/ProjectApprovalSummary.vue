@@ -32,11 +32,11 @@
                 <p v-if="summary.scopeAssumptions"><strong>Assumptions:</strong> {{ summary.scopeAssumptions }}</p>
               </mc-card>
               <mc-card variant="bordered" fit="small" padding="14px">
-                <h3>Headcount <template v-if="summary.finalFte != null">· {{ number(summary.finalFte) }} FTE</template></h3>
+                <h3>Headcount <template v-if="summary.migratableFte != null">· {{ number(summary.migratableFte) }} FTE</template></h3>
                 <dl v-if="summary.levels.length" class="job-levels">
                   <div v-for="level in summary.levels" :key="level.level">
                     <dt>{{ level.level }}</dt>
-                    <dd>{{ number(level.fte) }} FTE ({{ percent(level.fte / summary.finalFte * 100) }})</dd>
+                    <dd>{{ number(level.fte) }} FTE ({{ percent(level.fte / summary.migratableFte * 100) }})</dd>
                   </div>
                 </dl>
                 <p v-else>No locked job-level breakdown available.</p>
@@ -187,12 +187,12 @@ const projectLine = computed(() => {
     ? `${list(s.sourceCountries)} → ${list(s.sites)}`
     : list(s.sourceCountries?.length ? s.sourceCountries : s.sites, '')
   const dates = [date(s.targetStart), date(s.targetEnd)].filter(Boolean).join(' – ')
-  return [locations, dates && `Target: ${dates}`, s.finalFte != null ? `${number(s.finalFte)} locked FTE` : ''].filter(Boolean).join(' · ')
+  return [locations, dates && `Target: ${dates}`, s.migratableFte != null ? `${number(s.migratableFte)} locked Migratable FTE` : ''].filter(Boolean).join(' · ')
 })
 const metrics = computed(() => {
-  const { metrics: m, region, areas, sites, finalFte } = summary.value
+  const { metrics: m, region, areas, sites, migratableFte } = summary.value
   return [
-    ['Region', region || empty], ['Area', list(areas)], ['GSC site', list(sites)], ['Locked FTE', number(finalFte)],
+    ['Region', region || empty], ['Area', list(areas)], ['GSC site', list(sites)], ['Locked Migratable FTE', number(migratableFte)],
     ['Payback', m.paybackMonths == null ? empty : `${number(m.paybackMonths)} mo`],
     ['Current annual cost', money(m.currentAnnualCost)], ['Future annual cost', money(m.futureAnnualCost)],
     ['Annual gross benefit', money(m.annualGrossBenefit)], ['Benefit %', percent(m.benefitPercent)],

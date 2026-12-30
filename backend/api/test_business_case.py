@@ -43,9 +43,11 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.client = APIClient()
         self.client.credentials(HTTP_X_USER_EMAIL="owner@example.com")
         self.url = f"/api/migration-dashboard/projects/{self.project.pk}/business-case/"
-        self.scope = ScopeStatement.objects.create(project=self.project, status="submitted", final_project_fte=98)
+        self.scope = ScopeStatement.objects.create(
+            project=self.project, status="submitted", migratable_fte=98, migratable_fte_confirmed=True,
+        )
         for level, count in (("JL1", 0), ("JL2", 58), ("JL3", 30), ("JL4", 10)):
-            ScopeStatementLine.objects.create(statement=self.scope, job_level=level, final_fte=count, locked_at=timezone.now())
+            ScopeStatementLine.objects.create(statement=self.scope, job_level=level, migratable_fte=count, locked_at=timezone.now())
         StakeholderRegistration.objects.create(
             project=self.project,
             team_members=[{"id": "owner", "fullName": "Owner", "email": "owner@example.com"}],
@@ -141,7 +143,6 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["scope"]["migratableFte"], "123.5000")
         self.assertTrue(response.data["scope"]["migratableFteConfirmed"])
-        self.assertEqual(response.data["scope"]["finalProjectFte"], 98)
         self.assertEqual(response.data["financials"]["metrics"], baseline["financials"]["metrics"])
         snapshot = deepcopy(response.data["savedSnapshot"])
         self.assertEqual(snapshot["scope"]["migratableFte"], "123.5000")
@@ -223,10 +224,10 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
 
     def test_source_data_is_not_duplicated_or_overwritten(self):
         self.rates()
-        response = self.save(scope={"finalProjectFte": 1})
+        response = self.save(scope={"migratableFte": 1})
         self.assertEqual(response.status_code, 200)
         self.scope.refresh_from_db()
-        self.assertEqual(self.scope.final_project_fte, 98)
+        self.assertEqual(self.scope.migratable_fte, 98)
         record = BusinessCase.objects.get()
         self.assertNotIn("scope", record.details)
 
@@ -432,7 +433,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(data["caseStatus"], "submitted")
         self.assertEqual(data["details"]["recommendation"], "Proceed")
         self.assertEqual(data["metrics"]["annualGrossBenefit"], "7350000.00")
-        self.assertEqual(data["finalFte"], 98)
+        self.assertEqual(data["migratableFte"], "98.0000")
         self.assertEqual(data["exceptionFte"], "1.25")
         process, = data["processes"]
         self.assertEqual((process["l3"], process["tasks"], process["migratableFte"], process["exceptions"]),
@@ -483,7 +484,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.rates()
         self.save(action="submit")
         line = self.scope.lines.get(job_level="JL2")
-        line.final_fte = 59
+        line.migratable_fte = 59
         line.save()
         self.assertEqual(self.client.get(self.url).data["status"], "needs_review")
         self.assertFalse(self.client.get(self.url).data["financials"]["ready"])
@@ -602,7 +603,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         assert_completion("secured")
         row = resource_row()
         self.assertEqual(row["approvalStatus"], "Pipeline")
-        self.assertEqual(row["pipelineFte"], 98)
+        self.assertEqual(row["pipelineFte"], "98.0000")
         rate = BusinessCaseCostRate.objects.filter(job_level="JL2").first()
         rate.annual_cost += 1
         rate.save()
@@ -975,10 +976,11 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.project.location_strategy_custom = True
         self.project.custom_location_strategies = ["Manila"]
         self.project.save()
-        self.scope.final_project_fte = 3
+        self.scope.migratable_fte = 3
+        self.scope.migratable_fte_confirmed = True
         self.scope.save()
         for line in self.scope.lines.all():
-            line.final_fte = {"JL2": 2, "JL3": 1}.get(line.job_level, 0)
+            line.migratable_fte = {"JL2": 2, "JL3": 1}.get(line.job_level, 0)
             line.save()
         ApprovalWorkflow.objects.create(
             migration_request_id=self.project.migration_request_id, area_head_status="approved",
@@ -1197,7 +1199,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertNotIn("scopeText", scope_data)
 
     def test_scope_input_edits_flag_submitted_scope_for_review(self):
-        response = self.save(intake={"target_start_date": "2027-03-01"})
+        response = self.save(intake={"proposed_scope": "Updated transfer scope"})
         self.assertEqual(response.status_code, 200, response.data)
         self.scope.refresh_from_db()
         self.assertTrue(self.scope.review_required)

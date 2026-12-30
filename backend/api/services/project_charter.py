@@ -40,7 +40,7 @@ def build_charter_sources(project, legacy=False):
     from api.views.approval_cycle import _progress
     from api.models import BusinessCase
     from api.services.business_case import INTAKE_FIELDS, build_business_case, online_case_is_approved
-    from api.services.scope_status import locked_final_fte
+    from api.services.scope_status import locked_migratable_fte
 
     scope = ScopeStatement.objects.filter(project=project).prefetch_related("lines").first()
     registry = StakeholderRegistration.objects.filter(project=project).first()
@@ -68,9 +68,9 @@ def build_charter_sources(project, legacy=False):
         for code in SIGNOFF_ROLES
     ]
     lines = list(scope.lines.all()) if scope else []
-    locked_final = locked_final_fte(scope, lines)
-    scope_locked = bool(scope and not scope.review_required and locked_final is not None)
-    final_fte = locked_final if scope_locked else None
+    locked_migratable = locked_migratable_fte(scope, lines)
+    scope_locked = bool(scope and not scope.review_required and locked_migratable is not None)
+    migratable_fte = locked_migratable if scope_locked else None
     approval_progress = _progress(workflow) if workflow else None
     business_approved = bool(
         project.business_case_submission_date and approval_progress
@@ -121,11 +121,11 @@ def build_charter_sources(project, legacy=False):
     route = f"{', '.join(project.areas or []) or 'Source not provided'} > {', '.join(sites) or 'Destination not provided'}"
     proposed_scope = project.proposed_scope or ""
     vision = f"Deliver {project.project_name}: {proposed_scope}"
-    if final_fte is not None:
-        vision += f" Transition {final_fte} locked FTE."
+    if migratable_fte is not None:
+        vision += f" Transition {migratable_fte} locked Migratable FTE."
     criteria = []
-    if final_fte is not None:
-        criteria.append(f"{final_fte} FTE transitioned (locked final Scope Statement FTE).")
+    if migratable_fte is not None:
+        criteria.append(f"{migratable_fte} FTE transitioned (locked Migratable FTE in Scope Statement).")
     sources = {
         "leadership": leadership,
         "signatories": signatories,
@@ -133,7 +133,7 @@ def build_charter_sources(project, legacy=False):
             {"label": "Migration type", "value": project.migration_type, "source": "Intake"},
             {"label": "Function / Process", "value": " / ".join([project.function_name, ", ".join(project.products or [])]), "source": "Intake"},
             {"label": "Route", "value": route, "source": "Intake"},
-            {"label": "Final FTE (locked)", "value": final_fte, "source": "Scope Statement"},
+            {"label": "Migratable FTE (locked)", "value": migratable_fte, "source": "Scope Statement"},
             {"label": "Timeline", "value": date_range(tasks), "source": "Saved Gantt plan"},
             {"label": "Recurring benefit / payback",
              "value": (
@@ -149,7 +149,7 @@ def build_charter_sources(project, legacy=False):
         "autoCriteria": criteria,
         "draftVision": vision[:10000],
         "completeness": [
-            {"label": "Scope locked and final FTE complete", "complete": scope_locked, "source": "scope-statement"},
+            {"label": "Scope locked and Migratable FTE confirmed", "complete": scope_locked, "source": "scope-statement"},
             {"label": "Business Case approved", "complete": business_approved, "source": "business-case"},
             {"label": "All four sign-off roles locked in Stakeholder Registration", "complete": all(item["people"] for item in signatories), "source": "stakeholder-registration"},
         ],
@@ -167,14 +167,13 @@ def build_charter_sources(project, legacy=False):
         "scope": {
             "assumptions": scope.assumptions if scope else None,
             "reviewRequired": scope.review_required if scope else False,
-            "finalProjectFte": final_fte,
             "migratableFte": str(scope.migratable_fte) if scope and scope.migratable_fte is not None else None,
             "migratableFteConfirmed": scope.migratable_fte_confirmed if scope else False,
             "lines": sorted(
                 ({"jobLevel": line.job_level,
-                  "agreedFte": str(line.agreed_fte) if line.agreed_fte is not None else None,
                   "notAgreedFte": str(line.not_agreed_fte) if line.not_agreed_fte is not None else None,
-                  "finalFte": line.final_fte, "locked": bool(line.locked_at)}
+                  "migratableFte": str(line.migratable_fte) if line.migratable_fte is not None else None,
+                  "locked": bool(line.locked_at)}
                  for line in lines), key=lambda item: item["jobLevel"],
             ),
         },

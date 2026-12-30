@@ -254,6 +254,7 @@ import '@maersk-global/mds-components-core/mc-multi-select'
 import '@maersk-global/mds-components-core/mc-option'
 import { functions, getProductsForFunction } from '../../data/functionProductMapping.js'
 import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
+import { loadIntakeOptions } from '../../data/intakeOptions.js'
 import { buildHealthTimeline, projectTimelineRange } from '../../utils/healthTimeline.js'
 
 const props = defineProps({ active: Boolean })
@@ -263,8 +264,8 @@ const fields = [['program', 'Program'], ['product', 'Product'], ['region', 'Regi
 const emptyFilters = () => Object.fromEntries(fields.map(([key]) => [key, []]))
 const sortedUnique = values => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b))
 const asOptions = values => values.map(value => ({ value, label: value }))
-const products = sortedUnique(functions.flatMap(getProductsForFunction))
-const allAreas = sortedUnique(regions.flatMap(getAreasForRegion))
+const products = computed(() => sortedUnique(functions.flatMap(getProductsForFunction)))
+const allAreas = computed(() => sortedUnique(regions.flatMap(getAreasForRegion)))
 const filters = reactive(emptyFilters())
 const projects = ref([])
 const loading = ref(true)
@@ -281,7 +282,7 @@ const healthHelpDialog = ref(null)
 const rulesTrigger = ref(null)
 const areas = computed(() => filters.region.length
   ? sortedUnique(filters.region.flatMap(region => getAreasForRegion(region)))
-  : allAreas)
+  : allAreas.value)
 const countries = computed(() => sortedUnique(projects.value
   .filter(project => (!filters.program.length || filters.program.includes(project.program)) &&
     (!filters.product.length || project.products.some(product => filters.product.includes(product))) &&
@@ -303,7 +304,7 @@ function roleOptions(key) {
 
 const options = computed(() => ({
   program: asOptions(sortedUnique(projects.value.map(project => project.program))),
-  product: asOptions(products),
+  product: asOptions(products.value),
   region: asOptions(regions),
   area: asOptions(areas.value),
   country: asOptions(countries.value),
@@ -454,6 +455,7 @@ watch([() => props.active, retry], async ([active], _, onCleanup) => {
   loading.value = true
   loadError.value = ''
   try {
+    await loadIntakeOptions({ force: true })
     const data = import.meta.env.DEV && demoMode
       ? (await import('./healthDemo.js')).buildHealthDemo()
       : (await axios.get('/api/migration-dashboard/health/', { signal: controller.signal })).data

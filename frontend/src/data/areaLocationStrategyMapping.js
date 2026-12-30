@@ -1,9 +1,7 @@
-import intakeOptions from '../../../backend/api/data/intake_options.json'
+import { areaLocationMapping, customLocationStrategyOptions } from './intakeOptions'
 
 /** Area → default Location Strategy options (GSC sites from mapping table) */
-export const customLocationStrategyOptions = intakeOptions.customLocationStrategyOptions
-
-export const areaLocationMapping = intakeOptions.areaLocationMapping
+export { areaLocationMapping, customLocationStrategyOptions }
 
 export const getDefaultLocationStrategiesForArea = (area) =>
   areaLocationMapping[area]?.supportingSites ?? []

@@ -228,7 +228,7 @@ def _scope_levels(project):
     if not scope_ready(scope):
         return False, []
     return True, [line["jobLevel"] for line in sorted(scope["lines"], key=lambda item: item["jobLevel"])
-                  for _ in range(line["finalFte"])]
+                  for _ in range(int(line["migratableFte"]))]
 
 
 def _levels(project):
@@ -296,9 +296,9 @@ def project_approval_summary(request, project_id):
         "migrationManagers": managers,
         "targetStart": intake["target_start_date"], "targetEnd": intake["target_end_date"],
         "inScope": scope["inScope"], "scopeAssumptions": scope["assumptions"],
-        "finalFte": scope["finalProjectFte"] if locked_scope else None,
-        "levels": [{"level": line["jobLevel"], "fte": line["finalFte"]} for line in scope["lines"]
-                   if locked_scope and line["finalFte"]],
+        "migratableFte": scope["migratableFte"] if locked_scope else None,
+        "levels": [{"level": line["jobLevel"], "fte": line["migratableFte"]} for line in scope["lines"]
+                   if locked_scope and line["migratableFte"]],
         "migratableFte": scope.get("migratableFte") if scope.get("migratableFteConfirmed") else None,
         "metrics": financials["metrics"] if submitted else {},
         "details": {key: record.details.get(key, "") for key in ("rationale", "risks", "recommendation")} if submitted else {},

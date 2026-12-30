@@ -464,12 +464,12 @@ const countRows = (rows, predicate) => rows.filter(predicate).length
 const onboarded = rows => countRows(rows, row => row.actualDoj && row.apmmId)
 const atRisk = rows => countRows(rows, row => row.hiringStatus === 'At Risk')
 const jobLevels = ['JL1', 'JL2', 'JL3', 'JL4']
-const scopeFinalFteByLevel = computed(() => record.value?.source?.finalFteByLevel || {})
-const jl4Available = computed(() => Number(scopeFinalFteByLevel.value.JL4) > 0)
+const scopeMigratableFteByLevel = computed(() => record.value?.source?.migratableFteByLevel || {})
+const jl4Available = computed(() => Number(scopeMigratableFteByLevel.value.JL4) > 0)
 const jlSummary = computed(() => jobLevels.map((name, index) => ({
   name,
   selected: countRows(resourceRows.value, row => row.jobLevel === name),
-  total: scopeFinalFteByLevel.value[name] ?? null,
+  total: scopeMigratableFteByLevel.value[name] ?? null,
   tone: index === 1 ? 'cool' : 'warm',
 })))
 const metricCards = {
@@ -1404,7 +1404,7 @@ async function importData(event) {
         throw new Error('APMM ID must contain exactly 3 letters followed by 3 numbers (for example ABC123).')
       }
       if (row.jobLevel && !jobLevels.includes(row.jobLevel)) throw new Error('Invalid JL value in workbook. Choose JL1, JL2, JL3 or JL4.')
-      if (row.jobLevel === 'JL4' && !jl4Available.value) throw new Error('JL4 cannot be imported because Scope has no positive JL4 final agreement.')
+      if (row.jobLevel === 'JL4' && !jl4Available.value) throw new Error('JL4 cannot be imported because Scope has no positive JL4 Migratable FTE.')
       changeHiringType(row)
     }
     if (updated.length > 1000) throw new Error('The project can have at most 1000 resource rows.')

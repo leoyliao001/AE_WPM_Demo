@@ -15,7 +15,7 @@ from api.services.business_case import (
     case_status, decimal_value, scope_ready,
 )
 from api.services.migration_dashboard import serialize_business_case_file
-from api.services.intake_options import INTAKE_OPTIONS, validate_intake_selections
+from api.services.intake_options import get_intake_options, validate_intake_selections
 from api.services.people_directory import search_people
 from api.services.project_artefacts import migration_manager_emails
 from api.services.project_page_edit_lease import check_external_write, require_write
@@ -46,6 +46,15 @@ def _serialize(project, record, email):
     intake, scope, financials, fingerprint = build_business_case(project, record)
     progress = approval_progress(project)
     state = case_status(record, fingerprint, progress) if record else "draft"
+    if state == "needs_review":
+        financials = {
+            **financials,
+            "ready": False,
+            "errors": [
+                *financials["errors"],
+                "Business Case sources changed. Review the current sources before resubmitting.",
+            ],
+        }
     editor, _, owner, unlocker = _permissions(project, email)
     locked = bool(record and record.status == "submitted")
     return {
@@ -137,16 +146,17 @@ def _update_intake(project, values, email):
         raise ValueError("Target end date must not precede the start date.")
     validate_intake_selections(project, changes)
     derived = {}
+    intake_options = get_intake_options()
     if "migration_type" in changes:
         derived["migration_type_value"] = next(
-            item["value"] for item in INTAKE_OPTIONS["migrationTypes"] if item["label"] == project.migration_type
+            item["value"] for item in intake_options["migrationTypes"] if item["label"] == project.migration_type
         )
     if {"areas", "countries"}.intersection(changes):
         derived["area_country_pairs"] = [
             {"area": area, "country": country}
             for area in sorted(project.areas)
             for country in sorted(project.countries)
-            if country in INTAKE_OPTIONS["areaCountryMapping"].get(area, [])
+            if country in intake_options["areaCountryMapping"].get(area, [])
         ]
     for key, value in derived.items():
         if value != getattr(project, key):

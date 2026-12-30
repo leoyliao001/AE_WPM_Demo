@@ -22,12 +22,11 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         )
         self.scope = ScopeStatement.objects.create(
             project=self.project, assumptions="Invoice processing assumptions",
-            status="submitted", final_project_fte=12,
-            migratable_fte=99, migratable_fte_confirmed=True,
+            status="submitted", migratable_fte=99, migratable_fte_confirmed=True,
         )
         for level in ("JL1", "JL2", "JL3", "JL4"):
             ScopeStatementLine.objects.create(
-                statement=self.scope, job_level=level, final_fte=12 if level == "JL2" else 0,
+                statement=self.scope, job_level=level, migratable_fte=12 if level == "JL2" else 0,
                 locked_at=timezone.now(),
             )
         self.registry = StakeholderRegistration.objects.create(
@@ -83,11 +82,11 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
             self.assertEqual(response.status_code, 200, response.data)
         return response
 
-    def test_get_readonly_prefills_locked_final_fte_and_fallback(self):
+    def test_get_readonly_prefills_locked_migratable_fte_and_fallback(self):
         data = self.get()
         self.assertFalse(data["saved"])
         self.assertFalse(BusinessImpactAnalysis.objects.exists())
-        self.assertEqual(data["source"]["population"], 12)
+        self.assertEqual(data["source"]["population"], 99)
         self.assertEqual(data["source"]["subprocesses"], "Invoice processing")
         self.assertEqual(data["questionnaires"][0]["id"], "intake-scope")
         self.assertEqual(data["questionnaires"][0]["process"]["name"], "Order to cash")
@@ -342,7 +341,7 @@ class BusinessImpactAnalysisTests(PageEditTestMixin, TestCase):
         self.client.credentials(HTTP_X_USER_EMAIL="execution@example.com")
         self.assertEqual(self.post("sign_off").status_code, 200)
         self.assertFalse(self.get()["ready"])
-        ScopeStatementLine.objects.filter(statement=self.scope, job_level="JL2").update(final_fte=10)
+        ScopeStatementLine.objects.filter(statement=self.scope, job_level="JL2").update(migratable_fte=10)
         self.scope.revision += 1
         self.scope.save()
         self.client.credentials(HTTP_X_USER_EMAIL="area@example.com")

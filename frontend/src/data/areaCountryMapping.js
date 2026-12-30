@@ -1,7 +1,6 @@
-import intakeOptions from '../../../backend/api/data/intake_options.json'
+import { areaCountryMapping } from './intakeOptions'
 
-/** Area -> Country mapping from Region Area Mapping File.xlsx */
-export const areaCountryMapping = intakeOptions.areaCountryMapping
+export { areaCountryMapping }
 
 export const getCountriesForAreas = (areas) => {
   const countries = new Set()

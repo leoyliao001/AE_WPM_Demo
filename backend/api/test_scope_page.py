@@ -61,7 +61,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
                         "jobLevel": level, "notAgreedFte": 0,
                         "allocations": [{
                             "gsc": "GSC Singapore", "country": "Singapore",
-                            "migratableFte": 2, "finalFte": 2,
+                            "migratableFte": 2,
                         }],
                     }
                     for level in ("JL2", "JL3", "JL4")
@@ -81,16 +81,16 @@ class ScopePageTests(PageEditTestMixin, TestCase):
             "assumptions": "Demo data: source procedures and sample records are available; Chengdu capacity is planned for a six-FTE pilot.",
             "lines": [
                 {"jobLevel": "JL1", "notAgreedFte": 0, "allocations": [{
-                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 1, "finalFte": 1,
+                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 1,
                 }]},
                 {"jobLevel": "JL2", "notAgreedFte": 0, "allocations": [{
-                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 2, "finalFte": 2,
+                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 2,
                 }]},
                 {"jobLevel": "JL3", "notAgreedFte": 0, "allocations": [{
-                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 2, "finalFte": 3,
+                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 2,
                 }]},
                 {"jobLevel": "JL4", "notAgreedFte": 0, "allocations": [{
-                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 1, "finalFte": 1,
+                    "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 1,
                 }]},
             ],
         }
@@ -103,28 +103,25 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertNotIn("scopeText", response.data)
         self.assertNotIn("outOfScope", response.data)
         self.assertEqual(len(response.data["lines"]), 4)
-        self.assertEqual(sum(line["finalFte"] for line in response.data["lines"]), 7)
-        self.assertEqual(sum(float(line["agreedFte"]) for line in response.data["lines"]), 6)
+        self.assertEqual(sum(float(line["migratableFte"]) for line in response.data["lines"]), 6)
         self.assertNotIn("waves", response.data)
 
     def test_save_round_trips_gsc_country_allocations(self):
         payload = self.payload()
-        payload["lines"][1]["agreedFte"] = 99
-        payload["lines"][1]["finalFte"] = 99
+        payload["lines"][1]["migratableFte"] = 99
         response = self.save(payload)
 
         self.assertEqual(response.status_code, 200, response.data)
         jl2 = next(line for line in response.data["lines"] if line["jobLevel"] == "JL2")
-        self.assertEqual(jl2["agreedFte"], "2")
-        self.assertEqual(jl2["finalFte"], 2)
+        self.assertEqual(jl2["migratableFte"], "2")
         self.assertEqual(
             [
-                {key: allocation[key] for key in ("gsc", "country", "migratableFte", "finalFte")}
+                {key: allocation[key] for key in ("gsc", "country", "migratableFte")}
                 for allocation in jl2["allocations"]
             ],
             [{
                 "gsc": "GSC Singapore", "country": "Singapore",
-                "migratableFte": 2, "finalFte": 2,
+                "migratableFte": 2,
             }],
         )
 
@@ -132,9 +129,9 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         response = self.save({"lines": [{"jobLevel": "JL1", "allocations": []}]})
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertTrue(all(line["agreedFte"] == "0" and line["finalFte"] == 0 for line in response.data["lines"]))
+        self.assertTrue(all(line["migratableFte"] == "0" for line in response.data["lines"]))
         self.assertEqual(response.data["completionStatus"], "not_started")
-        self.assertTrue(all(line.agreed_fte is None and line.final_fte is None for line in self.statement.lines.all()))
+        self.assertTrue(all(line.migratable_fte is None for line in self.statement.lines.all()))
 
     def test_zero_fte_job_levels_can_be_locked_without_detail_rows(self):
         payload = self.payload("lock")
@@ -147,8 +144,8 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         response = self.save(payload)
 
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["finalProjectFte"], 0)
-        self.assertTrue(all(line["finalFte"] == 0 for line in response.data["lines"]))
+        self.assertEqual(response.data["migratableFte"], "0.0000")
+        self.assertTrue(all(line["migratableFte"] == "0" for line in response.data["lines"]))
 
     def test_allocation_requires_valid_country_and_calculates_parent_totals(self):
         payload = self.payload()
@@ -162,8 +159,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         response = self.save(payload)
         self.assertEqual(response.status_code, 200, response.data)
         jl2 = next(line for line in response.data["lines"] if line["jobLevel"] == "JL2")
-        self.assertEqual(jl2["agreedFte"], "1")
-        self.assertEqual(jl2["finalFte"], 2)
+        self.assertEqual(jl2["migratableFte"], "1")
 
     def test_completion_tracks_actual_input_not_empty_records_or_suggested_zero(self):
         from api.views.project_gantt import _phase_tracker_states
@@ -180,7 +176,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         response = self.save({"lines": [{
             "jobLevel": "JL1",
             "allocations": [{
-                "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 0, "finalFte": 1,
+                "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 1,
             }],
         }]})
         self.assertEqual(response.data["completionStatus"], "in_progress")
@@ -191,7 +187,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.save({"lines": [{
             "jobLevel": "JL1",
             "allocations": [{
-                "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": -1, "finalFte": 0,
+                "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": -1,
             }],
         }]}).status_code, 400)
         self.assertFalse(ScopeStatement.objects.filter(project=self.project).exists())
@@ -216,11 +212,12 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.save(self.payload()).status_code, 200)
         changed = self.payload("lock")
         changed["assumptions"] = "Current changes"
-        changed["lines"][1]["allocations"][0]["finalFte"] = 3
+        changed["lines"][1]["allocations"][0]["migratableFte"] = 3
         response = self.save(changed)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["assumptions"], "Current changes")
-        self.assertEqual(response.data["finalProjectFte"], 7)
+        self.assertEqual(response.data["migratableFte"], "6.0000")
+        self.assertEqual(response.data["lines"][1]["migratableFte"], "3")
         self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "secured")
         submitted_at = timezone.now()
         self.statement.refresh_from_db()
@@ -231,7 +228,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["submittedBy"], "previous@example.com")
         self.assertEqual(response.data["auditLog"][-1]["reason"], "Review scope")
-        self.assertEqual(response.data["finalProjectFte"], 7)
+        self.assertEqual(response.data["migratableFte"], "6.0000")
         self.assertEqual(_phase_tracker_states(self.project)["phase-scope-statement"]["status"], "in_progress")
 
     def test_legacy_fully_locked_draft_is_available_downstream_without_resubmission(self):
@@ -241,18 +238,17 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.save(self.payload("lock")).status_code, 200)
         self.statement.refresh_from_db()
         self.statement.status = "draft"
-        self.statement.final_project_fte = None
-        self.statement.save(update_fields=["status", "final_project_fte"])
+        self.statement.save(update_fields=["status"])
         self.assertEqual(self.client.get(self.url).data["completionStatus"], "secured")
         self.assertEqual(scope_source(self.project)["population"], 6)
         scope = source_data(self.project)[1]
-        self.assertEqual(scope["finalProjectFte"], 6)
+        self.assertEqual(scope["migratableFte"], "6.0000")
         self.assertTrue(scope_ready(scope))
 
     def test_migratable_fte_lines_require_whole_numbers(self):
         payload = self.payload()
         payload["lines"][0]["allocations"] = [{
-            "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": "0.5", "finalFte": 1,
+            "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": "0.5",
         }]
 
         response = self.save(payload)
@@ -260,18 +256,18 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn("whole number", response.data["error"])
 
-    def test_migratable_fte_total_cannot_exceed_intake_ambition(self):
-        payload = self.payload()
+    def test_migratable_fte_total_can_exceed_intake_ambition(self):
+        payload = self.payload("lock")
         payload["lines"][0]["allocations"] = [{
             "gsc": "GSC Singapore", "country": "Singapore",
-            "migratableFte": 1, "finalFte": 0,
+            "migratableFte": 1,
         }]
 
         response = self.save(payload)
 
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertIn("cannot exceed Intake ambition", response.data["error"])
-        self.assertTrue(all(line.agreed_fte is None for line in self.statement.lines.all()))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["lines"][0]["migratableFte"], "1")
+        self.assertTrue(response.data["pageLocked"])
 
     def test_migratable_fte_total_uses_the_displayed_intake_ambition(self):
         self.statement.ambition_fte = "8"
@@ -279,14 +275,14 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         payload = self.payload()
         payload["lines"][0]["allocations"] = [{
             "gsc": "GSC Singapore", "country": "Singapore",
-            "migratableFte": 1, "finalFte": 0,
+            "migratableFte": 1,
         }]
 
         response = self.save(payload)
 
         self.assertEqual(response.status_code, 200, response.data)
 
-    def test_final_agreement_changes_sync_unconfirmed_migratable_fte(self):
+    def test_migratable_detail_changes_sync_unconfirmed_top_level_fte(self):
         payload = self.payload()
         payload["migratableFte"] = "3"
         payload["migratableFteConfirmed"] = False
@@ -297,7 +293,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.data["migratableFte"], "6.0000")
         self.assertFalse(response.data["migratableFteConfirmed"])
 
-    def test_final_agreement_changes_preserve_confirmed_migratable_fte(self):
+    def test_migratable_detail_changes_preserve_confirmed_top_level_fte(self):
         payload = self.payload()
         payload["migratableFte"] = "5"
         payload["migratableFteConfirmed"] = True
@@ -327,16 +323,18 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.assertTrue(response.data["canEdit"])
 
     def test_scope_summary_uses_opportunity_assessment_migratable_fte(self):
+        self.project.countries = ["Singapore", "Malaysia", "Philippines"]
+        self.project.save(update_fields=["countries"])
         OpportunityAssessmentScope.objects.create(
             project=self.project,
             state={
                 "mode": "cat",
                 "catGroups": [
-                    {"rows": [
+                    {"countries": ["Singapore", "Malaysia"], "rows": [
                         {"vol": "120", "tpu": "8", "hrs": "80", "freq": "Monthly", "mgsc": "Yes"},
                         {"vol": "15", "tpu": "25", "hrs": "140", "freq": "Weekly", "mgsc": "Yes"},
                     ]},
-                    {"rows": [
+                    {"countries": ["Philippines"], "rows": [
                         {"vol": "6", "tpu": "40", "hrs": "140", "freq": "Quarterly", "mgsc": "Yes"},
                         {"vol": "1000", "tpu": "60", "hrs": "140", "freq": "Daily", "mgsc": "No"},
                         {"vol": "1000", "tpu": "60", "hrs": "0", "freq": "Monthly", "mgsc": "Yes"},
@@ -350,6 +348,10 @@ class ScopePageTests(PageEditTestMixin, TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["opportunityAssessmentFte"], "0.40")
+        self.assertEqual(response.data["opportunityAssessmentCountryFte"], [
+            {"country": "Malaysia, Singapore", "fte": "0.39"},
+            {"country": "Philippines", "fte": "0.01"},
+        ])
 
     def test_scope_summary_falls_back_to_legacy_opportunity_assessment_rows(self):
         OpportunityAssessment.objects.create(
@@ -381,6 +383,32 @@ class ScopePageTests(PageEditTestMixin, TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["opportunityAssessmentFte"], "2.50")
+        self.assertEqual(response.data["opportunityAssessmentCountryFte"], [
+            {"country": "All countries", "fte": "2.50"},
+        ])
+
+    def test_scope_summary_labels_catalogue_all_country_selection(self):
+        self.project.countries = ["Singapore", "Malaysia", "Philippines"]
+        self.project.save(update_fields=["countries"])
+        OpportunityAssessmentScope.objects.create(
+            project=self.project,
+            state={
+                "mode": "cat",
+                "catGroups": [{
+                    "countries": self.project.countries,
+                    "rows": [{
+                        "vol": "120", "tpu": "8", "hrs": "80", "freq": "Monthly", "mgsc": "Yes",
+                    }],
+                }],
+            },
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["opportunityAssessmentCountryFte"], [
+            {"country": "All countries", "fte": "0.20"},
+        ])
 
     def test_scope_role_and_super_admin_have_separate_edit_permissions(self):
         StakeholderRegistration.objects.filter(project=self.project).update(
@@ -467,15 +495,15 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.statement.refresh_from_db()
         saved_assumptions = self.statement.assumptions
         saved_lines = list(self.statement.lines.order_by("job_level").values_list(
-            "job_level", "agreed_fte", "not_agreed_fte", "final_fte",
+            "job_level", "migratable_fte", "not_agreed_fte",
         ))
         payload = self.payload("lock")
-        payload["lines"][2]["allocations"][0]["finalFte"] = "0.5"
+        payload["lines"][2]["allocations"][0]["migratableFte"] = "0.5"
         self.assertEqual(self.save(payload).status_code, 400)
         self.statement.refresh_from_db()
         self.assertEqual(self.statement.assumptions, saved_assumptions)
         self.assertEqual(list(self.statement.lines.order_by("job_level").values_list(
-            "job_level", "agreed_fte", "not_agreed_fte", "final_fte",
+            "job_level", "migratable_fte", "not_agreed_fte",
         )), saved_lines)
         payload = self.payload("lock")
         payload["waves"] = [{"name": "Legacy wave", "date": "2027-01-01", "fte": 5}]
@@ -511,22 +539,21 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         from api.services.project_charter import build_charter_sources
         scope = source_data(self.project)[1]
         self.assertEqual(scope["migratableFte"], "9.0000")
-        self.assertEqual(scope["finalProjectFte"], 6)
         self.assertTrue(scope["migratableFteConfirmed"])
         sources = build_charter_sources(self.project)[0]
         fact = next(fact for fact in sources["facts"] if fact["label"].startswith("Migratable FTE"))
-        self.assertEqual(fact["value"], "9.0000")
+        self.assertEqual(fact["value"], 9)
 
     def test_manual_value_changes_clear_confirmation_and_jl_changes_do_not_override_it(self):
         self.assertEqual(self.save(self.payload()).status_code, 200)
-        response = self.save({"migratableFte": "8"})
+        response = self.save({"migratableFte": "8", "migratableFteManual": True})
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data["migratableFteConfirmed"])
         self.assertEqual(response.data["migratableFte"], "8.0000")
         response = self.save({"lines": [{
             "jobLevel": "JL2",
             "allocations": [{
-                "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 1, "finalFte": 2,
+                "gsc": "GSC Singapore", "country": "Singapore", "migratableFte": 1,
             }],
         }]})
         self.assertEqual(response.status_code, 200)
@@ -548,11 +575,11 @@ class ScopePageTests(PageEditTestMixin, TestCase):
 
     def test_legacy_value_is_not_silently_confirmed_or_exposed_as_manual_downstream(self):
         from api.services.business_case import source_data
-        self.statement.lines.update(agreed_fte=2)
+        self.statement.lines.update(migratable_fte=2)
         response = self.client.get(self.url)
         self.assertIsNone(response.data["migratableFte"])
         self.assertFalse(response.data["migratableFteConfirmed"])
-        self.assertNotIn("migratableFte", source_data(self.project)[1])
+        self.assertIsNone(source_data(self.project)[1]["migratableFte"])
 
     def test_exception_fte_is_grouped_by_reason_from_non_migratable_rows(self):
         rows = [
@@ -668,7 +695,7 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         response = self.save(self.payload("lock"))
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["completionStatus"], "secured")
-        self.assertEqual(response.data["finalProjectFte"], 6)
+        self.assertEqual(response.data["migratableFte"], "6.0000")
         self.assertEqual(self.save({"action": "save", "assumptions": "Bypass lock"}).status_code, 409)
         self.assertEqual(self.save({"action": "unlock"}).status_code, 400)
         self.assertEqual(self.upload().status_code, 409)
@@ -686,9 +713,9 @@ class ScopePageTests(PageEditTestMixin, TestCase):
         self.upload()
         self.assertEqual(self.save({**self.payload(), "revision": 0}).status_code, 409)
         payload = self.payload()
-        payload["lines"][2]["allocations"][0]["finalFte"] = -1
+        payload["lines"][2]["allocations"][0]["migratableFte"] = -1
         self.assertEqual(self.save(payload).status_code, 400)
-        self.assertTrue(all(line.final_fte is None for line in self.statement.lines.all()))
+        self.assertTrue(all(line.migratable_fte is None for line in self.statement.lines.all()))
         self.assertEqual(self.edit_post(self.url + "attachments/", {
             "revision": "0", "file": SimpleUploadedFile("stale.pdf", b"pdf"),
         }, format="multipart").status_code, 409)

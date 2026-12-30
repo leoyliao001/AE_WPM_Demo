@@ -325,6 +325,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import ProjectApprovalPanel from '../components/ProjectApprovalPanel.vue'
+import { loadIntakeOptions } from '../data/intakeOptions.js'
 import { regionAreaMapping } from '../data/regionAreaMapping.js'
 import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
@@ -843,7 +844,14 @@ const allVisibleSelected = computed(
   () => visibleRows.value.length > 0 && visibleRows.value.every((r) => selected.value.has(r.id))
 )
 
-onMounted(loadQueue)
+onMounted(async () => {
+  await loadQueue()
+  try {
+    await loadIntakeOptions({ force: true })
+  } catch (error) {
+    loadError.value = error.message || 'Unable to load Intake area choices.'
+  }
+})
 
 watch(() => [route.query.scope, route.query.request, route.query.gsc_request], () => {
   activeTab.value = 'waiting'

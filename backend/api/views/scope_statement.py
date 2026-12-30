@@ -1,5 +1,6 @@
 import json
-from decimal import Decimal, InvalidOperation
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,7 +23,12 @@ from api.models import (
     ScopeStatementLineAllocation,
     StakeholderRegistration,
 )
-from api.services.opportunity_assessment_fte import LEGACY_PRODUCTIVE_HOURS, calculate_migratable_fte
+from api.services.intake_options import get_intake_options
+from api.services.opportunity_assessment_fte import (
+    LEGACY_PRODUCTIVE_HOURS,
+    calculate_migratable_fte,
+    calculate_task_fte,
+)
 from api.services.project_page_edit_lease import check_external_write, require_write
 from api.services.scope_status import JOB_LEVELS, scope_status
 from api.permissions.attributes_access import (
@@ -160,51 +166,104 @@ def _parse_line_allocations(project, job_level, raw_allocations):
             allocation.get("migratableFte"), f"{job_level} allocated Migratable FTE",
             allow_none=True, whole=True,
         ) or 0
-        final_fte = _number(
-            allocation.get("finalFte"), f"{job_level} allocated Final agreement",
-            allow_none=True, whole=True,
-        ) or 0
-        if migratable_fte == 0 and final_fte == 0:
-            raise ValueError(f"{job_level}: each GSC/Country row must allocate at least 1 FTE.")
+        if migratable_fte == 0:
+            raise ValueError(f"{job_level}: each GSC/Country row must allocate at least 1 Migratable FTE.")
         parsed.append({
             "gsc": gsc,
             "country": country,
             "migratable_fte": migratable_fte,
-            "final_fte": final_fte,
         })
     return parsed
 
 
 def _allocation_totals(allocations):
     migratable_total = 0
-    final_total = 0
     for allocation in allocations:
         if isinstance(allocation, dict):
             migratable_total += allocation["migratable_fte"]
-            final_total += allocation["final_fte"]
         else:
             migratable_total += allocation.migratable_fte
-            final_total += allocation.final_fte
-    return migratable_total, final_total
+    return migratable_total
 
 
-def _opportunity_assessment_fte(project):
-    scope = OpportunityAssessmentScope.objects.filter(project=project).only("state").first()
+def _opportunity_assessment_state(project, scope):
     if scope:
-        state = scope.state or {}
-    else:
-        legacy_rows = OpportunityAssessment.objects.filter(
-            migration_request_id=project.migration_request_id
-        ).only("volume_monthly", "task_time_per_unit_min", "task_frequency", "scope_details")
-        state = {
-            "mode": "task",
-            "task": [
-                {"vol": row.volume_monthly, "tpu": row.task_time_per_unit_min, "freq": row.task_frequency,
-                 "hrs": row.scope_details.get("hrs", LEGACY_PRODUCTIVE_HOURS)}
-                for row in legacy_rows
-            ],
+        return scope.state if isinstance(scope.state, dict) else {}
+
+    legacy_rows = OpportunityAssessment.objects.filter(
+        migration_request_id=project.migration_request_id
+    ).only("volume_monthly", "task_time_per_unit_min", "task_frequency", "scope_details")
+    task_rows = []
+    for row in legacy_rows:
+        details = row.scope_details if isinstance(row.scope_details, dict) else {}
+        task_rows.append({
+            "vol": row.volume_monthly,
+            "tpu": row.task_time_per_unit_min,
+            "freq": row.task_frequency,
+            "hrs": details.get("hrs", LEGACY_PRODUCTIVE_HOURS),
+            "ctry": details.get("ctry") or "All",
+        })
+    return {"mode": "task", "task": task_rows}
+
+
+def _opportunity_assessment_country_fte(state, project):
+    if not isinstance(state, dict):
+        return []
+
+    area_mapping = get_intake_options()["areaCountryMapping"]
+    all_countries = list(dict.fromkeys(
+        country
+        for area in (project.areas or [])
+        for country in area_mapping.get(area, [])
+    )) or list(dict.fromkeys(project.countries or []))
+    all_country_set = {country.casefold() for country in all_countries}
+    totals = defaultdict(Decimal)
+    labels = {}
+    mode = state.get("mode")
+
+    def country_group(value):
+        if isinstance(value, (list, tuple)):
+            selected = [str(country).strip() for country in value if str(country).strip()]
+        else:
+            text = str(value or "").strip()
+            selected = [] if text.casefold() in {"", "all", "all countries"} else [
+                country.strip() for country in text.split(";") if country.strip()
+            ]
+        if not selected or (all_country_set and {country.casefold() for country in selected} == all_country_set):
+            return ("__all_countries__",), "All countries"
+        normalized = sorted(set(selected), key=str.casefold)
+        return tuple(country.casefold() for country in normalized), ", ".join(normalized)
+
+    def add_rows(rows, inherited_countries=None):
+        for row in rows:
+            if not isinstance(row, dict) or (mode == "cat" and row.get("mgsc") != "Yes"):
+                continue
+            fte = calculate_task_fte(row)
+            if fte is None:
+                continue
+            country_value = row.get("ctry") or inherited_countries or "All"
+            key, label = country_group(country_value)
+            totals[key] += fte
+            labels[key] = label
+
+    if mode == "task":
+        add_rows(state.get("task") or [])
+    elif mode == "cat":
+        groups = state.get("catGroups")
+        if isinstance(groups, list):
+            for group in groups:
+                if isinstance(group, dict):
+                    add_rows(group.get("rows") or [], group.get("countries"))
+        else:
+            add_rows(state.get("cat") or [])
+
+    return [
+        {
+            "country": labels[key],
+            "fte": format(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f"),
         }
-    return calculate_migratable_fte(state)
+        for key, total in sorted(totals.items(), key=lambda item: labels[item[0]].casefold())
+    ]
 
 
 def _opportunity_assessment_exception_summary(project):
@@ -288,17 +347,17 @@ def _serialize_statement(project, statement, email):
     exception_summary = _opportunity_assessment_exception_summary(project)
     lines = {line.job_level: line for line in (statement.lines.all() if statement else [])}
     gsc_options, country_options = _allocation_options(project)
-    opportunity_scope = OpportunityAssessmentScope.objects.filter(project=project).only("locked_at").first()
+    opportunity_scope = OpportunityAssessmentScope.objects.filter(project=project).only("locked_at", "state").first()
+    opportunity_assessment_state = _opportunity_assessment_state(project, opportunity_scope)
     items = []
     for job_level in JOB_LEVELS:
         line = lines.get(job_level)
         allocations = list(line.allocations.all()) if line else []
-        migratable_total, final_total = _allocation_totals(allocations)
+        migratable_total = _allocation_totals(allocations)
         items.append({
             "jobLevel": job_level,
-            "agreedFte": str(migratable_total),
+            "migratableFte": str(migratable_total),
             "notAgreedFte": str(line.not_agreed_fte) if line and line.not_agreed_fte is not None else None,
-            "finalFte": final_total,
             "lockedAt": line.locked_at.isoformat() if line and line.locked_at else None,
             "lockedBy": line.locked_by if line else "",
             "allocations": [
@@ -307,7 +366,6 @@ def _serialize_statement(project, statement, email):
                     "gsc": allocation.gsc,
                     "country": allocation.country,
                     "migratableFte": allocation.migratable_fte,
-                    "finalFte": allocation.final_fte,
                 }
                 for allocation in allocations
             ],
@@ -339,10 +397,10 @@ def _serialize_statement(project, statement, email):
         "revision": statement.revision if statement else 0,
         "assumptions": statement.assumptions if statement else "",
         "ambitionFte": str(statement.ambition_fte) if statement and statement.ambition_fte is not None else str(project.fte_number or "0"),
-        "opportunityAssessmentFte": str(_opportunity_assessment_fte(project)),
+        "opportunityAssessmentFte": str(calculate_migratable_fte(opportunity_assessment_state)),
+        "opportunityAssessmentCountryFte": _opportunity_assessment_country_fte(opportunity_assessment_state, project),
         "exceptionGroups": exception_summary["byException"],
         "exceptionL2L3Groups": exception_summary["byL2L3"],
-        "finalProjectFte": statement.final_project_fte if statement else None,
         "migratableFte": str(statement.migratable_fte) if statement and statement.migratable_fte is not None else None,
         "migratableFteConfirmed": statement.migratable_fte_confirmed if statement else False,
         "submittedAt": statement.submitted_at.isoformat() if statement and statement.submitted_at else None,
@@ -369,7 +427,6 @@ SCOPE_STATEMENT_DATABASE_COLUMNS = [
     {"key": "scope_status", "label": "Scope Status"},
     {"key": "revision", "label": "Revision"},
     {"key": "ambition_fte", "label": "Ambition FTE"},
-    {"key": "final_project_fte", "label": "Final Project FTE"},
     {"key": "migratable_fte", "label": "Migratable FTE (manual)"},
     {"key": "migratable_fte_confirmed", "label": "Migratable FTE Confirmed"},
     {"key": "submitted_at", "label": "Submitted At"},
@@ -381,13 +438,12 @@ SCOPE_STATEMENT_DATABASE_COLUMNS = [
             {
                 "key": f"{level.lower()}_{field}",
                 "label": f"{level} {label}",
-                "editable": field in {"agreed_fte", "not_agreed_fte", "final_fte"},
+                "editable": field in {"migratable_fte", "not_agreed_fte"},
             }
         for level in JOB_LEVELS
         for field, label in (
-            ("agreed_fte", "Migratable FTE (suggested/manual)"),
+            ("migratable_fte", "Migratable FTE"),
             ("not_agreed_fte", "Not Agreed FTE"),
-            ("final_fte", "Final FTE"),
             ("locked_at", "Locked At"),
             ("locked_by", "Locked By"),
         )
@@ -418,7 +474,6 @@ def list_scope_statement_database(_request):
             "scope_status": scope_status(statement, lines.values()),
             "revision": statement.revision,
             "ambition_fte": str(statement.ambition_fte) if statement.ambition_fte is not None else str(project.fte_number or "0"),
-            "final_project_fte": statement.final_project_fte,
             "migratable_fte": str(statement.migratable_fte) if statement.migratable_fte is not None else "",
             "migratable_fte_confirmed": statement.migratable_fte_confirmed,
             "submitted_at": statement.submitted_at.isoformat() if statement.submitted_at else "",
@@ -436,9 +491,8 @@ def list_scope_statement_database(_request):
             line = lines.get(job_level)
             evidence = list(line.evidence.all()) if line else []
             row.update({
-                f"{prefix}_agreed_fte": str(line.agreed_fte) if line and line.agreed_fte is not None else "",
+                f"{prefix}_migratable_fte": str(line.migratable_fte) if line and line.migratable_fte is not None else "",
                 f"{prefix}_not_agreed_fte": str(line.not_agreed_fte) if line and line.not_agreed_fte is not None else "",
-                f"{prefix}_final_fte": line.final_fte if line and line.final_fte is not None else "",
                 f"{prefix}_locked_at": line.locked_at.isoformat() if line and line.locked_at else "",
                 f"{prefix}_locked_by": line.locked_by if line else "",
                 f"{prefix}_evidence": json.dumps([
@@ -514,21 +568,15 @@ def save_scope_statement_database(request):
                         job_level=job_level,
                     )
                     values = {
-                        "agreed_fte": _number(
-                            item.get(f"{prefix}_agreed_fte", line.agreed_fte),
-                            f"{job_level} agreed FTE",
+                        "migratable_fte": _number(
+                            item.get(f"{prefix}_migratable_fte", line.migratable_fte),
+                            f"{job_level} Migratable FTE",
                             allow_none=True,
                         ),
                         "not_agreed_fte": _number(
                             item.get(f"{prefix}_not_agreed_fte", line.not_agreed_fte),
                             f"{job_level} exception FTE",
                             allow_none=True,
-                        ),
-                        "final_fte": _number(
-                            item.get(f"{prefix}_final_fte", line.final_fte),
-                            f"{job_level} final FTE",
-                            allow_none=True,
-                            whole=True,
                         ),
                     }
                     if line.locked_at and any(
@@ -726,7 +774,6 @@ def save_scope_statement(request, project_id):
 
         lines_payload = payload.get("lines")
         changed_lines = []
-        final_fte_changed = False
         allocation_updates = {}
         if isinstance(lines_payload, list):
             seen = set()
@@ -751,44 +798,30 @@ def save_scope_statement(request, project_id):
         elif lines_payload is not None:
             return reject("Lines must be a list.")
 
-        calculated_totals = {}
         recalculate_lines = lines_payload is not None or action == "lock"
         for line in all_lines:
             allocations = allocation_updates.get(line.pk)
             if allocations is None:
                 allocations = list(line.allocations.all())
-            migratable_total, final_total = _allocation_totals(allocations)
-            calculated_totals[line.pk] = (migratable_total, final_total)
+            migratable_total = _allocation_totals(allocations)
             if recalculate_lines:
-                previous_agreed_fte = line.agreed_fte
-                previous_final_fte = line.final_fte
-                line.agreed_fte = (
+                previous_migratable_fte = line.migratable_fte
+                line.migratable_fte = (
                     Decimal(migratable_total)
-                    if allocations or previous_agreed_fte is not None or action == "lock"
+                    if allocations or previous_migratable_fte is not None or action == "lock"
                     else None
                 )
-                line.final_fte = (
-                    final_total
-                    if allocations or previous_final_fte is not None or action == "lock"
-                    else None
-                )
-                final_fte_changed = final_fte_changed or final_total != int(previous_final_fte or 0)
-                if (
-                    lines_payload is not None
-                    or line.agreed_fte != previous_agreed_fte
-                    or line.final_fte != previous_final_fte
-                ):
+                if lines_payload is not None or line.migratable_fte != previous_migratable_fte:
                     changed_lines.append(line)
 
-        agreed_total = sum(Decimal(calculated_totals[line.pk][0]) for line in all_lines)
-        displayed_ambition = statement.ambition_fte
-        if displayed_ambition is None:
-            displayed_ambition = project.fte_number or 0
-        intake_ambition = Decimal(str(displayed_ambition))
-        if agreed_total > intake_ambition:
-            return reject("The Migratable FTE total cannot exceed Intake ambition.")
-        if final_fte_changed and not statement.migratable_fte_confirmed:
-            statement.migratable_fte = Decimal(sum(int(line.final_fte or 0) for line in all_lines))
+        manual_migratable_fte = next(
+            (entry["migratableFteManual"] for entry in reversed(statement.audit_log or [])
+             if isinstance(entry, dict) and "migratableFteManual" in entry),
+            False,
+        )
+        manual_migratable_fte = payload.get("migratableFteManual", manual_migratable_fte)
+        if lines_payload is not None and not statement.migratable_fte_confirmed and not manual_migratable_fte:
+            statement.migratable_fte = Decimal(sum(int(line.migratable_fte or 0) for line in all_lines))
 
         if action == "lock":
             if statement.migratable_fte is None or not statement.migratable_fte_confirmed:
@@ -796,14 +829,12 @@ def save_scope_statement(request, project_id):
             confirmed_migratable_fte = Decimal(str(statement.migratable_fte))
             if confirmed_migratable_fte != confirmed_migratable_fte.to_integral_value():
                 return reject("Migratable FTE must be a whole number before locking the page.")
-            total = sum(line.final_fte for line in all_lines)
             now = timezone.now()
             for line in all_lines:
                 line.locked_at = now
                 line.locked_by = email
             changed_lines = all_lines
             statement.ambition_fte = Decimal(str(project.fte_number or 0))
-            statement.final_project_fte = total
             statement.status = "submitted"
             statement.review_required = False
         else:

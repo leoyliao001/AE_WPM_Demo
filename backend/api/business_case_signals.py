@@ -15,8 +15,8 @@ def capture_source_change(sender, instance, raw=False, **kwargs):
         return
     fields = {
         MigrationIntakeSubmission: INTAKE_FIELDS,
-        ScopeStatement: ("assumptions", "status", "final_project_fte", "review_required", "migratable_fte", "migratable_fte_confirmed"),
-        ScopeStatementLine: ("final_fte", "locked_at"),
+        ScopeStatement: ("assumptions", "status", "review_required", "migratable_fte", "migratable_fte_confirmed"),
+        ScopeStatementLine: ("migratable_fte", "locked_at"),
         BusinessCaseCostRate: ("location", "job_level", "annual_cost", "currency", "usd_rate", "year", "version"),
     }[sender]
     previous = sender.objects.filter(pk=instance.pk).values(*fields).first() if instance.pk else None

@@ -56,6 +56,43 @@ class MigrationIntakeSubmission(models.Model):
         return f"{self.migration_request_id} — {self.project_name}"
 
 
+class MigrationIntakeOption(models.Model):
+    class Category(models.TextChoices):
+        MIGRATION_TYPE = "migration_type", "Migration Type"
+        PROGRAM = "program", "Program"
+        REGION = "region", "Region"
+        AREA = "area", "Area"
+        COUNTRY = "country", "Country"
+        DEFAULT_SITE = "default_site", "Default Location Strategy"
+        CUSTOM_SITE = "custom_site", "Custom Location Strategy"
+        FUNCTION = "function", "Function"
+        PRODUCT = "product", "Product"
+        LANGUAGE = "language", "Language"
+
+    category = models.CharField(max_length=32, choices=Category.choices)
+    value = models.CharField(max_length=255)
+    label = models.CharField(max_length=255)
+    parent_value = models.CharField(max_length=255, blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    revision = models.PositiveIntegerField(default=0)
+    updated_by = models.CharField(max_length=254, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "migration_intake_option"
+        ordering = ["category", "parent_value", "sort_order", "value"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "parent_value", "value"],
+                name="migration_intake_option_unique_parent_value",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_category_display()} — {self.label}"
+
+
 class MigrationIntakeAttachment(models.Model):
     """Attachments for Migration Project Intake Form."""
 
@@ -94,7 +131,6 @@ class ScopeStatement(models.Model):
     ambition_fte = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     migratable_fte = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     migratable_fte_confirmed = models.BooleanField(default=False)
-    final_project_fte = models.PositiveIntegerField(null=True, blank=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
     submitted_by = models.CharField(max_length=254, blank=True, default="")
     audit_log = models.JSONField(default=list)
@@ -382,9 +418,8 @@ class ScopeStatementLine(models.Model):
         max_length=3,
         choices=[("JL1", "JL1"), ("JL2", "JL2"), ("JL3", "JL3"), ("JL4", "JL4")],
     )
-    agreed_fte = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    migratable_fte = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     not_agreed_fte = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
-    final_fte = models.PositiveIntegerField(null=True, blank=True)
     locked_at = models.DateTimeField(null=True, blank=True)
     locked_by = models.CharField(max_length=254, blank=True, default="")
 
@@ -408,7 +443,6 @@ class ScopeStatementLineAllocation(models.Model):
     gsc = models.CharField(max_length=128)
     country = models.CharField(max_length=128)
     migratable_fte = models.PositiveIntegerField(default=0)
-    final_fte = models.PositiveIntegerField(default=0)
 
     class Meta:
         db_table = "scope_statement_line_allocation"

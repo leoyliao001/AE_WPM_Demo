@@ -31,23 +31,23 @@ def money(value):
 
 
 def source_data(project):
-    from api.services.scope_status import locked_final_fte
+    from api.services.scope_status import locked_migratable_fte
 
     statement = ScopeStatement.objects.filter(project=project).prefetch_related("lines").first()
     lines = list(statement.lines.all()) if statement else []
-    locked_final = locked_final_fte(statement, lines)
+    locked_migratable = locked_migratable_fte(statement, lines)
     scope = {
         "inScope": project.proposed_scope or "",
         "assumptions": statement.assumptions if statement else "",
         "status": statement.status if statement else "missing",
         "reviewRequired": statement.review_required if statement else False,
         "revision": statement.revision if statement else 0,
-        "finalProjectFte": (locked_final if statement and locked_final is not None
-                            and (statement.status != "submitted" or statement.final_project_fte is None)
-                            else statement.final_project_fte if statement else None),
+        "migratableFte": locked_migratable,
+        "migratableFteConfirmed": bool(statement and statement.migratable_fte_confirmed),
         "auditLog": statement.audit_log if statement else [],
         "lines": [
-            {"jobLevel": line.job_level, "finalFte": line.final_fte,
+            {"jobLevel": line.job_level,
+             "migratableFte": int(line.migratable_fte) if line.migratable_fte is not None else None,
              "lockedAt": line.locked_at.isoformat() if line.locked_at else None}
             for line in lines
         ],
@@ -63,10 +63,10 @@ def source_data(project):
 def scope_ready(scope):
     return bool(
         not scope.get("reviewRequired")
-        and scope["finalProjectFte"] is not None
+        and scope["migratableFte"] is not None
+        and scope.get("migratableFteConfirmed")
         and {line["jobLevel"] for line in scope["lines"]} == set(LEVELS)
-        and all(line["lockedAt"] and line["finalFte"] is not None for line in scope["lines"])
-        and sum(line["finalFte"] for line in scope["lines"]) == scope["finalProjectFte"]
+        and all(line["lockedAt"] and line["migratableFte"] is not None for line in scope["lines"])
     )
 
 
@@ -89,7 +89,7 @@ def _calculate_financials(intake, scope, inputs):
             "Review the updated information and lock Scope again before submitting the Business Case."
         )
     elif not scope_ready(scope):
-        errors.append("Lock Scope with all four job levels complete and a matching final FTE total.")
+        errors.append("Lock Scope with a confirmed Migratable FTE and all four job levels complete.")
     try:
         year = date.fromisoformat(intake["target_start_date"]).year
         end = date.fromisoformat(intake["target_end_date"])
@@ -104,7 +104,7 @@ def _calculate_financials(intake, scope, inputs):
     future = Decimal(0)
     if len(countries) == len(sites) == 1 and year and scope_ready(scope):
         for line in scope["lines"]:
-            fte = line["finalFte"]
+            fte = line["migratableFte"]
             if not fte:
                 continue
             pair = []
@@ -162,13 +162,13 @@ def _calculate_financials(intake, scope, inputs):
 # Revision, audit log and line lock *timestamps* are bookkeeping. Lock *state* (status / locked) is kept so
 # a Scope that is open for editing shows the case as needing review, but re-completing it with unchanged
 # values makes the case current again (the signal never makes a lock-only change sticky).
-SCOPE_FINGERPRINT_KEYS = ("inScope", "assumptions", "status", "reviewRequired", "finalProjectFte", "migratableFte", "migratableFteConfirmed")
+SCOPE_FINGERPRINT_KEYS = ("inScope", "assumptions", "status", "reviewRequired", "migratableFte", "migratableFteConfirmed")
 
 
 def material_scope(scope):
     result = {key: scope[key] for key in SCOPE_FINGERPRINT_KEYS if key in scope}
     result["lines"] = sorted(
-        ({"jobLevel": line["jobLevel"], "finalFte": line["finalFte"], "locked": bool(line["lockedAt"])}
+        ({"jobLevel": line["jobLevel"], "migratableFte": line["migratableFte"], "locked": bool(line["lockedAt"])}
          for line in scope.get("lines") or []),
         key=lambda line: line["jobLevel"],
     )

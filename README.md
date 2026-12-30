@@ -19,18 +19,19 @@ Do not duplicate the Back button in content headers or report heroes.
 
 ## Updating the Dev Record
 
-Use the **Dev Record** worksheet in
-[WPM_Pulse_Development_Plan 2.0.xlsx](https://teamsite.maerskgroup.com/:x:/r/teams/WPMPulse/_layouts/15/Doc.aspx?sourcedoc=%7BE1598BC7-32CA-4B3D-9E4D-F7101AA3DF2B%7D&file=WPM_Pulse_Development_Plan%202.0.xlsx&action=default&mobileredirect=true&wdwpf=doclib-t).
-The workbook is shared; use the existing shared browser tab when available.
+Update the **Dev Record** worksheet in the repository workbook
+[Dev record.xlsx](<./Dev record.xlsx>) at
+`E:\AE_WPM_Demo\Dev record.xlsx`. Do not update the former shared Teamsite
+workbook.
 
 1. Review the requested changes against the conversation and implementation.
    Record the actual request date and distinguish completed code, testing and
    deployment. Do not describe a proposed or unverified change as completed.
-2. Open **Dev Record** in Excel for the web and inspect the existing entries.
+2. Open the local workbook in Excel and inspect the **Dev Record** worksheet.
    Find the first completely empty row after the last record, checking columns
-   A through D. Do not overwrite, delete or reorder existing entries. If the
-   append position or another person's concurrent edits are unclear, stop and
-   confirm before writing.
+   A through D. This is an append-only log: do not overwrite, delete, reorder
+   or revise existing entries. If the append position or a concurrent edit is
+   unclear, stop and confirm before writing.
 3. Append one row per page or coherent change, in date order when possible:
 
    | Column | Header | Entry |
@@ -48,8 +49,9 @@ The workbook is shared; use the existing shared browser tab when available.
    > Wrap Text**, then use **Format > Auto Fit Row Height**. Preserve the
    existing columns and formatting elsewhere.
 5. Re-read the new cells and dates, confirm no existing entries were changed,
-   and wait for Excel's **Saved** indicator. If saving fails or edit access is
-   unavailable, report the limitation rather than claiming the update succeeded.
+   save the workbook, and verify the save completed. If the workbook is locked
+   or saving fails, report the limitation rather than claiming the update
+   succeeded.
 
 ---
 
@@ -476,9 +478,22 @@ Backend URL: **http://127.0.0.1:8001**
 ### Migration Intake Program
 
 The optional **Program** field sits beside **Project name** and is shown in the
-submission preview. Leaving it blank saves the Project name as the Program.
-Migration `0097_intake_program` also fills missing Program values on existing
-submissions without overwriting populated values.
+submission preview. It is selected from the active Program catalogue. Leaving
+it blank saves the Project name as the Program. Migration `0097_intake_program`
+also fills missing Program values on existing submissions without overwriting
+populated values.
+
+### Migration Intake option catalogue
+
+Migration `0112_migration_intake_options` creates the database-backed option
+catalogue and seeds it from the existing Intake JSON files, language list, and
+distinct Program values already stored on platform projects. Apply it before
+deploying the dynamic option APIs and frontend. Super Admins maintain the
+catalogue from **Project Attributes > Migration Intake Options**. Parent-child
+relationships are enforced for Region → Area → Country / default Location
+Strategy and Function → Product. Deactivation is soft, preserving historical
+project values; active parents with active children cannot be deactivated.
+New Intake forms and related option consumers load active choices from the API.
 
 ### Migration Intake submit email notification (SendGrid)
 
@@ -604,9 +619,10 @@ Frontend URL: **http://localhost:3002** — open this in your browser.
   accent rules. Semantic status colours retain their meaning.
   Intake editing uses controlled single-select and searchable MDS multi-select
   fields with the same region/area/country, function/product and destination
-  mappings as Migration Intake. The canonical catalogue is
-  `backend/api/data/intake_options.json`, consumed by both frontend mappings and
-  Business Case server validation. Parent changes retain dependent values for
+  mappings as Migration Intake. The canonical catalogue is the active data in
+  `migration_intake_option`, initially seeded from
+  `backend/api/data/intake_options.json` and managed by Super Admins. Parent
+  changes retain dependent values for
   explicit review rather than silently deleting them. Unchanged legacy values
   remain saveable; changed selections must match the current catalogue and parents.
   Date order is validated server-side; migration type codes and area/country
@@ -939,7 +955,7 @@ The global `mc-top-bar` header links to the main pages. All local frontend route
 | **Project Attributes** | http://localhost:3002/project-attributes | Hub for the admin tables below; requires access to at least one table |
 | **User Name List** | http://localhost:3002/user-name-list | Select **Add** beside Search to enter a new name and email without searching first. Select **Save** to persist the record. |
 
-Admin tables (each requires the matching Access Control permission): `/fpo-mapping`, `/product-ownership`, `/gsc-site-mapping`, `/service-catalogue`, `/working-hours`, `/migration-intake-submissions`, `/approval-workflow`, `/input-for-approval`, `/project-gantt-attributes`, `/bpm-rofo`, `/bpm-actual`, `/attributes-access-control`, `/scope-statements-database`, `/stakeholder-registrations-database`, `/project-charters-database`, `/business-cases-database`, `/cost-rates-database`, `/user-name-list`, `/migration-team`, `/lessons-learnt-database`, `/bau-controls-database`, `/baseline-kpis-database`.
+Admin tables (each requires the matching Access Control permission): `/fpo-mapping`, `/product-ownership`, `/gsc-site-mapping`, `/service-catalogue`, `/working-hours`, `/migration-intake-submissions`, `/migration-intake-options` (Super Admin only), `/approval-workflow`, `/input-for-approval`, `/project-gantt-attributes`, `/bpm-rofo`, `/bpm-actual`, `/attributes-access-control`, `/scope-statements-database`, `/stakeholder-registrations-database`, `/project-charters-database`, `/business-cases-database`, `/cost-rates-database`, `/user-name-list`, `/migration-team`, `/lessons-learnt-database`, `/bau-controls-database`, `/baseline-kpis-database`.
 
 Migration [0096](./backend/api/migrations/0096_remove_executive_summary_note.py) drops the old Executive Summary notes table and its data when applied. Export any notes that need to be retained before running it on a shared database.
 
