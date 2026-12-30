@@ -17,8 +17,16 @@ export function buildBowlerDemo(year, now = new Date()) {
     hypercareActual: upTo(series(hypercareActual), lastActual),
     areaPidDeletion: series(areaPidDeletion),
   })
+  const countriesByArea = {
+    EME: ['Denmark', 'Norway'],
+    GCA: ['Singapore'],
+    Mekong: ['Vietnam'],
+    CAA: ['United States'],
+    CSE: ['Italy'],
+  }
   const project = (id, name, product, region, area, cohorts) => ({
-    id, name, requestId: `DEMO_${year}_${String(id).slice(-3)}`, product, region, area, cohorts,
+    id, name, requestId: `DEMO_${year}_${String(id).slice(-3)}`, product, region, area,
+    countries: countriesByArea[area] || [], cohorts,
   })
   return {
     projects: [

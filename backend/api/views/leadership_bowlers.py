@@ -71,6 +71,7 @@ def _project_report(project, rows, year):
         "product": _dimension(project.products, "Multiple products", "No product"),
         "region": project.region or "No region",
         "area": _dimension(project.areas, "Multiple areas", "No area"),
+        "countries": project.countries or [],
         "cohorts": sorted(cohorts.values(), key=lambda item: (item["cohort"] is None, (item["cohort"] or "").casefold())),
     }
 
@@ -87,7 +88,7 @@ def leadership_bowlers(request):
     year = int(raw_year)
 
     projects = MigrationIntakeSubmission.objects.select_related("resources", "gantt_plan", "baseline_kpis").only(
-        "project_name", "migration_request_id", "products", "region", "areas", "created_at",
+        "project_name", "migration_request_id", "products", "region", "areas", "countries", "created_at",
         "resources__rows", "resources__use_custom_cohorts", "gantt_plan__milestones", "gantt_plan__tasks",
         "baseline_kpis__state",
     )

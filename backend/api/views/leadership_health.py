@@ -13,7 +13,7 @@ from api.views.stakeholder_registration import _migration_team_people
 
 ROLE_CODES = {
     "gpl": "gpl",
-    "gscLead": "gsc_leaders",
+    "gscHead1": "gsc_head_1",
     "wpmFocal": "wpm_focals",
     "manager": "migration_manager",
 }
@@ -59,6 +59,7 @@ def _project_payload(project, team_options, today):
         "products": project.products or [],
         "region": project.region,
         "areas": project.areas or [],
+        "countries": project.countries or [],
         "fte": _parse_fte(project.fte_number),
         **lifecycle,
         "health": COMPLETED if lifecycle["lifecycleCompleted"] else current["health"] if current else NOT_PLANNED,

@@ -41,12 +41,12 @@
 
   <div v-show="!showAll" class="leadership-panel leadership-filters health-filters">
     <div v-for="[key, label] in fields" :key="key" class="health-filter">
-      <mc-select :key="options[key].map(option => option.value).join('|')" :label="label" fit="small" width="full-width"
-                 :listsearch="options[key].length > 8" optionsheight="320px" :value.prop="filters[key] || ALL"
-                 @optionselected="setFilter(key, $event.detail?.value ?? $event.currentTarget.value)">
-        <mc-option :value="ALL">{{ key === 'region' ? 'All regions' : key === 'area' ? allAreasLabel : 'All' }}</mc-option>
+      <mc-multi-select :key="options[key].map(option => option.value).join('|')" :label="label" fit="small" width="full-width"
+                       :listsearch="options[key].length > 8" :listsearchplaceholder="`Search ${label.toLowerCase()}`"
+                       optionsheight="320px" :value.prop="filters[key]" :placeholder="filterPlaceholder(key)"
+                       @optionselected="setFilter(key, $event)">
         <mc-option v-for="option in options[key]" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
-      </mc-select>
+      </mc-multi-select>
     </div>
     <mc-button class="health-reset" appearance="neutral" variant="outlined" fit="small" label="Reset filters" @click="reset"></mc-button>
   </div>
@@ -161,7 +161,7 @@
       <button v-if="!showAll" type="button" class="health-overview__viewall" @click="toggleShowAll(true)">View all projects →</button>
     </section>
 
-    <section v-if="showAll" class="health-overview health-all__interventions" aria-labelledby="health-interventions-title">
+    <section class="health-overview health-all__interventions" aria-labelledby="health-interventions-title">
       <div class="health-overview__heading">
         <h3 id="health-interventions-title" class="health-overview__title">INTERVENTION PRIORITY</h3>
       </div>
@@ -250,24 +250,22 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-icon'
+import '@maersk-global/mds-components-core/mc-multi-select'
 import '@maersk-global/mds-components-core/mc-option'
-import '@maersk-global/mds-components-core/mc-select'
 import { functions, getProductsForFunction } from '../../data/functionProductMapping.js'
 import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
 import { buildHealthTimeline, projectTimelineRange } from '../../utils/healthTimeline.js'
 
 const props = defineProps({ active: Boolean })
 const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get('healthDemo') === '1'
-// mc-select cannot represent an empty-string selection, so "All" uses a sentinel value.
-const ALL = '__all__'
-const roleFields = [['gpl', 'GPL'], ['gscLead', 'GSC Lead'], ['wpmFocal', 'WPM Focal'], ['manager', 'Migration Manager']]
-const fields = [['program', 'Program'], ['product', 'Product'], ['region', 'Region'], ['area', 'Area'], ...roleFields]
-const defaults = Object.fromEntries(fields.map(([key]) => [key, '']))
+const roleFields = [['gpl', 'GPL'], ['gscHead1', 'GSC Head-1'], ['wpmFocal', 'WPM Focal'], ['manager', 'Migration Manager']]
+const fields = [['program', 'Program'], ['product', 'Product'], ['region', 'Region'], ['area', 'Area'], ['country', 'Country'], ...roleFields]
+const emptyFilters = () => Object.fromEntries(fields.map(([key]) => [key, []]))
 const sortedUnique = values => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b))
 const asOptions = values => values.map(value => ({ value, label: value }))
 const products = sortedUnique(functions.flatMap(getProductsForFunction))
 const allAreas = sortedUnique(regions.flatMap(getAreasForRegion))
-const filters = reactive({ ...defaults })
+const filters = reactive(emptyFilters())
 const projects = ref([])
 const loading = ref(true)
 const loadError = ref('')
@@ -281,8 +279,15 @@ const issuesOnly = ref(false)
 const sidebarEl = ref(null)
 const healthHelpDialog = ref(null)
 const rulesTrigger = ref(null)
-const areas = computed(() => filters.region ? getAreasForRegion(filters.region) : allAreas)
-const allAreasLabel = computed(() => filters.region ? `All areas in ${filters.region}` : 'All areas')
+const areas = computed(() => filters.region.length
+  ? sortedUnique(filters.region.flatMap(region => getAreasForRegion(region)))
+  : allAreas)
+const countries = computed(() => sortedUnique(projects.value
+  .filter(project => (!filters.program.length || filters.program.includes(project.program)) &&
+    (!filters.product.length || project.products.some(product => filters.product.includes(product))) &&
+    (!filters.region.length || filters.region.includes(project.region)) &&
+    (!filters.area.length || project.areas.some(area => filters.area.includes(area))))
+  .flatMap(project => project.countries || [])))
 
 function roleOptions(key) {
   const people = new Map(projects.value.flatMap(project => project[key].map(person => [person.email, person.name])))
@@ -301,15 +306,17 @@ const options = computed(() => ({
   product: asOptions(products),
   region: asOptions(regions),
   area: asOptions(areas.value),
+  country: asOptions(countries.value),
   ...Object.fromEntries(roleFields.map(([key]) => [key, roleOptions(key)])),
 }))
 
 const filtered = computed(() => projects.value.filter(project =>
-  (!filters.program || filters.program === project.program) &&
-  (!filters.product || project.products.includes(filters.product)) &&
-  (!filters.region || filters.region === project.region) &&
-  (!filters.area || project.areas.includes(filters.area)) &&
-  roleFields.every(([key]) => !filters[key] || project[key].some(person => person.email === filters[key]))
+  (!filters.program.length || filters.program.includes(project.program)) &&
+  (!filters.product.length || project.products.some(product => filters.product.includes(product))) &&
+  (!filters.region.length || filters.region.includes(project.region)) &&
+  (!filters.area.length || project.areas.some(area => filters.area.includes(area))) &&
+  (!filters.country.length || (project.countries || []).some(country => filters.country.includes(country))) &&
+  roleFields.every(([key]) => !filters[key].length || project[key].some(person => filters[key].includes(person.email)))
 ))
 const totalFte = computed(() => filtered.value.reduce((sum, project) => sum + project.fte, 0))
 const lifecycleStages = [
@@ -359,7 +366,7 @@ const timelineRows = computed(() => sortedProjects.value.map(project => {
   const range = timelineRanges.value.get(project.id)
   return { project, range, band: buildHealthTimeline(range, timelineYear.value) }
 }))
-const interventionGroups = computed(() => [['delayed', 'DELAYED PROJECTS'], ['at_risk', 'AT RISK PROJECTS']]
+const interventionGroups = computed(() => [['delayed', 'SCHEDULE FOLLOW-UP'], ['at_risk', 'ENHANCED MONITORING']]
   .map(([key, title]) => ({ key, title, projects: sortedProjects.value.filter(project => project.health === key) })))
 
 function toggleShowAll(value) {
@@ -456,7 +463,8 @@ watch([() => props.active, retry], async ([active], _, onCleanup) => {
     if (!timelineYears.value.includes(timelineYear.value)) timelineYear.value = currentYear
     if (Number.isFinite(data.atRiskDays)) atRiskDays.value = data.atRiskDays
     for (const [key] of fields) {
-      if (filters[key] && !options.value[key].some(option => option.value === filters[key])) filters[key] = ''
+      const available = new Set(options.value[key].map(option => option.value))
+      filters[key] = filters[key].filter(value => available.has(value))
     }
   } catch (error) {
     if (!controller.signal.aborted) loadError.value = error.response?.data?.error || 'Unable to load project data.'
@@ -465,14 +473,29 @@ watch([() => props.active, retry], async ([active], _, onCleanup) => {
   }
 }, { immediate: true })
 
-function setFilter(key, value) {
-  value = value === ALL ? '' : value || ''
-  if (filters[key] === value) return
-  filters[key] = value
-  if (key === 'region' && !areas.value.includes(filters.area)) filters.area = ''
+function setFilter(key, event) {
+  const selected = Array.isArray(event?.detail)
+    ? event.detail
+    : Array.isArray(event?.detail?.value)
+      ? event.detail.value
+      : []
+  const available = new Set(options.value[key].map(option => option.value))
+  filters[key] = [...new Set(selected
+    .map(option => typeof option === 'string' ? option : option?.value)
+    .filter(value => typeof value === 'string' && available.has(value)))]
+  if (key === 'region') filters.area = filters.area.filter(area => areas.value.includes(area))
+  if (key !== 'country') filters.country = filters.country.filter(country => countries.value.includes(country))
+}
+
+function filterPlaceholder(key) {
+  if (filters[key].length) return `${filters[key].length} selected`
+  if (key === 'region') return 'All regions'
+  if (key === 'area') return filters.region.length ? 'All areas in selected regions' : 'All areas'
+  if (key === 'country') return 'All countries'
+  return 'All'
 }
 
 function reset() {
-  Object.assign(filters, defaults)
+  Object.assign(filters, emptyFilters())
 }
 </script>

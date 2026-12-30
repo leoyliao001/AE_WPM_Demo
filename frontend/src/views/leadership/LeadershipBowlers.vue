@@ -10,24 +10,27 @@
   <p v-if="demoMode" class="demo-notice">Demo data only · These projects are not saved.</p>
 
   <div class="leadership-panel leadership-filters">
-    <label>Product<select v-model="filters.product">
-      <option value="">All products</option><option v-for="product in products" :key="product">{{ product }}</option>
-    </select></label>
-    <label>Region<select :value="filters.region" @change="setRegion($event.target.value)">
-      <option value="">All regions</option><option v-for="region in regions" :key="region">{{ region }}</option>
-    </select></label>
-    <label>Area<select :value="filters.area" @change="setArea($event.target.value)">
-      <option value="">All areas</option><option v-for="area in areas" :key="area">{{ area }}</option>
-    </select></label>
-    <label>Year<select v-model.number="filters.year">
-      <option v-for="year in years" :key="year" :value="year">{{ year }}</option>
-    </select></label>
-    <label>RAG status<select v-model="filters.rag">
-      <option value="">All statuses</option><option>On Track</option><option>Delayed</option>
-    </select></label>
-    <label>Reporting month<select v-model.number="filters.month">
-      <option v-for="(month, index) in months" :key="month" :value="index">{{ month }}</option>
-    </select></label>
+    <mc-multi-select label="Product" :value.prop="filters.product" :listsearch="products.length > 8" listsearchplaceholder="Search products" fit="small" width="full-width" optionsheight="320px" placeholder="All products" @optionselected="setMultiFilter('product', $event)">
+      <mc-option v-for="product in products" :key="product" :value="product">{{ product }}</mc-option>
+    </mc-multi-select>
+    <mc-multi-select label="Region" :value.prop="filters.region" :listsearch="regions.length > 8" listsearchplaceholder="Search regions" fit="small" width="full-width" optionsheight="320px" placeholder="All regions" @optionselected="setMultiFilter('region', $event)">
+      <mc-option v-for="region in regions" :key="region" :value="region">{{ region }}</mc-option>
+    </mc-multi-select>
+    <mc-multi-select label="Area" :value.prop="filters.area" :listsearch="areas.length > 8" listsearchplaceholder="Search areas" fit="small" width="full-width" optionsheight="320px" placeholder="All areas" @optionselected="setMultiFilter('area', $event)">
+      <mc-option v-for="area in areas" :key="area" :value="area">{{ area }}</mc-option>
+    </mc-multi-select>
+    <mc-multi-select label="Country" :value.prop="filters.country" :listsearch="countries.length > 8" listsearchplaceholder="Search countries" fit="small" width="full-width" optionsheight="320px" placeholder="All countries" @optionselected="setMultiFilter('country', $event)">
+      <mc-option v-for="country in countries" :key="country" :value="country">{{ country }}</mc-option>
+    </mc-multi-select>
+    <mc-select label="Year" :value.prop="String(filters.year)" :listsearch="years.length > 8" fit="small" width="full-width" optionsheight="320px" @optionselected="filters.year = Number($event.detail?.value ?? $event.currentTarget.value)">
+      <mc-option v-for="year in years" :key="year" :value="String(year)">{{ year }}</mc-option>
+    </mc-select>
+    <mc-multi-select label="RAG status" :value.prop="filters.rag" :listsearch="ragOptions.length > 8" fit="small" width="full-width" optionsheight="320px" placeholder="All statuses" @optionselected="setMultiFilter('rag', $event)">
+      <mc-option v-for="status in ragOptions" :key="status" :value="status">{{ status }}</mc-option>
+    </mc-multi-select>
+    <mc-select label="Reporting month" :value.prop="String(filters.month)" :listsearch="months.length > 8" listsearchplaceholder="Search months" fit="small" width="full-width" optionsheight="320px" @optionselected="filters.month = Number($event.detail?.value ?? $event.currentTarget.value)">
+      <mc-option v-for="(month, index) in months" :key="month" :value="String(index)">{{ month }}</mc-option>
+    </mc-select>
   </div>
 
   <div class="leadership-panel bowler-panel">
@@ -88,13 +91,13 @@
         <dd>Each Resources Execution position counts as 1 FTE in its Planned DOJ month and independently as 1 FTE in its Actual DOJ month. Planned DOJ comes from the saved Gantt Planned End for HR/TAA mobilization for that cohort. Actual DOJ comes from the Execution row. A missing or invalid date does not count for that metric.</dd>
         <dt>HyperCare Exit</dt>
         <dd>All Execution positions in a cohort count in the saved Planned End month of Gantt › Monitor &amp; Control › Baseline &amp; KPIs › Hypercare performance closed. They count independently in the Actual month, when the last KPI closes after setup submission. Missing dates do not count.</dd>
-        <dt>Area PID Deletion</dt>
-        <dd>Each saved Resources Area row counts as 1 FTE in its Release Date month only if the date is valid and both Area PID and Area APMM ID are filled. Region, Area and Country are not required.</dd>
+        <dt>Area PID Release</dt>
+        <dd>Planned counts each saved Resources Area row as 1 FTE in its Release Date month only if the date is valid and both Area PID and Area APMM ID are filled. Actual currently displays 0; its calculation has not been implemented yet.</dd>
       </dl>
       <h4>Reporting month, totals and RAG</h4>
       <dl>
         <dt>Reporting month</dt>
-        <dd>Highlights the selected month. Later monthly Actual values are hidden, but Planned and Deletion remain visible. YTD sums January through the reporting month. Full Year sums all 12 months, including later saved Actuals.</dd>
+        <dd>Highlights the selected month. Later Onboarding and HyperCare Exit Actual values are hidden, but Planned values remain visible. YTD sums January through the reporting month. Full Year sums all 12 months, including later saved Actuals.</dd>
         <dt>Monthly cell colours</dt>
         <dd>For Onboarding and HyperCare Exit Actual cells with a nonzero plan through the reporting month: green (On Track) means Actual is at least Planned; red (Delayed) means Actual is below Planned. Months without a plan and later months have no RAG colour.</dd>
         <dt>RAG status filter</dt>
@@ -109,24 +112,29 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import axios from 'axios'
+import '@maersk-global/mds-components-core/mc-multi-select'
+import '@maersk-global/mds-components-core/mc-option'
+import '@maersk-global/mds-components-core/mc-select'
 import { getProductsForFunction, functions } from '../../data/functionProductMapping.js'
 import { getAreasForRegion, regions } from '../../data/regionAreaMapping.js'
 import { months } from '../../data/leadershipDashboardDemo.js'
 
 const props = defineProps({ active: Boolean })
 const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get('bowlerDemo') === '1'
+const ragOptions = ['On Track', 'Delayed']
 const dimensions = ['product', 'region', 'area']
 const bowlerMetrics = [
   { kpi: 'Onboarding', label: 'Planned', key: 'planned' },
   { kpi: 'Onboarding', label: 'Actual', key: 'actual', planKey: 'planned' },
   { kpi: 'HyperCare Exit', label: 'Planned', key: 'hypercarePlanned' },
   { kpi: 'HyperCare Exit', label: 'Actual', key: 'hypercareActual', planKey: 'hypercarePlanned' },
-  { kpi: 'Area PID', label: 'Deletion', key: 'areaPidDeletion' }
+  { kpi: 'Area PID Release', label: 'Planned', key: 'areaPidDeletion' },
+  { kpi: 'Area PID Release', label: 'Actual', key: 'areaPidActual' }
 ]
 const today = new Date()
 const currentYear = today.getFullYear()
 const years = [currentYear, currentYear - 1]
-const defaults = { product: '', region: '', area: '', rag: '', year: currentYear, month: today.getMonth() }
+const defaults = { product: [], region: [], area: [], country: [], rag: [], year: currentYear, month: today.getMonth() }
 const filters = reactive({ ...defaults })
 const expanded = reactive(new Set())
 const projects = ref([])
@@ -137,9 +145,28 @@ const rulesDialog = ref(null)
 const rulesTrigger = ref(null)
 const products = [...new Set(functions.flatMap(getProductsForFunction))].sort((a, b) => a.localeCompare(b))
 const allAreas = [...new Set(regions.flatMap(getAreasForRegion))].sort((a, b) => a.localeCompare(b))
-const areas = computed(() => filters.region ? getAreasForRegion(filters.region) : allAreas)
+const areas = computed(() => filters.region.length
+  ? [...new Set(filters.region.flatMap(getAreasForRegion))].sort((a, b) => a.localeCompare(b))
+  : allAreas)
+const countries = computed(() => [...new Set(projects.value
+  .filter(project => (!filters.product.length || filters.product.includes(project.product)) &&
+    (!filters.region.length || filters.region.includes(project.region)) &&
+    (!filters.area.length || filters.area.includes(project.area)))
+  .flatMap(project => project.countries || []).filter(Boolean))].sort((a, b) => a.localeCompare(b)))
 const total = (values, through) => values.slice(0, through + 1).reduce((sum, value) => sum + value, 0)
-const matchesDimensions = project => dimensions.every(field => !filters[field] || filters[field] === project[field])
+const matchesDimensions = project =>
+  (!filters.product.length || filters.product.includes(project.product)) &&
+  (!filters.region.length || filters.region.includes(project.region)) &&
+  (!filters.area.length || filters.area.includes(project.area)) &&
+  (!filters.country.length || project.countries?.some(country => filters.country.includes(country)))
+
+watch([() => filters.region, countries], () => {
+  const validAreas = filters.area.filter(area => areas.value.includes(area))
+  if (validAreas.length !== filters.area.length) filters.area = validAreas
+
+  const validCountries = filters.country.filter(country => countries.value.includes(country))
+  if (validCountries.length !== filters.country.length) filters.country = validCountries
+})
 
 watch([() => filters.year, () => props.active, retry], async ([year, active], _, onCleanup) => {
   if (!active) return
@@ -160,21 +187,20 @@ watch([() => filters.year, () => props.active, retry], async ([year, active], _,
   }
 }, { immediate: true })
 
-function setRegion(region) {
-  filters.region = region
-  if (!region || !areas.value.includes(filters.area)) filters.area = ''
-}
-
-function setArea(area) {
-  filters.area = area
-  if (area && !filters.region) {
-    const matches = regions.filter(region => getAreasForRegion(region).includes(area))
-    if (matches.length === 1) filters.region = matches[0]
-  }
+function setMultiFilter(key, event) {
+  const selected = Array.isArray(event?.detail)
+    ? event.detail
+    : Array.isArray(event?.detail?.value)
+      ? event.detail.value
+      : []
+  const allowed = new Set({ product: products, region: regions, area: areas.value, country: countries.value, rag: ragOptions }[key])
+  filters[key] = [...new Set(selected
+    .map(option => typeof option === 'string' ? option : option?.value)
+    .filter(value => typeof value === 'string' && allowed.has(value)))]
 }
 
 function reset() {
-  Object.assign(filters, defaults)
+  Object.assign(filters, { product: [], region: [], area: [], country: [], rag: [], year: currentYear, month: today.getMonth() })
   expanded.clear()
 }
 
@@ -190,10 +216,10 @@ function cellStatus(node, row, month) {
 }
 
 function matchesRag({ planned, actual }) {
-  if (!filters.rag) return true
+  if (!filters.rag.length || filters.rag.length === ragOptions.length) return true
   const target = total(planned, filters.month)
   if (!target) return false
-  return filters.rag === (total(actual, filters.month) < target ? 'Delayed' : 'On Track')
+  return filters.rag.includes(total(actual, filters.month) < target ? 'Delayed' : 'On Track')
 }
 
 const zeros = () => months.map(() => 0)
@@ -203,7 +229,7 @@ const tree = computed(() => {
   for (const project of projects.value) {
     if (!matchesDimensions(project)) continue
     const cohorts = project.cohorts.filter(matchesRag)
-    if (filters.rag && !cohorts.length) continue
+    if (filters.rag.length > 0 && filters.rag.length < ragOptions.length && !cohorts.length) continue
     const path = [...dimensions.map(field => [project[field], project[field]]), [project.id, project.name]]
     for (const cohort of cohorts.length ? cohorts : [{}]) {
       const levels = cohort.cohort === undefined ? path : [...path, [cohort.cohort, cohort.cohort ?? 'Unassigned cohort']]

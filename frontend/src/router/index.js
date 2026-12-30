@@ -38,6 +38,7 @@ import ProjectResources from '../views/ProjectResources.vue'
 import BaselineKpis from '../views/BaselineKpis.vue'
 import AccessEnablement from '../views/AccessEnablement.vue'
 import BusinessImpactAnalysis from '../views/BusinessImpactAnalysis.vue'
+import SafetyResilienceOverview from '../views/SafetyResilienceOverview.vue'
 import MigrationSuccessPartnersHub from '../views/MigrationSuccessPartnersHub.vue'
 import LearningCapabilityReadiness from '../views/LearningCapabilityReadiness.vue'
 import LearningCapabilityProject from '../views/LearningCapabilityProject.vue'
@@ -80,6 +81,7 @@ const ATTRIBUTE_ROUTE_KEYS = {
 
 const routes = [
   { path: '/migration-success-partners', name: 'MigrationSuccessPartnersHub', component: MigrationSuccessPartnersHub },
+  { path: '/migration-success-partners/safety-resilience', name: 'SafetyResilienceOverview', component: SafetyResilienceOverview },
   { path: '/migration-success-partners/learning-development', name: 'LearningCapabilityReadiness', component: LearningCapabilityReadiness },
   { path: '/migration-success-partners/learning-development/:id', name: 'LearningCapabilityProject', component: LearningCapabilityProject },
   { path: '/migration-success-partners/talent-acquisition', name: 'TaaPartnerView', component: TaaPartnerView },

@@ -28,7 +28,9 @@ export function buildHealthDemo(now = new Date()) {
     const execute = stage('execute', executeItems)
     return {
       id, project: name, program: 'Health Demo', products: ['General Ocean'], region: 'APA',
-      areas: ['GCA'], fte: 12, gpl: [], gscLead: [], wpmFocal: [], manager: [],
+      areas: ['GCA'],
+      countries: id === 'demo-delayed' ? ['Vietnam'] : id === 'demo-risk' ? ['Singapore'] : ['United States'],
+      fte: 12, gpl: [], gscHead1: [], wpmFocal: [], manager: [],
       lifecycleStage: 'execute', lifecycleCompleted: false, health: execute.health,
       stages: [
         stage('initiate', [item('charter', 'Project Charter', 'charter-finalized', 'Charter finalized', '', -75, -60, -62)]),

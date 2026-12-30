@@ -35,6 +35,7 @@ class LeadershipHealthTests(TestCase):
             products=["Ocean", "Air"],
             region="APA",
             areas=["SEA", "NEA"],
+            countries=["Singapore", "Malaysia"],
             fte_number="12",
             target_start_date="2027-01-01",
             target_end_date="2027-10-31",
@@ -57,12 +58,13 @@ class LeadershipHealthTests(TestCase):
             project=project,
             team_members=[
                 {"id": "gpl", "email": "gpl@example.com", "fullName": "Project GPL"},
-                {"id": "gsc1", "email": "gsc1@example.com", "fullName": "GSC Lead One"},
+                {"id": "gsc1", "email": "gsc1@example.com", "fullName": "GSC Head One"},
                 {"id": "gsc2", "email": "gsc2@example.com", "fullName": "GSC Lead Two"},
             ],
             assignments={
                 "gpl": {"personIds": ["gpl"]},
                 "gsc_leaders": {"personIds": ["gsc1", "gsc2"]},
+                "gsc_head_1": {"personIds": ["gsc1"]},
                 "wpm_focals": {"personIds": [f"migration-team-{focal.pk}"]},
                 "migration_manager": {"personIds": [f"migration-team-{manager.pk}"]},
             },
@@ -75,9 +77,10 @@ class LeadershipHealthTests(TestCase):
         self.assertEqual(projects["Legacy Project"]["manager"], [])
         row = projects["Shared Program"]
         self.assertEqual((row["products"], row["region"], row["areas"]), (["Ocean", "Air"], "APA", ["SEA", "NEA"]))
+        self.assertEqual(row["countries"], ["Singapore", "Malaysia"])
         self.assertEqual((row["fte"], row["targetStartDate"], row["targetEndDate"]), (12, "2027-01-01", "2027-10-31"))
         self.assertEqual(row["gpl"], [{"email": "gpl@example.com", "name": "Project GPL"}])
-        self.assertEqual([person["email"] for person in row["gscLead"]], ["gsc1@example.com", "gsc2@example.com"])
+        self.assertEqual(row["gscHead1"], [{"email": "gsc1@example.com", "name": "GSC Head One"}])
         self.assertEqual(row["wpmFocal"][0]["email"], focal.email)
         self.assertEqual(row["manager"][0]["email"], manager.email)
         self.assertEqual(row["lifecycleStage"], "initiate")

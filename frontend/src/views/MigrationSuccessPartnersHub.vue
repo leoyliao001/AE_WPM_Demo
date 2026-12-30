@@ -48,18 +48,18 @@
           <span class="card-footer"><span>Budget Review · PID Creation</span><span class="card-action">Open BPM <span aria-hidden="true">→</span></span></span>
         </RouterLink>
 
-        <article class="partner-card partner-card--soon" aria-label="Safety &amp; Resilience, coming soon">
+        <RouterLink to="/migration-success-partners/safety-resilience" class="partner-card">
           <span class="card-band card-band--bia" />
           <span class="card-body">
             <span class="card-heading">
               <span class="card-icon card-icon--bia" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20h18M5 11h3v7H5zM10.5 7h3v11h-3zM16 4h3v14h-3z"/></svg></span>
               <span><span class="card-kicker">SAFETY &amp; RESILIENCE</span><strong class="card-title">Safety &amp; Resilience</strong></span>
             </span>
-            <span class="card-description">Assess the operational, customer and financial impact of each migration and capture mitigations before go-live.</span>
-            <span class="card-status"><span>In design</span></span>
+            <span class="card-description">Track project-level safety readiness, submission and review ahead of go-live.</span>
+            <span class="card-status"><span>Project overview</span></span>
           </span>
-          <span class="card-footer"><span>Area · Finance · Process owners</span><span class="card-action card-action--disabled">Coming soon</span></span>
-        </article>
+          <span class="card-footer"><span>GSC · Site teams · Reviewers</span><span class="card-action">Open Safety &amp; Resilience <span aria-hidden="true">→</span></span></span>
+        </RouterLink>
       </section>
 
       <section class="msp-principles" aria-label="Partner workspace principles">

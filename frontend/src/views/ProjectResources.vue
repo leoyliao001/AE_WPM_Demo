@@ -10,7 +10,6 @@
             <div><p class="pa-eyebrow">Initiate / People &amp; capacity</p><h1>Resources</h1><span class="pa-status" :class="`pa-status--${record.status}`">{{ record.status.replaceAll('_', ' ') }}</span></div>
             <div class="pa-actions compact-actions">
               <ProjectEditSessionBar :session="session" inline />
-              <router-link class="pa-link" to="/resources">All resource projects</router-link>
               <mc-button v-if="record.frozen && record.permissions.reopen" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="openUnlockDialog" />
               <mc-button v-if="!record.frozen && (record.permissions.edit || record.permissions.area)" appearance="neutral" variant="outlined" label="Save draft" :disabled="!editable || cohortMode" @click="save()" />
               <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Confirm resources" :disabled="!editable || cohortMode || !ready" @click="save('submit')" />
@@ -544,7 +543,7 @@ const executionColumns = computed(() => [
 ])
 const areaColumns = [
   { key: 'region', label: 'Region' }, { key: 'area', label: 'Area' }, { key: 'country', label: 'Country' },
-  { key: 'areaPid', label: 'Area PID' }, { key: 'areaApmmId', label: 'Area APMM ID' }, { key: 'releaseDate', label: 'Release Date', date: true },
+  { key: 'areaPid', label: 'Area PID' }, { key: 'areaApmmId', label: 'Area APMM ID' }, { key: 'releaseDate', label: 'Planned Release Date', date: true },
 ]
 const columns = computed(() => tab.value === 'area'
   ? areaColumns

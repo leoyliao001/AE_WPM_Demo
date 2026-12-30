@@ -685,6 +685,7 @@ class ProjectArtefactTests(PageEditTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         report, = response.data["projects"]
         self.assertEqual((report["product"], report["region"], report["area"]), ("General Ocean", "EUR", "EME"))
+        self.assertEqual(report["countries"], ["Egypt"])
         wave_one, wave_two = report["cohorts"]
         self.assertEqual((wave_one["cohort"], sum(wave_one["planned"]), wave_one["actual"][0]), ("Wave 1", 0, 1))
         self.assertEqual(wave_two["cohort"], "Wave 2")

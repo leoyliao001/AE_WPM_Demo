@@ -29,8 +29,8 @@
 .leadership-dashboard .leadership-button { background: #f7fbfd; border: 1px solid #b9d1e0; border-radius: 6px; color: #07517b; font-size: 12px; font-weight: 700; padding: 7px 11px; }
 .leadership-button:hover { background: #e7f4fb; }
 .leadership-filters { align-items: end; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); margin: 12px 0; padding: 12px; }
-.health-filters { gap: 8px; grid-template-columns: repeat(8, minmax(0, 1fr)) auto; }
-.health-filter mc-select { --mds_form_label_font-size: 12px; white-space: nowrap; }
+.health-filters { gap: 8px; grid-template-columns: repeat(9, minmax(0, 1fr)) auto; }
+.health-filter :is(mc-select, mc-multi-select) { --mds_form_label_font-size: 12px; white-space: nowrap; }
 .health-filter { min-width: 0; }
 .health-reset { align-self: end; }
 .leadership-filters label { color: var(--muted); display: grid; font-size: 11px; font-weight: 700; gap: 5px; min-width: 0; text-transform: capitalize; }
@@ -221,6 +221,10 @@ button.health-pill { cursor: pointer; }
 .calculation-rules p + p { margin-top: 8px; }
 .executive-placeholder { margin: 14px 0; padding: 32px 20px; text-align: center; }
 .executive-placeholder h2 { margin-top: 8px; }
+@media (max-width: 1200px) {
+  .health-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 860px) {
+  .health-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .health-kpis, .health-phases, .health-priorities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
