@@ -65,20 +65,23 @@
       <button type="button" class="leadership-button health-all__back" @click="toggleShowAll(false)">← Back to Project Health</button>
     </div>
     <template v-else>
-    <div class="health-kpis">
-      <article class="leadership-panel health-tile">
-        <span class="status-pill">All Projects</span>
-        <strong>{{ filtered.length }}</strong><small>Projects · {{ totalFte }} FTE</small>
-      </article>
-      <article v-for="tile in healthTiles" :key="tile.key" class="leadership-panel health-tile">
-        <span class="health-pill" :class="tile.key">{{ tile.label }}</span>
-        <div class="health-tile__count-row">
-          <strong>{{ tile.count }}</strong>
-          <span class="health-tile__share">{{ tile.percent.toFixed(1) }}%</span>
-        </div>
-        <small>Projects · {{ tile.fte }} FTE</small>
-      </article>
-    </div>
+    <section class="leadership-panel health-section health-summary" aria-labelledby="health-summary-title">
+      <h3 id="health-summary-title">Portfolio Health Summary</h3>
+      <div class="health-kpis">
+        <article class="health-tile">
+          <span class="status-pill">All Projects</span>
+          <strong>{{ filtered.length }}</strong><small>Projects · {{ totalFte }} FTE</small>
+        </article>
+        <article v-for="tile in healthTiles" :key="tile.key" class="health-tile">
+          <span class="health-pill" :class="tile.key">{{ tile.label }}</span>
+          <div class="health-tile__count-row">
+            <strong>{{ tile.count }}</strong>
+            <span class="health-tile__share">{{ tile.percent.toFixed(1) }}%</span>
+          </div>
+          <small>Projects · {{ tile.fte }} FTE</small>
+        </article>
+      </div>
+    </section>
 
     <section class="leadership-panel health-section health-lifecycle" aria-labelledby="health-lifecycle-title">
       <div class="health-lifecycle-heading">
