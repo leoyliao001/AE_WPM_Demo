@@ -467,6 +467,16 @@ class PortfolioAssignmentsTests(TestCase):
         requestor_row = next(row for row in requestor_view.data["rows"] if row["id"] == self.project.id)
         self.assertTrue(requestor_row["isMine"])
         self.assertFalse(requestor_row["canEditManagers"])
+        requestor_mine = self.client.get(
+            "/api/migration-dashboard/projects/?portfolio=1&portfolioScope=mine",
+            HTTP_X_USER_EMAIL="requestor@example.com",
+        )
+        self.assertEqual([row["id"] for row in requestor_mine.data["rows"]], [self.project.id])
+        requestor_all = self.client.get(
+            "/api/migration-dashboard/projects/?portfolio=1&portfolioScope=all",
+            HTTP_X_USER_EMAIL="requestor@example.com",
+        )
+        self.assertEqual({row["id"] for row in requestor_all.data["rows"]}, {self.project.id, other.id})
 
     def test_unsaved_project_defaults_are_visible_and_focal_edits_create_registration(self):
         project = MigrationIntakeSubmission.objects.create(

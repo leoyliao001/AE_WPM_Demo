@@ -58,12 +58,12 @@ class ProjectPageEditLeaseTests(TestCase):
         self.assertEqual(self.a.post(self.lease_url, {"action": "release", "token": token}, format="json").status_code, 409)
         self.assertEqual(self.b.post(self.lease_url, {"action": "heartbeat", "token": new_token}, format="json").status_code, 200)
 
-    def test_heartbeat_timeout_and_absolute_ten_minute_deadline(self):
+    def test_heartbeat_timeout_and_absolute_thirty_minute_deadline(self):
         started = timezone.now()
         token = self.acquire(self.a)
         lease = ProjectPageEditLease.objects.get(project=self.project)
         deadline = lease.expires_at
-        self.assertAlmostEqual((deadline - started).total_seconds(), 600, delta=1)
+        self.assertAlmostEqual((deadline - started).total_seconds(), 1800, delta=1)
         self.assertAlmostEqual((lease.heartbeat_expires_at - started).total_seconds(), 75, delta=1)
         with patch("api.services.project_page_edit_lease.timezone.now", return_value=deadline - timedelta(seconds=30)):
             lease.heartbeat_expires_at = deadline - timedelta(seconds=10)

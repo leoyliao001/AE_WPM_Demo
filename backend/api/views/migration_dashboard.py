@@ -16,7 +16,7 @@ from django.http import FileResponse, Http404
 from django.db import transaction
 from django.utils import timezone
 
-from api.models import ApprovalWorkflow, MigrationIntakeSubmission
+from api.models import ApprovalWorkflow, MigrationIntakeSubmission, StakeholderRegistration
 from api.permissions.attributes_access import can_access_table, get_request_email, is_super_admin, normalize_email
 from api.services.migration_dashboard import (
     build_dashboard_summary,
@@ -40,12 +40,48 @@ def _wants_mine_only(request) -> bool:
     return raw in {"1", "true", "yes"}
 
 
+def _portfolio_mine_project_ids(email, manager_options, focal_options):
+    project_ids = set(
+        MigrationIntakeSubmission.objects.filter(requestor__iexact=email).values_list("pk", flat=True)
+    )
+    default_manager_emails = {
+        person["email"] for person in serialize_assigned_managers(None, manager_options)
+    }
+    default_focal_emails = {
+        person["email"] for person in serialize_assigned_wpm_focals(None, focal_options)
+    }
+    if email in default_manager_emails or email in default_focal_emails:
+        project_ids.update(
+            MigrationIntakeSubmission.objects.filter(
+                stakeholder_registration__isnull=True
+            ).values_list("pk", flat=True)
+        )
+
+    registrations = StakeholderRegistration.objects.only(
+        "project_id", "assignments", "team_members"
+    ).iterator()
+    for registration in registrations:
+        manager_emails = {
+            person["email"]
+            for person in serialize_assigned_managers(registration, manager_options)
+        }
+        focal_emails = {
+            person["email"]
+            for person in serialize_assigned_wpm_focals(registration, focal_options)
+        }
+        if email in manager_emails or email in focal_emails:
+            project_ids.add(registration.project_id)
+    return project_ids
+
+
 @api_view(["GET"])
 def list_projects(request):
     """GET /api/migration-dashboard/projects/ — submitted migration intake overview.
 
     Query params:
     mine=1 — current user's projects, or all projects for Access Control administrators
+    portfolio=1&portfolioScope=mine — projects assigned to the current user
+    portfolio=1&portfolioScope=all — all portfolio projects
     """
     qs = MigrationIntakeSubmission.objects.all()
     mine_only = _wants_mine_only(request)
@@ -63,22 +99,35 @@ def list_projects(request):
             qs = qs.filter(requestor__iexact=normalize_email(email))
 
     portfolio = request.query_params.get("portfolio") == "1"
+    portfolio_scope = (request.query_params.get("portfolioScope") or "all").strip().lower()
+    if portfolio and portfolio_scope not in {"mine", "all"}:
+        return Response(
+            {"error": "Portfolio scope must be 'mine' or 'all'."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    portfolio_email = None
+    managers = []
+    wpm_focals = []
+    is_focal = False
     if portfolio:
+        from api.views.stakeholder_registration import _migration_team_people
+
+        portfolio_email = normalize_email(get_request_email(request))
+        if not portfolio_email:
+            return Response({"error": "Sign in required. Missing SSO email."}, status=status.HTTP_401_UNAUTHORIZED)
+        managers = _migration_team_people("Manager")
+        wpm_focals = _migration_team_people("Wpm_Focal")
+        is_focal = any(person["email"] == portfolio_email for person in wpm_focals)
+        if portfolio_scope == "mine":
+            project_ids = _portfolio_mine_project_ids(portfolio_email, managers, wpm_focals)
+            qs = qs.filter(pk__in=project_ids)
         qs = qs.select_related("stakeholder_registration", "gantt_plan")
     submissions = list(qs)
     rows = [serialize_project_overview(item) for item in submissions]
 
     portfolio_metadata = {}
     if portfolio:
-        from api.views.stakeholder_registration import _migration_team_people
-
-        email = normalize_email(get_request_email(request))
-        if not email:
-            return Response({"error": "Sign in required. Missing SSO email."}, status=status.HTTP_401_UNAUTHORIZED)
-        managers = _migration_team_people("Manager")
-        wpm_focals = _migration_team_people("Wpm_Focal")
-        is_focal = any(person["email"] == email for person in wpm_focals)
-        admin = is_super_admin(email)
+        admin = is_super_admin(portfolio_email)
         for project, row in zip(submissions, rows):
             registration = getattr(project, "stakeholder_registration", None)
             assigned_managers = serialize_assigned_managers(registration, managers)
@@ -87,13 +136,18 @@ def list_projects(request):
                 person["email"]
                 for person in serialize_assigned_wpm_focals(registration, wpm_focals)
             ]
-            is_focal = is_focal or email in focal_emails
+            is_focal = is_focal or portfolio_email in focal_emails
             row["migrationManagers"] = assigned_managers
-            row["isMine"] = email == normalize_email(project.requestor) or email in manager_emails or email in focal_emails
-            row["canEditManagers"] = admin or email in focal_emails
+            row["isMine"] = portfolio_email == normalize_email(project.requestor) or portfolio_email in manager_emails or portfolio_email in focal_emails
+            row["canEditManagers"] = admin or portfolio_email in focal_emails
             row["stakeholderRevision"] = registration.revision if registration else 0
-            row["progress"] = _safe_project_progress(project)
         portfolio_metadata = {"managerOptions": managers, "isWpmFocal": is_focal}
+        if portfolio_scope == "mine":
+            scoped_rows = [(project, row) for project, row in zip(submissions, rows) if row["isMine"]]
+            submissions = [project for project, _ in scoped_rows]
+            rows = [row for _, row in scoped_rows]
+        for project, row in zip(submissions, rows):
+            row["progress"] = _safe_project_progress(project)
 
     try:
         summary = build_dashboard_summary(submissions)
@@ -112,7 +166,7 @@ def list_projects(request):
     return Response(
         {
             "count": len(rows),
-            "scope": "mine" if mine_only else "all",
+            "scope": portfolio_scope if portfolio else ("mine" if mine_only else "all"),
             "summary": summary,
             "rows": rows,
             **portfolio_metadata,

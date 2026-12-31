@@ -16,7 +16,7 @@
     <div class="portfolio-content">
       <div v-if="loadError" class="portfolio-error" role="alert">
         <span>{{ loadError }}</span>
-        <button class="portfolio-button" type="button" @click="loadProjects()">Retry</button>
+        <button class="portfolio-button" type="button" @click="loadProjects(scope)">Retry</button>
       </div>
 
       <nav class="portfolio-tabs" aria-label="Portfolio sections">
@@ -25,8 +25,8 @@
       </nav>
 
       <nav class="portfolio-scope" aria-label="Project scope">
-        <button type="button" :aria-pressed="scope === 'mine'" @click="scope = 'mine'">My Projects</button>
-        <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'">All Projects</button>
+        <button type="button" :aria-pressed="scope === 'mine'" :disabled="loading" @click="loadProjects('mine')">My Projects</button>
+        <button type="button" :aria-pressed="scope === 'all'" :disabled="loading" @click="loadProjects('all')">All Projects</button>
       </nav>
 
       <template v-if="activeTab === 'projects'">
@@ -408,7 +408,7 @@ const workloadStatusFilter = ref('')
 const workloadPhaseFilter = ref('')
 const workloadRegionFilter = ref('')
 const workloadProductFilter = ref('')
-const scope = ref('all')
+const scope = ref('mine')
 const activeTab = ref('projects')
 const managerOptions = ref([])
 const selectedManagerEmail = ref('')
@@ -722,14 +722,16 @@ async function saveManagers(project) {
   }
 }
 
-async function loadProjects(initial = false) {
+async function loadProjects(requestedScope = scope.value) {
   loading.value = true
   loadError.value = ''
   try {
-    const { data } = await axios.get('/api/migration-dashboard/projects/', { params: { portfolio: 1 } })
+    const { data } = await axios.get('/api/migration-dashboard/projects/', {
+      params: { portfolio: 1, portfolioScope: requestedScope },
+    })
     projects.value = data.rows || []
     managerOptions.value = data.managerOptions || []
-    if (initial) scope.value = data.isWpmFocal ? 'mine' : 'all'
+    scope.value = requestedScope
   } catch (error) {
     loadError.value = error.response?.data?.error || 'Unable to load project portfolio.'
   } finally {
@@ -737,7 +739,7 @@ async function loadProjects(initial = false) {
   }
 }
 
-onMounted(() => loadProjects(true))
+onMounted(() => loadProjects('mine'))
 </script>
 
 <style scoped>

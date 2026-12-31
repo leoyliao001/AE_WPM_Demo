@@ -10,7 +10,7 @@ from api.models import ProjectPageEditLease, ProjectPageEditLeaseAudit
 from api.permissions.attributes_access import is_super_admin
 
 
-MAX_DURATION = timedelta(minutes=10)
+MAX_DURATION = timedelta(minutes=30)
 HEARTBEAT_TIMEOUT = timedelta(seconds=75)
 
 
