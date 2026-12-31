@@ -193,7 +193,6 @@ const metrics = computed(() => {
   const { metrics: m, region, areas, sites, migratableFte } = summary.value
   return [
     ['Region', region || empty], ['Area', list(areas)], ['GSC site', list(sites)], ['Locked Migratable FTE', number(migratableFte)],
-    ['Payback', m.paybackMonths == null ? empty : `${number(m.paybackMonths)} mo`],
     ['Current annual cost', money(m.currentAnnualCost)], ['Future annual cost', money(m.futureAnnualCost)],
     ['Annual gross benefit', money(m.annualGrossBenefit)], ['Benefit %', percent(m.benefitPercent)],
     ['Net first-year benefit', money(m.netFirstYearBenefit)]

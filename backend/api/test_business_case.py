@@ -102,11 +102,25 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
     def test_budget_review_requires_transfer_before_final_routing_not_fbp(self):
         self.project.business_case_submission_date = timezone.now()
         self.project.save()
-        ApprovalInput.objects.create(activity_function="Ocean", product="Documentation", bpm="review@example.com")
+        ApprovalInput.objects.create(
+            activity_function="Ocean", product="Documentation",
+            bpm="review@example.com", fbp="fbp@example.com",
+        )
         workflow = ApprovalWorkflow.objects.create(migration_request_id=self.project.migration_request_id)
         queue = "/api/approval-cycle/queue/?scope=bpm"
-        self.assertEqual(self.client.get(queue).data["rows"], [])
+        access = "/api/approval-cycle/budget-review-access/"
+        self.assertEqual(self.client.get(access).status_code, 403)
+        self.assertEqual(self.client.get(queue).status_code, 403)
+        self.client.credentials(HTTP_X_USER_EMAIL="fbp@example.com")
+        self.assertEqual(self.client.get(access).status_code, 200)
+        fbp_rows = self.client.get(queue).data["rows"]
+        self.assertEqual(len(fbp_rows), 1)
+        self.assertFalse(fbp_rows[0]["actionable"])
+        ProjectAttributesAccess.objects.create(email="admin@example.com", is_super_admin=True)
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@example.com")
+        self.assertEqual(self.client.get(access).status_code, 200)
         self.client.credentials(HTTP_X_USER_EMAIL="review@example.com")
+        self.assertEqual(self.client.get(access).status_code, 200)
         row, = self.client.get(queue).data["rows"]
         self.assertEqual(row["reviewFte"], 98)
         decision = "/api/approval-cycle/decision/"
@@ -205,6 +219,17 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(self.save().status_code, 200)
         self.assertEqual(BusinessCase.objects.get().saved_snapshot["revision"], 2)
 
+    def test_legacy_payback_values_are_hidden_from_business_case_snapshots(self):
+        BusinessCase.objects.create(
+            project=self.project,
+            saved_snapshot={"financials": {"metrics": {"paybackMonths": "3.27", "annualGrossBenefit": "100.00"}}},
+            financial_history=[{"financials": {"metrics": {"paybackMonths": "3.27", "annualGrossBenefit": "100.00"}}}],
+        )
+        response = self.client.get(self.url)
+        self.assertNotIn("paybackMonths", response.data["savedSnapshot"]["financials"]["metrics"])
+        self.assertNotIn("paybackMonths", response.data["financialHistory"][0]["financials"]["metrics"])
+        self.assertEqual(response.data["savedSnapshot"]["financials"]["metrics"]["annualGrossBenefit"], "100.00")
+
     def test_exact_financial_formula_and_adjustment_audit(self):
         self.rates()
         response = self.save()
@@ -214,7 +239,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
             "currentAnnualCost": "9800000.00", "futureAnnualCost": "2450000.00",
             "annualGrossBenefit": "7350000.00", "benefitPercent": "75.00",
             "netFirstYearBenefit": "5350000.00", "recurringAnnualBenefit": "7350000.00",
-            "paybackMonths": "3.27", "adjustedOneTimeCost": "2000000.00",
+            "adjustedOneTimeCost": "2000000.00",
         })
         record = BusinessCase.objects.get()
         self.assertEqual(record.financial_history[0]["inputs"]["adjustmentReason"], "Extra KT travel")
@@ -656,11 +681,11 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         assert_completion("in_progress")
         self.assertEqual(resource_row()["approvalStatus"], "Not locked")
 
-    def test_negative_benefit_has_no_fake_payback(self):
+    def test_negative_benefit_is_reported_without_payback_metric(self):
         self.rates()
         BusinessCaseCostRate.objects.filter(location="GSC Mumbai").update(annual_cost="200000")
         response = self.save()
-        self.assertIsNone(response.data["financials"]["metrics"]["paybackMonths"])
+        self.assertNotIn("paybackMonths", response.data["financials"]["metrics"])
         self.assertEqual(response.data["financials"]["metrics"]["annualGrossBenefit"], "-9800000.00")
 
     def test_zero_denominators_are_explicit_and_never_divide_by_zero(self):
@@ -669,7 +694,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         response = self.save()
         self.assertTrue(response.data["financials"]["ready"])
         self.assertIsNone(response.data["financials"]["metrics"]["benefitPercent"])
-        self.assertIsNone(response.data["financials"]["metrics"]["paybackMonths"])
+        self.assertNotIn("paybackMonths", response.data["financials"]["metrics"])
         self.assertEqual(response.data["financials"]["metrics"]["annualGrossBenefit"], "0.00")
         self.assertGreaterEqual(len(response.data["financials"]["warnings"]), 2)
 
@@ -706,6 +731,77 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.assertEqual(updated.status_code, 200, updated.data)
         self.assertEqual(self.client.delete(url + str(item["id"]) + "/", {"updatedAt": item["updatedAt"]}, format="json").status_code, 409)
         self.assertEqual(self.client.delete(url + str(item["id"]) + "/", {"updatedAt": updated.data["updatedAt"]}, format="json").status_code, 200)
+
+    def test_project_cost_rates_are_location_scoped_and_migration_manager_can_manage(self):
+        self.rates()
+        unrelated = BusinessCaseCostRate.objects.create(
+            location="Sweden", job_level="JL2", annual_cost="90000",
+            currency="SEK", usd_rate="0.1", year=2027, version="FY2027",
+        )
+        self.assign_approval_manager()
+        url = f"/api/migration-dashboard/projects/{self.project.pk}/business-case/cost-rates/"
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["canManage"])
+        self.assertEqual(set(response.data["locations"]), {"Denmark", "GSC Mumbai"})
+        self.assertTrue(all(row["location"] in {"Denmark", "GSC Mumbai"} for row in response.data["rows"]))
+
+        self.client.credentials(HTTP_X_USER_EMAIL="manager@example.com")
+        manager_view = self.client.get(self.url)
+        self.assertEqual(manager_view.status_code, 200, manager_view.data)
+        self.assertTrue(manager_view.data["canManageProjectRates"])
+        scoped_rates = self.client.get(url)
+        self.assertTrue(scoped_rates.data["canManage"])
+
+        payload = {
+            "location": "Denmark", "jobLevel": "JL1", "year": 2028,
+            "annualCost": "110000", "currency": "USD", "usdRate": "1", "version": "FY2028",
+        }
+        created = self.client.post(url, payload, format="json")
+        self.assertEqual(created.status_code, 200, created.data)
+        self.assertEqual(created.data["location"], "Denmark")
+
+        payload["location"] = "Sweden"
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 403)
+        payload.update(id=unrelated.pk, updatedAt=unrelated.updated_at.isoformat(), location="Denmark")
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 403)
+
+        payload.update(id=created.data["id"], updatedAt="stale")
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 409)
+        payload.update(updatedAt=created.data["updatedAt"], annualCost="120000")
+        updated = self.client.post(url, payload, format="json")
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(
+            self.client.delete(f"{url}{updated.data['id']}/", {"updatedAt": created.data["updatedAt"]}, format="json").status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.delete(f"{url}{updated.data['id']}/", {"updatedAt": updated.data["updatedAt"]}, format="json").status_code,
+            200,
+        )
+
+    def test_cost_rate_search_filters_by_multiple_conditions(self):
+        url = "/api/migration-dashboard/cost-rates/"
+        self.client.credentials(HTTP_X_USER_EMAIL="admin@localhost")
+        payloads = [
+            {"location": "United States", "jobLevel": "JL2", "year": 2027, "annualCost": "70749", "currency": "USD", "usdRate": "1", "version": "test version"},
+            {"location": "United States", "jobLevel": "JL3", "year": 2027, "annualCost": "110184", "currency": "USD", "usdRate": "1", "version": "test"},
+            {"location": "United Kingdom", "jobLevel": "JL2", "year": 2027, "annualCost": "80000", "currency": "GBP", "usdRate": "1.2", "version": "test version"},
+        ]
+        created = [self.client.post(url, payload, format="json") for payload in payloads]
+        self.assertTrue(all(response.status_code == 200 for response in created))
+
+        response = self.client.get(url, {
+            "location": ["United States", "United Kingdom"], "jobLevel": ["JL2"],
+            "year": ["2027"], "currency": ["usd", "gbp"], "version": ["test version"],
+        })
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            {row["id"] for row in response.data["rows"]},
+            {created[0].data["id"], created[2].data["id"]},
+        )
+        self.assertEqual(self.client.get(url, {"year": "20x7"}).status_code, 400)
 
     def assign_approval_manager(self):
         manager = MigrationTeam.objects.create(role="Manager", email="manager@example.com")
@@ -769,9 +865,32 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
             elt="stale@example.com", gsc_head="stale@example.com",
         )
         assign_final_approvers(self.project, elt="approver@example.com", gsc_head="approver@example.com")
+        registration = StakeholderRegistration.objects.get(project=self.project)
+        registration.team_members.append({
+            "id": "gsc-fbp", "fullName": "GSC FBP", "email": "gsc-fbp@example.com",
+        })
+        registration.assignments["gsc_fbp"] = {"personIds": ["gsc-fbp"]}
+        registration.save(update_fields=["team_members", "assignments"])
         self.client.credentials(HTTP_X_USER_EMAIL="stale@example.com")
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+        queue_url = (
+            f"/api/approval-cycle/queue/?scope=bpm"
+            f"&migration_request_id={self.project.migration_request_id}"
+        )
+        self.client.credentials(HTTP_X_USER_EMAIL="gsc-fbp@example.com")
+        self.assertEqual(self.client.get(queue_url).status_code, 403)
+        registration.assignments["gsc_fbp"]["lockedAt"] = timezone.now().isoformat()
+        registration.save(update_fields=["assignments"])
+        fbp_queue = self.client.get(queue_url).data["rows"]
+        self.assertEqual(len(fbp_queue), 1)
+        self.assertIn("bpm", fbp_queue[0]["myRoles"])
+        self.assertTrue(fbp_queue[0]["actionable"])
+
         self.client.credentials(HTTP_X_USER_EMAIL="approver@example.com")
+        bpm_queue = self.client.get(queue_url).data["rows"]
+        self.assertEqual(len(bpm_queue), 1)
+        self.assertTrue(bpm_queue[0]["actionable"])
         for retired_role in ("area_head", "pmo", "fbp", "wpm"):
             result = self.client.post("/api/approval-cycle/decision/", {
                 "migration_request_id": self.project.migration_request_id, "role": retired_role, "action": "approved",
@@ -795,12 +914,19 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
                         "role": "gsc_head", "action": "approved",
                     }, format="json")
                     self.assertEqual(early.status_code, 409)
+                elif role == "bpm":
+                    self.client.credentials(HTTP_X_USER_EMAIL="gsc-fbp@example.com")
                 with self.captureOnCommitCallbacks(execute=True):
                     response = self.client.post("/api/approval-cycle/decision/", {
                         "migration_request_id": self.project.migration_request_id, "role": role,
                         "action": "approved", "budget_status": "within",
                     }, format="json")
                 self.assertEqual(response.status_code, 200, response.data)
+                if role == "bpm":
+                    self.assertEqual(
+                        response.data["row"]["decisions"]["bpm"]["approvedBy"],
+                        "gsc-fbp@example.com",
+                    )
                 if role == "elt":
                     self.assertEqual(response.data["row"]["currentRole"], "gsc_head")
                     notify.assert_called_once()

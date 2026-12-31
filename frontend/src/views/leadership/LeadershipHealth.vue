@@ -30,7 +30,7 @@
         <dt>On Track (green)</dt><dd>The stage is incomplete and has more than {{ atRiskDays }} calendar days until Planned End.</dd>
         <dt>Not Planned (light grey)</dt><dd>The stage is incomplete and has no Planned End.</dd>
       </dl>
-      <p><strong>Project Health:</strong> The Health column uses the Current Phase's status, unless the project is Completed. The top tiles count projects and sum their FTE by that status after filtering. The Overview is sorted Delayed, At Risk, On Track, Completed, then Not Planned.</p>
+      <p><strong>Project Health:</strong> The Health column uses the Current Phase's status, unless the project is Completed. The five status tiles show each status's share of all projects matching the current filters (status count ÷ filtered project count × 100), alongside project count and FTE. The Overview is sorted Delayed, At Risk, On Track, Completed, then Not Planned.</p>
       <p><strong>Country FTE:</strong> When one or more countries are selected, FTE uses the matching allocations from submitted, locked Scope Statements. Projects without allocations for the selected countries show 0 FTE. Without a Country filter, FTE uses the total from Migration Intake.</p>
 
       <h4>Timeline and risk details</h4>
@@ -72,7 +72,11 @@
       </article>
       <article v-for="tile in healthTiles" :key="tile.key" class="leadership-panel health-tile">
         <span class="health-pill" :class="tile.key">{{ tile.label }}</span>
-        <strong>{{ tile.count }}</strong><small>Projects · {{ tile.fte }} FTE</small>
+        <div class="health-tile__count-row">
+          <strong>{{ tile.count }}</strong>
+          <span class="health-tile__share">{{ tile.percent.toFixed(1) }}%</span>
+        </div>
+        <small>Projects · {{ tile.fte }} FTE</small>
       </article>
     </div>
 
@@ -220,6 +224,12 @@
               <span class="health-pill" :class="stage.health">{{ healthLabels[stage.health] }}</span>
             </summary>
             <p v-if="isIssue(stage.health)" class="health-sidebar__reason">{{ issueReason(stage) }}</p>
+            <ul v-if="stage.manualRisks && stage.manualRisks.length" class="health-sidebar__manual-risks">
+              <li v-for="risk in stage.manualRisks" :key="risk.artefactId">
+                <strong>{{ risk.artefact }} · At Risk</strong>
+                <span>{{ risk.comment }}</span>
+              </li>
+            </ul>
             <dl class="health-sidebar__dates">
               <div><dt>Planned Start</dt><dd>{{ formatDate(stage.plannedStart) }}</dd></div>
               <div><dt>Planned End</dt><dd>{{ formatDate(stage.plannedEnd) }}</dd></div>
@@ -235,7 +245,9 @@
                       <strong><small v-if="issue.cohort">Cohort</small> {{ issue.cohort || 'Project level' }}</strong>
                       <span class="health-pill" :class="issue.health">{{ healthLabels[issue.health] }}</span>
                     </div>
-                    <p class="health-sidebar__reason">{{ itemReason(issue) }}</p>
+                    <p class="health-sidebar__reason">
+                      {{ issue.manualAtRisk ? 'Manually marked At Risk.' : itemReason(issue) }}
+                    </p>
                     <dl class="health-sidebar__dates">
                       <div><dt>Planned Start</dt><dd>{{ formatDate(issue.plannedStart) }}</dd></div>
                       <div><dt>Planned End</dt><dd>{{ formatDate(issue.plannedEnd) }}</dd></div>
@@ -389,7 +401,14 @@ const healthLabels = {
 const healthRank = Object.fromEntries(Object.keys(healthLabels).map((key, index) => [key, index]))
 const healthTiles = computed(() => ['on_track', 'at_risk', 'delayed', 'completed', 'not_planned'].map(key => {
   const matches = filtered.value.filter(project => project.health === key)
-  return { key, label: healthLabels[key], count: matches.length, fte: matches.reduce((sum, project) => sum + fteForProject(project), 0) }
+  const total = filtered.value.length
+  return {
+    key,
+    label: healthLabels[key],
+    count: matches.length,
+    percent: total ? matches.length / total * 100 : 0,
+    fte: matches.reduce((sum, project) => sum + fteForProject(project), 0),
+  }
 }))
 const sortedProjects = computed(() => [...filtered.value].sort((a, b) =>
   healthRank[a.health] - healthRank[b.health] || a.project.localeCompare(b.project)))

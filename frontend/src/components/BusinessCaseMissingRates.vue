@@ -3,7 +3,7 @@
     <h3>Complete missing cost rates</h3>
     <p class="bc-note">These are shared rates used by Business Cases with the same location, job level and year. Saved rates are available to all such cases.</p>
     <p v-if="!accessChecked" role="status">Checking Cost Rates access…</p>
-    <p v-else-if="!canManage" class="bc-warning">A Cost Rates administrator must add these shared rates. You do not have Cost Rates maintenance access.</p>
+    <p v-else-if="!canManage" class="bc-warning">A Cost Rates administrator or this project's Migration Manager must add these shared rates.</p>
     <p v-else-if="hasUnsavedChanges" class="bc-warning">Save or cancel your unsaved Business Case changes before adding a shared rate. The page must reload to recalculate the financials.</p>
     <template v-else>
       <form v-for="rate in missingRates" :key="rate.key" class="bc-rate-entry" @submit.prevent="saveRate(rate)">
@@ -42,6 +42,7 @@ import axios from 'axios'
 import { parseMissingCostRates } from '../utils/missingCostRates.js'
 
 const props = defineProps({
+  projectId: { type: [Number, String], required: true },
   errors: { type: Array, default: () => [] },
   canManage: { type: Boolean, default: false },
   accessChecked: { type: Boolean, default: false },
@@ -71,7 +72,7 @@ async function saveRate(rate) {
   savingKey.value = rate.key
   error.value = ''
   try {
-    await axios.post('/api/migration-dashboard/cost-rates/', {
+    await axios.post(`/api/migration-dashboard/projects/${props.projectId}/business-case/cost-rates/`, {
       location: rate.location,
       jobLevel: rate.jobLevel,
       year: rate.year,

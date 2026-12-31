@@ -30,7 +30,7 @@
               <span><span class="card-kicker">TALENT ACQUISITION</span><strong class="card-title">TAA</strong></span>
             </span>
             <span class="card-description">Approved and pipeline FTEs per project, with execution, Area and HR / TAA views to drive hiring through to onboarding.</span>
-            <span class="card-stats"><span><b>{{ approvedProjects }}</b><small>Approved projects</small></span><span><b>{{ approvedFtes }}</b><small>Approved FTEs</small></span><span><b>{{ pipelineFtes }}</b><small>Pipeline FTEs</small></span></span>
+            <span class="card-stats"><span><b>{{ approvedProjects }}</b><small>Approved projects</small></span><span><b>{{ formatFtes(approvedFtes) }}</b><small>Approved FTEs</small></span><span><b>{{ formatFtes(pipelineFtes) }}</b><small>Pipeline FTEs</small></span></span>
           </span>
           <span class="card-footer"><span>HR · TAA · GSC Execution</span><span class="card-action">Open TAA <span aria-hidden="true">→</span></span></span>
         </RouterLink>
@@ -43,7 +43,7 @@
               <span><span class="card-kicker">BUSINESS PERFORMANCE MANAGEMENT</span><strong class="card-title">BPM</strong></span>
             </span>
             <span class="card-description">Review project budgets, attach transfer evidence and track PID creation for approved migrations.</span>
-            <span class="card-stats"><span><b>{{ activeMigrations }}</b><small>Approved or pipeline</small></span><span><b>{{ pipelineFtes }}</b><small>Pipeline FTEs</small></span><span><b>{{ approvedFtes }}</b><small>Approved FTEs</small></span></span>
+            <span class="card-stats"><span><b>{{ activeMigrations }}</b><small>Approved or pipeline</small></span><span><b>{{ formatFtes(pipelineFtes) }}</b><small>Pipeline FTEs</small></span><span><b>{{ formatFtes(approvedFtes) }}</b><small>Approved FTEs</small></span></span>
           </span>
           <span class="card-footer"><span>Budget Review · PID Creation</span><span class="card-action">Open BPM <span aria-hidden="true">→</span></span></span>
         </RouterLink>
@@ -86,8 +86,10 @@ const loading = ref(false)
 const error = ref('')
 const approvedProjects = computed(() => projects.value.filter(project => project.approvalStatus === 'Approved').length)
 const activeMigrations = computed(() => projects.value.filter(project => ['Approved', 'Pipeline'].includes(project.approvalStatus)).length)
-const approvedFtes = computed(() => projects.value.reduce((sum, project) => sum + (project.approvedFte ?? 0), 0))
-const pipelineFtes = computed(() => projects.value.reduce((sum, project) => sum + (project.pipelineFte ?? 0), 0))
+const approvedFtes = computed(() => projects.value.reduce((sum, project) => sum + Number(project.approvedFte ?? 0), 0))
+const pipelineFtes = computed(() => projects.value.reduce((sum, project) => sum + Number(project.pipelineFte ?? 0), 0))
+const fteNumberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+const formatFtes = value => fteNumberFormat.format(value)
 const upcomingTargetEnds = computed(() => {
   const today = new Date()
   const horizon = new Date(today)

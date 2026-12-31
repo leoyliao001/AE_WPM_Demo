@@ -48,6 +48,14 @@ def _serialize(project, charter, permissions):
     locked = bool(charter and charter.locked_at)
     snapshot = charter.locked_snapshot if locked else {}
     sources = snapshot["sources"] if locked else live_sources
+    if locked:
+        sources = {
+            **sources,
+            "facts": [
+                fact for fact in sources.get("facts", [])
+                if not isinstance(fact, dict) or "payback" not in str(fact.get("label", "")).casefold()
+            ],
+        }
     archive = ProjectCharterAuditArchive.objects.filter(project=project).first() if not charter else None
     return {
         "projectId": project.id, "projectName": snapshot.get("projectName", project.project_name),

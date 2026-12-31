@@ -1,7 +1,8 @@
 """
 Approval Cycle role resolution — who can act as Area Head / PMO / BPM / FBP /
 ELT / GSC Head for a given function + product, per the approval_input table.
-For a project, ELT and GSC Head come from its locked Stakeholder Registration roles.
+For a project, GSC FBP is an additional BPM approver; ELT and GSC Head come
+from their locked Stakeholder Registration roles.
 """
 
 import re
@@ -82,7 +83,7 @@ def stakeholder_approver_emails(registration, role_code: str) -> list[str]:
 
 
 def project_approval_rows(project, rows=None) -> list:
-    """Approval Input rows for `project`, with ELT / GSC Head taken from Stakeholder Registration."""
+    """Resolve project-specific approvers from locked Stakeholder Registration roles."""
     rows = load_approval_input_rows() if rows is None else rows
     scoped = []
     for row in rows:
@@ -95,8 +96,11 @@ def project_approval_rows(project, rows=None) -> list:
     scoped.append(ApprovalInput(
         activity_function=project.function_name or "",
         product=products[0] if products else "",
-        **{role: "; ".join(stakeholder_approver_emails(registration, code))
-           for role, code in STAKEHOLDER_APPROVER_ROLES.items()},
+        bpm="; ".join(stakeholder_approver_emails(registration, "gsc_fbp")),
+        **{
+            role: "; ".join(stakeholder_approver_emails(registration, code))
+            for role, code in STAKEHOLDER_APPROVER_ROLES.items()
+        },
     ))
     return scoped
 

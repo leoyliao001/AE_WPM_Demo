@@ -58,6 +58,7 @@
         <mc-button v-if="tab === 'approved'" fit="small" label="Export CSV" :disabled="!visible.length" @click="exportApproved" />
       </div>
     </div>
+    <p v-if="tab === 'pipeline'" class="pipeline-definition">Shows projects whose Business Case artefact is not yet complete. Once completed, the project moves to To be Reviewed for BPM.</p>
     <mc-notification v-if="error" appearance="error" :body="error" role="alert" />
     <mc-notification v-if="notice" appearance="success" :body="notice" role="status" />
     <p v-if="busy" role="status">Processing…</p>
@@ -204,7 +205,8 @@ function normalize(r) {
     reviewer:r.myRoles.includes('bpm'), choice:'', file:null,
     pipeline:Number(r.fte_number) || 0, fte:r.reviewFte ?? (Number(r.fte_number) || 0),
     reviewed:!r.businessCaseBlocked && r.decisions.bpm.status === 'approved',
-    pending:isPendingBudgetReview(r)
+    pending:isPendingBudgetReview(r),
+    businessCaseComplete:!r.businessCaseBlocked
   }
 }
 const fetchRows = async () => (await axios.get('/api/approval-cycle/queue/?scope=bpm')).data.rows.map(normalize)
@@ -229,7 +231,7 @@ const groups = computed(() => {
   })
 })
 const queues = computed(() => ({
-  pipeline:scope.value.filter(r => !r.completed && r.pipeline > 0),
+  pipeline:scope.value.filter(r => !r.businessCaseComplete && !r.pending && r.pipeline > 0),
   todo:scope.value.filter(r => r.pending),
   done:scope.value.filter(r => r.reviewed && !r.completed),
   approved:scope.value.filter(r => r.completed),

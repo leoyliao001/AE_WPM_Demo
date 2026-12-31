@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import date
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -27,19 +28,37 @@ def _text(value, label, limit=10000):
     return value.strip()
 
 
+def _is_assigned_migration_manager(project, email):
+    registration = StakeholderRegistration.objects.filter(project=project).first()
+    assignment = (registration.assignments or {}).get("migration_manager") if registration else None
+    return bool(
+        isinstance(assignment, dict)
+        and assignment.get("personIds")
+        and normalize_email(email) in {
+            normalize_email(value) for value in migration_manager_emails(project, registration)
+        }
+    )
+
+
 def _permissions(project, email):
     owner = email == normalize_email(project.requestor)
     editor = owner or can_access_table(email, "business_case")
-    registration = StakeholderRegistration.objects.filter(project=project).first()
-    assignment = (registration.assignments or {}).get("migration_manager") if registration else None
-    assigned_manager = bool(
-        isinstance(assignment, dict)
-        and assignment.get("personIds")
-        and email in migration_manager_emails(project, registration)
-    )
+    assigned_manager = _is_assigned_migration_manager(project, email)
     unlocker = is_super_admin(email) or assigned_manager
     return editor, editor or unlocker or bool(roles_for(email, project.function_name, project.products,
                                                         project_approval_rows(project))), owner, unlocker
+
+
+def _without_payback_metrics(value):
+    if isinstance(value, dict):
+        return {
+            key: _without_payback_metrics(item)
+            for key, item in value.items()
+            if key != "paybackMonths"
+        }
+    if isinstance(value, list):
+        return [_without_payback_metrics(item) for item in value]
+    return value
 
 
 def _serialize(project, record, email):
@@ -56,20 +75,22 @@ def _serialize(project, record, email):
             ],
         }
     editor, _, owner, unlocker = _permissions(project, email)
+    can_manage_rates = _is_assigned_migration_manager(project, email) or can_access_table(email, "cost_rates")
     locked = bool(record and record.status == "submitted")
     return {
         "projectId": project.pk, "projectName": project.project_name, "migrationRequestId": project.migration_request_id,
         "saved": record is not None, "revision": record.revision if record else 0, "status": state,
         "canEdit": editor and state in {"draft", "returned"},
         "canSubmit": owner and state in {"draft", "returned"},
+        "canManageProjectRates": can_manage_rates,
         "locked": locked, "canUnlock": locked and unlocker,
         "intake": intake, "intakeVersion": project.updated_at.isoformat(),
         "scope": scope, "details": {key: (record.details.get(key, "") if record else "") for key in DETAIL_FIELDS},
         "financialInputs": record.financial_inputs if record else {"oneTimeCost": "", "adjustment": "0", "adjustmentReason": ""},
-        "financials": financials, "history": record.audit_log if record else [],
+        "financials": financials, "history": _without_payback_metrics(record.audit_log) if record else [],
         "intakeHistory": project.intake_audit_log,
-        "financialHistory": record.financial_history if record else [],
-        "savedSnapshot": record.saved_snapshot if record else {},
+        "financialHistory": _without_payback_metrics(record.financial_history) if record else [],
+        "savedSnapshot": _without_payback_metrics(record.saved_snapshot) if record else {},
         "sourceChanged": bool(record and record.source_fingerprint != fingerprint),
         "sourceVersion": fingerprint,
         "reviewRequired": state == "needs_review", "legacyFile": serialize_business_case_file(project),
@@ -368,52 +389,179 @@ def _rate_row(item):
             "updatedBy": item.updated_by, "history": item.audit_log}
 
 
+def _project_rate_locations(project):
+    destinations = (
+        project.custom_location_strategies
+        if project.location_strategy_custom
+        else project.default_location_strategies
+    )
+    locations = [*(project.countries or []), *(destinations or [])]
+    unique = {}
+    for location in locations:
+        value = str(location or "").strip()
+        if value:
+            unique.setdefault(value.casefold(), value)
+    return list(unique.values())
+
+
+def _rates_for_locations(locations):
+    if not locations:
+        return BusinessCaseCostRate.objects.none()
+    location_query = Q()
+    for location in locations:
+        location_query |= Q(location__iexact=location)
+    return BusinessCaseCostRate.objects.filter(location_query)
+
+
+def _save_cost_rate(payload, email, *, allowed_locations=None):
+    allowed = {location.casefold() for location in allowed_locations} if allowed_locations is not None else None
+    with transaction.atomic():
+        rate_id = payload.get("id")
+        if rate_id is not None and type(rate_id) is not int:
+            raise ValueError("id must be an integer.")
+        item = BusinessCaseCostRate.objects.select_for_update().filter(pk=rate_id).first() if rate_id else BusinessCaseCostRate()
+        if not item:
+            raise ValueError("Rate not found.")
+        if item.pk and payload.get("updatedAt") != item.updated_at.isoformat():
+            return None, Response({"error": "Rate changed. Reload before editing."}, status=409)
+        if allowed is not None and item.pk and item.location.casefold() not in allowed:
+            raise PermissionError("This rate is outside the current project's locations.")
+        old = _rate_row(item) if item.pk else None
+        item.location = _text(payload.get("location"), "Location", 255)
+        if allowed is not None and item.location.casefold() not in allowed:
+            raise PermissionError("You can only manage rates for this project's locations.")
+        item.job_level = payload.get("jobLevel")
+        item.year = payload.get("year")
+        item.version = _text(payload.get("version"), "Rate version", 64)
+        item.currency = _text(payload.get("currency"), "Currency", 3).upper()
+        item.annual_cost = decimal_value(payload.get("annualCost"), "Annual cost")
+        item.usd_rate = decimal_value(payload.get("usdRate"), "USD conversion rate")
+        if not item.location or not item.version or item.job_level not in LEVELS:
+            raise ValueError("Location, version and a valid job level are required.")
+        if type(item.year) is not int or not 2000 <= item.year <= 2200:
+            raise ValueError("Year must be an integer between 2000 and 2200.")
+        if not re.fullmatch(r"[A-Z]{3}", item.currency) or item.usd_rate <= 0 or (item.currency == "USD" and item.usd_rate != 1):
+            raise ValueError("Use a three-letter currency and a positive USD conversion rate (1 for USD).")
+        if item.usd_rate >= 10 ** 10:
+            raise ValueError("USD conversion rate must be less than 10000000000.")
+        if item.annual_cost.as_tuple().exponent < -4 or item.usd_rate.as_tuple().exponent < -8:
+            raise ValueError("Annual cost supports 4 decimal places; USD conversion supports 8.")
+        duplicate = BusinessCaseCostRate.objects.filter(
+            location__iexact=item.location, job_level=item.job_level, year=item.year
+        ).exclude(pk=item.pk)
+        if duplicate.exists():
+            raise ValueError("A rate already exists for this location, job level and year.")
+        item.updated_by = normalize_email(email)
+        if old:
+            old.pop("history")
+        item.audit_log = [*item.audit_log, {
+            "by": item.updated_by, "at": timezone.now().isoformat(), "old": old,
+            "new": {key: str(payload.get(key, "")) for key in (
+                "location", "jobLevel", "year", "annualCost", "currency", "usdRate", "version",
+            )},
+        }]
+        item.save()
+    return item, None
+
+
+def _delete_cost_rate(rate_id, updated_at, *, allowed_locations=None):
+    allowed = {location.casefold() for location in allowed_locations} if allowed_locations is not None else None
+    with transaction.atomic():
+        item = BusinessCaseCostRate.objects.select_for_update().filter(pk=rate_id).first()
+        if not item or (allowed is not None and item.location.casefold() not in allowed):
+            return Response({"error": "Rate not found."}, status=404)
+        if updated_at != item.updated_at.isoformat():
+            return Response({"error": "Rate changed. Reload before deleting."}, status=409)
+        item.delete()
+    return Response({"deleted": True})
+
+
+@api_view(["GET", "POST", "DELETE"])
+def project_business_case_cost_rates(request, project_id, rate_id=None):
+    email = normalize_email(get_request_email(request))
+    if not email:
+        return Response({"error": "Sign in required."}, status=401)
+    project = MigrationIntakeSubmission.objects.filter(pk=project_id).first()
+    if not project:
+        return Response({"error": "Project not found."}, status=404)
+
+    locations = _project_rate_locations(project)
+    manager = _is_assigned_migration_manager(project, email)
+    table_access = can_access_table(email, "cost_rates")
+    if request.method == "GET":
+        if not (_permissions(project, email)[1] or table_access):
+            return Response({"error": "You cannot view cost rates for this project."}, status=403)
+        rates = _rates_for_locations(locations).order_by("location", "year", "job_level")
+        return Response({
+            "locations": locations,
+            "rows": [_rate_row(item) for item in rates],
+            "canManage": manager or table_access,
+        })
+
+    if not (manager or table_access):
+        return Response({"error": "Only this project's Migration Manager or a Cost Rates administrator can manage these rates."}, status=403)
+    if request.method == "POST":
+        if not isinstance(request.data, dict):
+            return Response({"error": "Request body must be an object."}, status=400)
+        try:
+            item, conflict = _save_cost_rate(request.data, email, allowed_locations=locations)
+            if conflict:
+                return conflict
+            return Response(_rate_row(item))
+        except PermissionError as exc:
+            return Response({"error": str(exc)}, status=403)
+        except (ValueError, IntegrityError) as exc:
+            return Response({"error": str(exc)}, status=400)
+
+    if not isinstance(request.data, dict):
+        return Response({"error": "Request body must be an object."}, status=400)
+    return _delete_cost_rate(rate_id, request.data.get("updatedAt"), allowed_locations=locations)
+
+
 @api_view(["GET", "POST"])
 @require_attributes_access("cost_rates")
 def cost_rates(request):
     if request.method == "GET":
-        return Response({"rows": [_rate_row(item) for item in BusinessCaseCostRate.objects.order_by("location", "year", "job_level")]})
+        rates = BusinessCaseCostRate.objects.all()
+        def selected_values(key):
+            return list(dict.fromkeys(
+                value.strip() for value in request.query_params.getlist(key) if value.strip()
+            ))
+
+        locations = selected_values("location")
+        job_levels = selected_values("jobLevel")
+        years = selected_values("year")
+        currencies = selected_values("currency")
+        versions = selected_values("version")
+        if locations:
+            location_query = Q()
+            for location in locations:
+                location_query |= Q(location__iexact=location)
+            rates = rates.filter(location_query)
+        if job_levels:
+            rates = rates.filter(job_level__in=job_levels)
+        if years:
+            if any(not year.isdigit() for year in years):
+                return Response({"error": "Cost year must be an integer."}, status=400)
+            rates = rates.filter(year__in=[int(year) for year in years])
+        if currencies:
+            currency_query = Q()
+            for currency in currencies:
+                currency_query |= Q(currency__iexact=currency)
+            rates = rates.filter(currency_query)
+        if versions:
+            version_query = Q()
+            for version in versions:
+                version_query |= Q(version__iexact=version)
+            rates = rates.filter(version_query)
+        return Response({"rows": [_rate_row(item) for item in rates.order_by("location", "year", "job_level")]})
     payload = request.data
     if not isinstance(payload, dict):
         return Response({"error": "Request body must be an object."}, status=400)
     try:
-        with transaction.atomic():
-            rate_id = payload.get("id")
-            if rate_id is not None and type(rate_id) is not int:
-                raise ValueError("id must be an integer.")
-            item = BusinessCaseCostRate.objects.select_for_update().filter(pk=rate_id).first() if rate_id else BusinessCaseCostRate()
-            if not item:
-                return Response({"error": "Rate not found."}, status=404)
-            if item.pk and payload.get("updatedAt") != item.updated_at.isoformat():
-                return Response({"error": "Rate changed. Reload before editing."}, status=409)
-            old = _rate_row(item) if item.pk else None
-            item.location = _text(payload.get("location"), "Location", 255)
-            item.job_level = payload.get("jobLevel")
-            item.year = payload.get("year")
-            item.version = _text(payload.get("version"), "Rate version", 64)
-            item.currency = _text(payload.get("currency"), "Currency", 3).upper()
-            item.annual_cost = decimal_value(payload.get("annualCost"), "Annual cost")
-            item.usd_rate = decimal_value(payload.get("usdRate"), "USD conversion rate")
-            if not item.location or not item.version or item.job_level not in LEVELS:
-                raise ValueError("Location, version and a valid job level are required.")
-            if type(item.year) is not int or not 2000 <= item.year <= 2200:
-                raise ValueError("Year must be an integer between 2000 and 2200.")
-            if not re.fullmatch(r"[A-Z]{3}", item.currency) or item.usd_rate <= 0 or (item.currency == "USD" and item.usd_rate != 1):
-                raise ValueError("Use a three-letter currency and a positive USD conversion rate (1 for USD).")
-            if item.usd_rate >= 10 ** 10:
-                raise ValueError("USD conversion rate must be less than 10000000000.")
-            if item.annual_cost.as_tuple().exponent < -4 or item.usd_rate.as_tuple().exponent < -8:
-                raise ValueError("Annual cost supports 4 decimal places; USD conversion supports 8.")
-            duplicate = BusinessCaseCostRate.objects.filter(location__iexact=item.location, job_level=item.job_level, year=item.year).exclude(pk=item.pk)
-            if duplicate.exists():
-                raise ValueError("A rate already exists for this location, job level and year.")
-            item.updated_by = normalize_email(get_request_email(request))
-            if old:
-                old.pop("history")
-            item.audit_log = [*item.audit_log, {"by": item.updated_by, "at": timezone.now().isoformat(),
-                                               "old": old, "new": {key: str(payload.get(key, "")) for key in (
-                                                   "location", "jobLevel", "year", "annualCost", "currency", "usdRate", "version")}}]
-            item.save()
+        item, conflict = _save_cost_rate(payload, get_request_email(request))
+        if conflict:
+            return conflict
         return Response(_rate_row(item))
     except (ValueError, IntegrityError) as exc:
         return Response({"error": str(exc)}, status=400)
@@ -424,11 +572,4 @@ def cost_rates(request):
 def delete_cost_rate(request, rate_id):
     if not isinstance(request.data, dict):
         return Response({"error": "Request body must be an object."}, status=400)
-    with transaction.atomic():
-        item = BusinessCaseCostRate.objects.select_for_update().filter(pk=rate_id).first()
-        if not item:
-            return Response({"error": "Rate not found."}, status=404)
-        if request.data.get("updatedAt") != item.updated_at.isoformat():
-            return Response({"error": "Rate changed. Reload before deleting."}, status=409)
-        item.delete()
-    return Response({"deleted": True})
+    return _delete_cost_rate(rate_id, request.data.get("updatedAt"))

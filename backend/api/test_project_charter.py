@@ -1,4 +1,5 @@
 from datetime import datetime, timezone as datetime_timezone
+from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -60,6 +61,26 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
         self.assertNotIn("fteTimeline", response.data["sources"])
         self.assertEqual(len(response.data["sources"]["deliverables"]), 5)
         self.assertTrue(all(not item["complete"] for item in response.data["sources"]["completeness"]))
+
+    def test_locked_legacy_snapshot_hides_payback_fact(self):
+        ProjectCharter.objects.create(
+            project=self.project,
+            revision=1,
+            locked_at=timezone.now(),
+            locked_snapshot={
+                "projectName": self.project.project_name,
+                "vision": "Legacy charter",
+                "deliverableNotes": {},
+                "extraSuccessCriteria": [],
+                "sources": {"facts": [
+                    {"label": "Migration type", "value": "1:1 migration"},
+                    {"label": "Recurring benefit / payback", "value": "USD 100 / 3 months"},
+                ]},
+            },
+        )
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([fact["label"] for fact in response.data["sources"]["facts"]], ["Migration type"])
 
     def test_save_reload_and_audit(self):
         response = self.save()
@@ -244,21 +265,58 @@ class ProjectCharterTests(PageEditTestMixin, TestCase):
         self.assertEqual(data["sources"]["facts"][3]["value"], 0)
         self.assertEqual(data["sources"]["leadership"][0]["people"][0]["name"], "Sponsor")
 
-    def test_gantt_dates_and_partial_progress_are_real(self):
-        ProjectResources.objects.create(project=self.project, rows=[], status="draft")
-        ProjectGanttPlan.objects.create(project=self.project, tasks=[
-            {
-                "id": "phase-resources",
-                "name": "Resources (FTE)",
-                "plan": {"startWeek": 1, "endWeek": 2},
-                "actual": {"startWeek": 1, "endWeek": 1},
+    def test_gantt_stage_dates_and_progress_are_real(self):
+        ProjectGanttPlan.objects.create(project=self.project, tasks=[], milestones={
+            "version": 1,
+            "items": {
+                "access-enablement-completed": {
+                    "plan": {"start": "2026-12-07", "end": "2026-12-18"},
+                },
             },
-        ])
+        })
         data = self.client.get(self.url).data
         executing = next(row for row in data["sources"]["deliverables"] if row["id"] == "executing")
-        self.assertEqual(executing["status"], "in_progress")
-        self.assertTrue(executing["timeline"])
+        self.assertEqual(executing["status"], "not_started")
+        self.assertEqual(executing["timeline"], "2026-12-07 - 2026-12-18")
         self.assertFalse(any(row["status"] == "complete" for row in data["sources"]["deliverables"]))
+
+    @patch("api.services.project_charter._phase_tracker_states")
+    def test_deliverables_use_whole_gantt_stage_plan_and_status(self, phase_states):
+        phase_states.return_value = {
+            task_id: {"status": "secured"}
+            for task_id in (
+                "phase-opportunity-assessment",
+                "phase-scope-statement",
+                "phase-business-case",
+                "phase-approvals",
+                "phase-gantt",
+            )
+        }
+        ProjectGanttPlan.objects.create(
+            project=self.project,
+            tasks=[],
+            milestones={
+                "version": 1,
+                "items": {
+                    "charter-finalized": {
+                        "plan": {"start": "2026-12-01", "end": "2027-02-15"},
+                    },
+                    "oa-finalized": {
+                        "plan": {"start": "2026-12-14", "end": "2027-01-08"},
+                    },
+                    "scope-finalized": {
+                        "plan": {"start": "2026-12-07", "end": "2027-01-22"},
+                    },
+                },
+            },
+        )
+
+        data = self.client.get(self.url).data
+        initiating = next(
+            row for row in data["sources"]["deliverables"] if row["id"] == "initiating"
+        )
+        self.assertEqual(initiating["timeline"], "2026-12-01 - 2027-02-15")
+        self.assertEqual(initiating["status"], "in_progress")
 
     @override_settings(TIME_ZONE="Asia/Shanghai")
     def test_gantt_dates_follow_the_same_local_week_as_the_source(self):

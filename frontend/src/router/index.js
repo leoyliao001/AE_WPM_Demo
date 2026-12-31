@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import axios from 'axios'
 import Welcome from '../views/Welcome.vue'
 import MigrationIntake from '../views/MigrationIntake.vue'
 import MigrationPortfolio from '../views/MigrationPortfolio.vue'
@@ -249,6 +250,16 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  if (to.name === 'BudgetReview') {
+    try {
+      await axios.get('/api/approval-cycle/budget-review-access/')
+    } catch (error) {
+      if ([401, 403].includes(error.response?.status)) {
+        return { name: 'MigrationSuccessPartnersHub' }
+      }
+    }
+  }
+
   // Project Attributes hub is available to anyone with any table access.
   if (to.path === '/project-attributes') {
     const access = await fetchMyAttributesAccess({ force: true })

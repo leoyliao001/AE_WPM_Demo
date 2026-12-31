@@ -98,12 +98,12 @@ const allTables = [
   {
     id: 'cost-rates',
     tableKey: 'cost_rates',
-    title: 'Cost Rates',
+    title: 'Business Case Cost Rates',
     description: 'Maintain annual cost per FTE and USD exchange rates by exact location, job level, cost year and version.',
     icon: 'mi-list-bullets',
     accent: '#0F766E',
     route: '/cost-rates-database',
-    actionLabel: 'Maintain Cost Rates'
+    actionLabel: 'Manage Business Case Cost Rates'
   },
   {
     id: 'project-charters',

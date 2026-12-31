@@ -17,14 +17,9 @@
           <mc-button appearance="neutral" variant="outlined" fit="small" label="Reload latest" :disabled="busy" @click="reload" />
           <mc-button v-if="charter.canEdit" appearance="neutral" variant="outlined" fit="small" label="Save draft" :disabled="busy || !leaseCanEdit" @click="save('save')" />
           <mc-button v-if="charter.canSubmit" appearance="primary" fit="small" label="Complete Artefact" :disabled="busy || !leaseCanEdit" @click="submit" />
-          <mc-button v-if="charter.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="busy || !leaseCanEdit" @click="showUnlock = !showUnlock" />
+          <mc-button v-if="charter.canUnlock" appearance="neutral" variant="outlined" fit="small" label="Unlock" :disabled="busy || !leaseCanEdit" @click="openUnlockDialog" />
         </div>
       </header>
-      <form v-if="charter.canUnlock && showUnlock" class="charter-panel" @submit.prevent="unlock">
-        <label>Unlock reason<textarea v-model="unlockReason" rows="2" maxlength="2000" required :disabled="busy || !leaseCanEdit" /></label>
-        <button type="submit" :disabled="busy || !leaseCanEdit || !unlockReason.trim()">Confirm unlock</button>
-        <button type="button" :disabled="busy" @click="cancelUnlock">Cancel</button>
-      </form>
       <aside class="charter-warning" aria-label="Draft storage information">
         <strong>{{ charter.locked ? 'Locked snapshot' : charter.saved ? 'Draft saved in the database.' : 'This project has no saved Charter draft yet.' }}</strong>
         <p v-if="charter.locked">This page shows the submitted snapshot. Unlock to review current source data and make changes.</p>
@@ -88,7 +83,7 @@
           <h2 id="charter-deliverables"><span class="charter-number">5</span>Key deliverables by phase</h2>
           <RouterLink :to="sourceLink('gantt')" class="charter-source">Standard template · dates and task progress from Gantt</RouterLink>
         </div>
-        <p class="charter-muted">Task completion is shown below, not a formal tollgate approval outcome. Dates require a saved plan.</p>
+        <p class="charter-muted">Dates span the earliest planned start to latest planned end across the stage's Gantt milestones. Progress is rolled up from the whole stage and is not a formal tollgate approval outcome.</p>
         <div class="charter-table-scroll">
           <table>
             <thead><tr><th>Phase &gt; tollgate</th><th>Migration deliverables</th><th>Timeline</th><th>Task progress</th><th>Charter note (optional)</th></tr></thead>
@@ -156,6 +151,16 @@
         <ul><li v-for="entry in charter.auditLog" :key="entry.revision">v0.{{ entry.revision }} · {{ entry.action }} · {{ entry.by }} · {{ formatDate(entry.at) }}<template v-if="entry.reason"> · Reason: {{ entry.reason }}</template></li></ul>
       </details>
     </template>
+    <mc-dialog :open="showUnlock" heading="Unlock Project Charter?" dimension="small" showclosebutton @closing="cancelUnlock">
+      <div class="charter-unlock-dialog">
+        <p>Explain why this submitted Project Charter needs to be reopened. The reason will be recorded in the change history.</p>
+        <mc-textarea label="Unlock reason" :value.prop="unlockReason" :disabled="busy || !leaseCanEdit" maxlength="2000" :rows="3" fit="medium" width="full-width" @input="unlockReason = $event.target.value" />
+        <div class="charter-unlock-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="busy" @click="cancelUnlock" />
+          <mc-button type="button" appearance="primary" label="Confirm unlock" :disabled="busy || !leaseCanEdit || !unlockReason.trim()" @click="unlock" />
+        </div>
+      </div>
+    </mc-dialog>
   </PageShell>
 </template>
 
@@ -168,6 +173,8 @@ import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import '@maersk-global/mds-components-core/mc-button'
+import '@maersk-global/mds-components-core/mc-dialog'
+import '@maersk-global/mds-components-core/mc-textarea'
 
 const route = useRoute()
 const charter = ref(null)
@@ -307,6 +314,12 @@ async function submit() {
 function cancelUnlock() {
   showUnlock.value = false
   unlockReason.value = ''
+}
+
+function openUnlockDialog() {
+  if (!leaseCanEdit.value || !charter.value?.canUnlock || busy.value) return
+  unlockReason.value = ''
+  showUnlock.value = true
 }
 
 async function unlock() {

@@ -686,11 +686,6 @@ const toRow = (r) => {
     businessCase: [
       { label: 'Annualised saving', value: cost(metrics.annualGrossBenefit), note: 'Net of GSC delivery cost' },
       { label: 'Transition cost', value: cost(metrics.adjustedOneTimeCost), note: 'Adjusted one-time cost' },
-      {
-        label: 'Payback',
-        value: metrics.paybackMonths == null ? '—' : `${metrics.paybackMonths} months`,
-        note: 'From go-live'
-      },
       { label: 'FTE released', value: `${fte.toFixed(1)} FTE`, note: 'Sending entity' }
     ],
     rationale: r.caseRationale || '',

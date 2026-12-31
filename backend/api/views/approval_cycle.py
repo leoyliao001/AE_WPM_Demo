@@ -210,6 +210,38 @@ def _project_rows(project, workflow, rows):
     return scoped
 
 
+def _can_access_budget_review(email, shared_rows=None):
+    if is_super_admin(email):
+        return True
+
+    shared_rows = load_approval_input_rows() if shared_rows is None else shared_rows
+    for row in shared_rows:
+        roles = roles_for(email, row.activity_function, [row.product], shared_rows)
+        if {"bpm", "fbp"}.intersection(roles):
+            return True
+
+    submissions = MigrationIntakeSubmission.objects.select_related("stakeholder_registration")
+    for project in submissions:
+        approval_rows = project_approval_rows(project, shared_rows)
+        roles = roles_for(email, project.function_name, project.products, approval_rows)
+        if {"bpm", "fbp"}.intersection(roles):
+            return True
+    return False
+
+
+@api_view(["GET"])
+def budget_review_access(request):
+    email = get_request_email(request)
+    if not email:
+        return Response(
+            {"error": "Sign in required. Missing SSO email."}, status=status.HTTP_401_UNAUTHORIZED
+        )
+    if not _can_access_budget_review(email):
+        return Response({"error": "Budget Review access is restricted to BPM, FBP, and Super Admin."},
+                        status=status.HTTP_403_FORBIDDEN)
+    return Response({"allowed": True})
+
+
 def approval_lease_permissions(project, email):
     workflow = ApprovalWorkflow.objects.filter(migration_request_id=project.migration_request_id).first()
     rows = _project_rows(project, workflow, load_approval_input_rows())
@@ -462,11 +494,14 @@ def list_approval_queue(request):
     admin = is_super_admin(email)
     if scope == "all" and not admin:
         return Response({"error": "Super Admin access is required to view all approval history."}, status=status.HTTP_403_FORBIDDEN)
+    shared_rows = load_approval_input_rows()
+    if scope == "bpm" and not _can_access_budget_review(email, shared_rows):
+        return Response({"error": "Budget Review access is restricted to BPM, FBP, and Super Admin."},
+                        status=status.HTTP_403_FORBIDDEN)
 
     from api.views.stakeholder_registration import _migration_team_people
 
     focal_options = _migration_team_people("Wpm_Focal")
-    shared_rows = load_approval_input_rows()
     request_id = str(request.query_params.get("migration_request_id") or "").strip()
     workflow_query = ApprovalWorkflow.objects.all()
     submissions = MigrationIntakeSubmission.objects.select_related("stakeholder_registration")
@@ -481,7 +516,7 @@ def list_approval_queue(request):
         approval_rows = _project_rows(submission, workflow, shared_rows)
         progress = _progress(workflow)
         my_roles = roles_for(email, submission.function_name, submission.products, approval_rows)
-        if scope == "bpm" and not (admin or "bpm" in my_roles):
+        if scope == "bpm" and not (admin or {"bpm", "fbp"}.intersection(my_roles)):
             continue
         decisions = {
             role: {

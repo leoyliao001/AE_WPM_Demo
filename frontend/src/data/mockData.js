@@ -139,7 +139,6 @@ export const projectMilestoneDetails = {
     items: [
       { label: 'Annual run-rate savings', value: '$1.25M', status: 'On Track' },
       { label: 'Productivity uplift', value: '18%', status: 'On Track' },
-      { label: 'Payback period', value: '14 months', status: 'On Track' },
       { label: 'Strategic priority', value: 'High', status: 'Confirmed' }
     ]
   },

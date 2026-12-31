@@ -91,6 +91,8 @@
 .leadership-dashboard .health-tile { align-content: start; background: #fff; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); display: grid; gap: 4px; justify-items: start; padding: 10px; text-align: left; }
 .health-tile[aria-pressed="true"] { outline: 2px solid #0073ab; outline-offset: -2px; }
 .health-tile strong { font-size: 20px; }
+.health-tile__count-row { align-items: center; display: flex; justify-content: space-between; width: 100%; }
+.health-tile__share { align-items: center; background: #d7effa; border: 1px solid #94cfe6; border-radius: 999px; box-sizing: border-box; color: #004f73; display: inline-flex; font-size: 15px; font-weight: 800; justify-content: center; min-width: 82px; padding: 7px 12px; white-space: nowrap; }
 .health-tile progress { accent-color: #0073ab; height: 8px; margin-top: 4px; width: 100%; }
 .health-section, .health-overview { margin-top: 12px; }
 .health-section { padding: 12px; }
@@ -192,6 +194,10 @@ button.health-pill { cursor: pointer; }
 .health-sidebar__stage-head h4 { font-size: 13px; margin: 0; }
 .health-sidebar__stage-head small { color: #5b6f82; margin-left: auto; }
 .health-sidebar__empty, .health-sidebar__reason { color: #5b6f82; margin: 6px 0 0; }
+.health-sidebar__manual-risks { background: #fff8e6; border: 1px solid #edcd7d; border-radius: 5px; color: #704d00; list-style: none; margin: 8px 0 0; padding: 8px 10px; }
+.health-sidebar__manual-risks li + li { border-top: 1px solid #edcd7d; margin-top: 6px; padding-top: 6px; }
+.health-sidebar__manual-risks strong, .health-sidebar__manual-risks span { display: block; }
+.health-sidebar__manual-risks span { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
 .health-sidebar__dates { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; }
 .health-sidebar__dates dt { color: #5b6f82; font-size: 11px; }
 .health-sidebar__dates dd { margin: 2px 0 0; }

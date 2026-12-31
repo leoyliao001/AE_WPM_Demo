@@ -76,6 +76,88 @@
       </span>
     </div>
 
+    <mc-dialog
+      :open="riskDialogOpen"
+      heading="Mark artefact At Risk"
+      dimension="small"
+      showclosebutton
+      hasfooterslot
+      @closing="closeRiskDialog"
+    >
+      <p v-if="riskTarget" class="phase-risk-dialog__context">{{ riskTarget.stageTitle }} · {{ riskTarget.label }}</p>
+      <mc-textarea
+        label="Comments (required)"
+        :value.prop="riskComment"
+        :disabled="savingRisk"
+        maxlength="2000"
+        :rows="4"
+        fit="medium"
+        width="full-width"
+        @input="riskComment = $event.target.value"
+      />
+      <mc-notification
+        v-if="riskError"
+        appearance="error"
+        fit="medium"
+        heading="Unable to mark At Risk"
+        :body="riskError"
+        role="alert"
+      />
+      <mc-button
+        slot="secondaryAction"
+        type="button"
+        appearance="neutral"
+        variant="outlined"
+        label="Cancel"
+        :disabled="savingRisk"
+        @click="closeRiskDialog"
+      />
+      <mc-button
+        slot="primaryAction"
+        type="button"
+        appearance="primary"
+        :label="savingRisk ? 'Saving…' : 'Save At Risk'"
+        :disabled="savingRisk || !riskComment.trim()"
+        @click="saveRisk"
+      />
+    </mc-dialog>
+
+    <mc-dialog
+      :open="riskHistoryOpen"
+      :heading="riskHistoryTarget ? `At Risk history · ${riskHistoryTarget.label}` : 'At Risk history'"
+      dimension="medium"
+      showclosebutton
+      hasfooterslot
+      @closing="closeRiskHistory"
+    >
+      <p v-if="riskHistoryTarget" class="phase-risk-dialog__context">
+        {{ riskHistoryTarget.stageTitle }} · Changes are visible to all project viewers.
+      </p>
+      <ol v-if="riskHistoryTarget?.entries.length" class="phase-risk-history">
+        <li v-for="(entry, index) in riskHistoryTarget.entries" :key="`${entry.changedAt}-${index}`">
+          <div class="phase-risk-history__head">
+            <strong>{{ riskEventLabel(entry.action) }}</strong>
+            <time :datetime="entry.changedAt">{{ formatRiskEventDate(entry.changedAt) }}</time>
+          </div>
+          <p>By {{ entry.changedBy }} · {{ entry.previousAtRisk ? 'At Risk' : 'Not At Risk' }} → {{ entry.atRisk ? 'At Risk' : 'Not At Risk' }}</p>
+          <div v-if="entry.previousComment !== entry.comment" class="phase-risk-history__comments">
+            <p><strong>Previous comment:</strong> {{ entry.previousComment || 'None' }}</p>
+            <p><strong>New comment:</strong> {{ entry.comment || 'None' }}</p>
+          </div>
+          <p v-else-if="entry.comment" class="phase-risk-history__comment"><strong>Comment:</strong> {{ entry.comment }}</p>
+        </li>
+      </ol>
+      <p v-else class="phase-risk-history__empty">No At Risk changes recorded for this artefact.</p>
+      <mc-button
+        slot="primaryAction"
+        type="button"
+        appearance="neutral"
+        variant="outlined"
+        label="Close"
+        @click="closeRiskHistory"
+      />
+    </mc-dialog>
+
     <section class="artefact-board" aria-label="Artefact Status">
       <header class="artefact-board__head">
         <div>
@@ -162,7 +244,7 @@
                 v-for="item in stage.items.slice(0, isArtefactStageExpanded(stage.id) ? stage.items.length : 4)"
                 :key="item.label"
                 class="artefact-item"
-                :class="`artefact-item--${item.status}`"
+                :class="`artefact-item--${itemDisplayStatus(item)}`"
               >
                 <button
                   v-if="item.source && TILE_ROUTES[item.source]"
@@ -172,11 +254,14 @@
                   @click="goToStep(item.source, 'tile')"
                 >
                   <span class="artefact-item__icon">
-                    <mc-icon :icon="item.status === 'secured' ? 'mi-file-check' : 'mi-file'" size="14" />
+                    <mc-icon :icon="isItemComplete(item) ? 'mi-file-check' : 'mi-file'" size="14" />
                   </span>
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
-                    <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
+                    <span class="artefact-item__status" :class="`artefact-item__status--${itemDisplayStatus(item)}`">
+                      {{ itemDisplayLabel(item) }}
+                    </span>
+                    <span v-if="item.manualAtRisk" class="artefact-item__risk-comment">Comment: {{ item.riskComment }}</span>
                     <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
                     <span v-if="item.openItems" class="artefact-item__review">{{ item.openItems }} open items</span>
                   </span>
@@ -184,15 +269,30 @@
                 </button>
                 <template v-else>
                   <span class="artefact-item__icon">
-                    <mc-icon :icon="item.status === 'secured' ? 'mi-file-check' : 'mi-file'" size="14" />
+                    <mc-icon :icon="isItemComplete(item) ? 'mi-file-check' : 'mi-file'" size="14" />
                   </span>
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
-                    <span class="artefact-item__status">{{ ARTEFACT_STATUS_LABEL[item.status] }}</span>
+                    <span class="artefact-item__status" :class="`artefact-item__status--${itemDisplayStatus(item)}`">
+                      {{ itemDisplayLabel(item) }}
+                    </span>
+                    <span v-if="item.manualAtRisk" class="artefact-item__risk-comment">Comment: {{ item.riskComment }}</span>
                     <span v-if="item.needsReview" class="artefact-item__review">Needs review</span>
                     <span v-if="item.openItems" class="artefact-item__review">{{ item.openItems }} open items</span>
                   </span>
                 </template>
+                <div v-if="item.riskHistory?.length || (canManageRisk && item.source !== 'gantt')" class="artefact-item__risk-actions">
+                  <button
+                    v-if="item.riskHistory?.length"
+                    type="button"
+                    class="artefact-item__risk-history"
+                    @click="openRiskHistory(stage, item)"
+                  >History ({{ item.riskHistory.length }})</button>
+                  <template v-if="canManageRisk && item.source !== 'gantt'">
+                    <button v-if="item.manualAtRisk" type="button" @click="clearRisk(stage, item)">Clear At Risk</button>
+                    <button v-else type="button" @click="openRiskDialog(stage, item)">Mark At Risk</button>
+                  </template>
+                </div>
               </li>
             </ul>
             <button
@@ -232,6 +332,9 @@ import { fetchMyAttributesAccess } from '../utils/attributesAccess.js'
 import '@maersk-global/mds-components-core/mc-icon'
 import '@maersk-global/mds-components-core/mc-tag'
 import '@maersk-global/mds-components-core/mc-button'
+import '@maersk-global/mds-components-core/mc-dialog'
+import '@maersk-global/mds-components-core/mc-textarea'
+import '@maersk-global/mds-components-core/mc-notification'
 
 const route = useRoute()
 const router = useRouter()
@@ -244,6 +347,14 @@ const selectedProjectId = ref(String(route.query.project || ''))
 const progress = ref(null)
 const loadingProject = ref(false)
 const projectError = ref('')
+const riskDialogOpen = ref(false)
+const riskTarget = ref(null)
+const riskComment = ref('')
+const riskError = ref('')
+const savingRisk = ref(false)
+const riskHistoryOpen = ref(false)
+const riskHistoryTarget = ref(null)
+const canManageRisk = computed(() => !!progress.value?.canManageRisk)
 
 const comboboxEl = ref(null)
 const searchTerm = ref('')
@@ -346,16 +457,33 @@ const goToStep = async (stepId, kind) => {
 }
 
 const ARTEFACT_LEGEND = [
+  { status: 'at_risk', label: 'At Risk' },
+  { status: 'completed', label: 'Completed' },
   { status: 'secured', label: 'Secured' },
   { status: 'in_progress', label: 'In progress' },
   { status: 'not_started', label: 'Not started' }
 ]
 
+const GANTT_STATUS_LABEL = {
+  completed: 'Completed',
+  in_progress: 'In Progress',
+  not_started: 'Not Started'
+}
+
 const ARTEFACT_STATUS_LABEL = {
+  at_risk: 'At Risk',
   secured: 'Secured',
   in_progress: 'In progress',
   not_started: 'Not started'
 }
+
+const itemDisplayStatus = (item) => item.manualAtRisk ? 'at_risk' : item.ganttStatus || item.status
+const itemDisplayLabel = (item) => item.manualAtRisk
+  ? ARTEFACT_STATUS_LABEL.at_risk
+  : GANTT_STATUS_LABEL[item.ganttStatus] || ARTEFACT_STATUS_LABEL[item.status]
+const isItemComplete = (item) => item.manualAtRisk
+  ? false
+  : item.ganttStatus ? item.ganttStatus === 'completed' : item.status === 'secured'
 
 // Display skeleton; item statuses come from the backend progress endpoint
 // (api/services/project_progress.py), which defines the same stages and items.
@@ -430,6 +558,7 @@ const ARTEFACT_STAGES = [
     color: '#2d8cff',
     items: [
       { label: 'Gantt', source: 'gantt', ganttStage: 'close_realize_value' },
+      { label: 'Resources (FTE)', source: 'resources' },
       { label: 'Lessons Learnt', source: 'lessons_learnt' },
       { label: 'Decisions & Agreements', source: 'bau_controls' }
     ]
@@ -459,14 +588,26 @@ const artefactStages = computed(() =>
       return {
         ...item,
         status: state?.status || 'not_started',
+        manualAtRisk: !!state?.manualAtRisk,
+        riskComment: state?.riskComment || '',
+        riskHistory: state?.riskHistory || [],
         needsReview: !!state?.needsReview,
         openItems: state?.openItems || 0,
       }
     })
     const secured = items.filter((item) => item.status === 'secured').length
     const pct = items.length ? Math.round((secured / items.length) * 100) : 0
-    const rag = ragFromPct(pct)
-    return { ...stage, items, secured, pct, rag, gateLabel: gateLabelFromRag(rag) }
+    const manualAtRisk = items.some((item) => item.manualAtRisk)
+    const rag = manualAtRisk ? 'amber' : ragFromPct(pct)
+    return {
+      ...stage,
+      items,
+      secured,
+      pct,
+      rag,
+      manualAtRisk,
+      gateLabel: manualAtRisk ? 'At Risk' : gateLabelFromRag(rag),
+    }
   })
 )
 
@@ -478,9 +619,83 @@ const artefactTotals = computed(() => {
     total,
     secured,
     pct: total ? Math.round((secured / total) * 100) : 0,
-    atRiskStages: stages.filter((stage) => stage.rag !== 'green').length
+    atRiskStages: stages.filter((stage) => stage.manualAtRisk).length
   }
 })
+
+const openRiskDialog = (stage, item) => {
+  riskTarget.value = { stageId: stage.id, stageTitle: stage.title, source: item.source, label: item.label }
+  riskComment.value = ''
+  riskError.value = ''
+  riskDialogOpen.value = true
+}
+
+const closeRiskDialog = () => {
+  riskDialogOpen.value = false
+}
+
+const openRiskHistory = (stage, item) => {
+  riskHistoryTarget.value = {
+    stageTitle: stage.title,
+    label: item.label,
+    entries: item.riskHistory || [],
+  }
+  riskHistoryOpen.value = true
+}
+
+const closeRiskHistory = () => {
+  riskHistoryOpen.value = false
+}
+
+const riskEventLabel = (action) => ({
+  marked: 'Marked At Risk',
+  comment_updated: 'Updated risk comment',
+  cleared: 'Cleared At Risk',
+}[action] || 'Risk updated')
+
+const formatRiskEventDate = (value) => {
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
+}
+
+const saveRisk = async () => {
+  if (!riskTarget.value || !selectedProjectId.value || savingRisk.value) return
+  savingRisk.value = true
+  riskError.value = ''
+  try {
+    const { data } = await axios.post(`/api/migration-dashboard/projects/${selectedProjectId.value}/phase-artefact-risk/`, {
+      stage: riskTarget.value.stageId,
+      artefact: riskTarget.value.source,
+      atRisk: true,
+      comment: riskComment.value.trim(),
+    })
+    if (!data.manualAtRisk) throw new Error('The server did not confirm the At Risk update.')
+    riskDialogOpen.value = false
+    await loadProjectData(selectedProjectId.value)
+  } catch (error) {
+    riskError.value = error?.response?.data?.error ?? 'Unable to save the At Risk status.'
+  } finally {
+    savingRisk.value = false
+  }
+}
+
+const clearRisk = async (stage, item) => {
+  if (!selectedProjectId.value || savingRisk.value) return
+  savingRisk.value = true
+  projectError.value = ''
+  try {
+    await axios.post(`/api/migration-dashboard/projects/${selectedProjectId.value}/phase-artefact-risk/`, {
+      stage: stage.id,
+      artefact: item.source,
+      atRisk: false,
+    })
+    await loadProjectData(selectedProjectId.value)
+  } catch (error) {
+    projectError.value = error?.response?.data?.error ?? 'Unable to clear the At Risk status.'
+  } finally {
+    savingRisk.value = false
+  }
+}
 
 const loadProjects = async () => {
   loadingProjects.value = true
@@ -740,6 +955,14 @@ onBeforeUnmount(() => {
 
 .artefact-dot--secured {
   background: #16a34a;
+}
+
+.artefact-dot--completed {
+  background: #16a34a;
+}
+
+.artefact-dot--at_risk {
+  background: #e05252;
 }
 
 .artefact-dot--rag-green {
@@ -1012,6 +1235,15 @@ onBeforeUnmount(() => {
   border-left-color: #16a34a;
 }
 
+.artefact-item--completed {
+  border-left-color: #16a34a;
+}
+
+.artefact-item--at_risk {
+  background: #fff5f5;
+  border-left-color: #e05252;
+}
+
 .artefact-item--in_progress {
   border-left-color: #70b9e8;
 }
@@ -1029,6 +1261,14 @@ onBeforeUnmount(() => {
 
 .artefact-item--secured .artefact-item__icon {
   background: #16a34a;
+}
+
+.artefact-item--completed .artefact-item__icon {
+  background: #16a34a;
+}
+
+.artefact-item--at_risk .artefact-item__icon {
+  background: #e05252;
 }
 
 .artefact-item--in_progress .artefact-item__icon {
@@ -1066,6 +1306,63 @@ onBeforeUnmount(() => {
   color: #15803d;
 }
 
+.artefact-item--completed .artefact-item__status {
+  color: #15803d;
+}
+
+.artefact-item__status--at_risk {
+  color: #c62828;
+  font-weight: 700;
+}
+
+.artefact-item__status--completed {
+  color: #15803d;
+}
+
+.artefact-item__risk-comment {
+  color: #805b00;
+  display: block;
+  font-size: 10px;
+  line-height: 1.35;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+
+.artefact-item__risk-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-self: center;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.artefact-item__risk-actions button {
+  background: #fff;
+  border: 1px solid #d6a64a;
+  border-radius: 4px;
+  color: #805b00;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
+.artefact-item__risk-actions button:hover {
+  background: #fff3d4;
+}
+
+.artefact-item__risk-actions .artefact-item__risk-history {
+  border-color: #9ab4c4;
+  color: #155677;
+}
+
+.artefact-item__risk-actions .artefact-item__risk-history:hover {
+  background: #edf7fb;
+}
+
 .artefact-item__review {
   color: #805b00;
   display: block;
@@ -1100,7 +1397,7 @@ onBeforeUnmount(() => {
 }
 
 .artefact-gate--amber {
-  background: #eaa227;
+  background: #e05252;
 }
 
 .artefact-gate--red {
@@ -2003,5 +2300,58 @@ onBeforeUnmount(() => {
   .project-picker__quick-access {
     margin-left: 0;
   }
+}
+
+.phase-risk-dialog__context {
+  color: #647789;
+  margin: 0 0 16px;
+}
+
+.phase-risk-history {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  margin: 12px 0 0;
+  max-height: min(55vh, 480px);
+  overflow: auto;
+  padding: 0;
+}
+
+.phase-risk-history li {
+  background: #f5f8fa;
+  border: 1px solid #d5e0e7;
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.phase-risk-history__head {
+  align-items: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  justify-content: space-between;
+}
+
+.phase-risk-history time,
+.phase-risk-history li > p,
+.phase-risk-history__comments p {
+  color: #526878;
+  font-size: 12px;
+}
+
+.phase-risk-history li > p,
+.phase-risk-history__comments p {
+  margin: 6px 0 0;
+}
+
+.phase-risk-history__comments {
+  border-top: 1px solid #d5e0e7;
+  margin-top: 8px;
+  padding-top: 6px;
+}
+
+.phase-risk-history__empty {
+  color: #647789;
+  margin: 0;
 }
 </style>

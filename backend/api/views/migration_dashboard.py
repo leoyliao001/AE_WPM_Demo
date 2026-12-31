@@ -28,6 +28,7 @@ from api.services.migration_dashboard import (
 )
 from api.services.approval_notifications import send_next_stage_notification
 from api.services.project_page_edit_lease import require_write
+from api.services.project_phase_risks import can_manage_phase_risk
 from api.services.project_progress import project_progress
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,9 @@ def list_projects(request):
         if portfolio_scope == "mine":
             project_ids = _portfolio_mine_project_ids(portfolio_email, managers, wpm_focals)
             qs = qs.filter(pk__in=project_ids)
-        qs = qs.select_related("stakeholder_registration", "gantt_plan")
+        qs = qs.select_related("stakeholder_registration", "gantt_plan").prefetch_related(
+            "phase_artefact_risks"
+        )
     submissions = list(qs)
     rows = [serialize_project_overview(item) for item in submissions]
 
@@ -193,7 +196,10 @@ def project_progress_detail(request, project_id: int):
     except MigrationIntakeSubmission.DoesNotExist:
         return Response({"error": "Project not found."}, status=status.HTTP_404_NOT_FOUND)
 
-    return Response(project_progress(submission))
+    data = project_progress(submission, include_risk_history=True)
+    email = normalize_email(get_request_email(request))
+    can_manage_risk = can_manage_phase_risk(submission, email)
+    return Response({**data, "canManageRisk": can_manage_risk})
 
 
 def _safe_project_progress(project):

@@ -7,7 +7,10 @@
     <ul v-if="financials?.warnings?.length" class="bc-warning" aria-label="Financial calculation warnings"><li v-for="(message, index) in financials.warnings" :key="index">{{ message }}</li></ul>
     <div class="bc-metrics">
       <article v-for="metric in metrics" :key="metric.key">
-        <span>{{ metric.label }}</span><strong>{{ display(financials?.metrics?.[metric.key], metric.unit) }}</strong>
+        <div class="bc-metric-heading" :title="metric.formula" :aria-label="`${metric.label}. Calculation: ${metric.formula}`" tabindex="0">
+          <span>{{ metric.label }}</span><span class="bc-metric-info" aria-hidden="true">i</span>
+        </div>
+        <strong>{{ display(financials?.metrics?.[metric.key], metric.unit) }}</strong>
       </article>
     </div>
     <div class="bc-scroll">
@@ -35,14 +38,13 @@
 <script setup>
 defineProps({ financials: Object, stale: Boolean })
 const metrics = [
-  { key: 'currentAnnualCost', label: 'Current annual cost', unit: 'USD' },
-  { key: 'futureAnnualCost', label: 'Future annual cost', unit: 'USD' },
-  { key: 'annualGrossBenefit', label: 'Annual gross benefit', unit: 'USD' },
-  { key: 'benefitPercent', label: 'Benefit', unit: '%' },
-  { key: 'netFirstYearBenefit', label: 'Net first-year benefit', unit: 'USD' },
-  { key: 'recurringAnnualBenefit', label: 'Recurring annual benefit', unit: 'USD' },
-  { key: 'paybackMonths', label: 'Payback', unit: 'months' },
-  { key: 'adjustedOneTimeCost', label: 'Adjusted one-time cost', unit: 'USD' }
+  { key: 'currentAnnualCost', label: 'Current annual cost', unit: 'USD', formula: 'Sum by job level: locked Migratable FTE × source annual cost per FTE × USD conversion rate.' },
+  { key: 'futureAnnualCost', label: 'Future annual cost', unit: 'USD', formula: 'Sum by job level: locked Migratable FTE × destination annual cost per FTE × USD conversion rate.' },
+  { key: 'annualGrossBenefit', label: 'Annual gross benefit', unit: 'USD', formula: 'Current annual cost − Future annual cost.' },
+  { key: 'benefitPercent', label: 'Benefit', unit: '%', formula: 'Annual gross benefit ÷ Current annual cost × 100. Undefined when current annual cost is zero.' },
+  { key: 'netFirstYearBenefit', label: 'Net first-year benefit', unit: 'USD', formula: 'Annual gross benefit − Adjusted one-time cost.' },
+  { key: 'recurringAnnualBenefit', label: 'Recurring annual benefit', unit: 'USD', formula: 'Equal to annual gross benefit, using the full recurring run-rate.' },
+  { key: 'adjustedOneTimeCost', label: 'Adjusted one-time cost', unit: 'USD', formula: 'One-time migration cost + Adjustment.' }
 ]
 function display(value, unit = '') {
   if (value === null || value === undefined || value === '') return '—'

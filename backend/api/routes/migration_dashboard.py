@@ -25,7 +25,7 @@ from api.views.people_consultation import (
 )
 from api.views.business_case import (
     get_business_case, save_business_case, list_business_cases, delete_business_case, search_business_case_people,
-    cost_rates, delete_cost_rate,
+    cost_rates, delete_cost_rate, project_business_case_cost_rates,
 )
 
 from api.views.migration_dashboard import (
@@ -36,6 +36,7 @@ from api.views.migration_dashboard import (
     submit_business_case,
 )
 from api.views.project_gantt import project_gantt, project_gantt_milestone_completion, project_gantt_people
+from api.views.project_phase_risks import project_phase_artefact_risk
 from api.views.project_charter import (
     get_project_charter,
     save_project_charter,
@@ -114,6 +115,8 @@ urlpatterns = [
     path("cost-rates/", cost_rates, name="business-case-cost-rates"),
     path("cost-rates/<int:rate_id>/", delete_cost_rate, name="business-case-cost-rate-delete"),
     path("projects/<int:project_id>/business-case/", get_business_case, name="online-business-case"),
+    path("projects/<int:project_id>/business-case/cost-rates/", project_business_case_cost_rates, name="project-business-case-cost-rates"),
+    path("projects/<int:project_id>/business-case/cost-rates/<int:rate_id>/", project_business_case_cost_rates, name="project-business-case-cost-rate"),
     path("projects/<int:project_id>/business-case/people/", search_business_case_people, name="business-case-people-search"),
     path("projects/<int:project_id>/business-case/save/", save_business_case, name="online-business-case-save"),
     path("projects/<int:project_id>/business-case/delete/", delete_business_case, name="online-business-case-delete"),
@@ -160,6 +163,11 @@ urlpatterns = [
         name="scope-statement-evidence-download",
     ),
     path("projects/<int:project_id>/progress/", project_progress_detail, name="migration-dashboard-project-progress"),
+    path(
+        "projects/<int:project_id>/phase-artefact-risk/",
+        project_phase_artefact_risk,
+        name="migration-dashboard-project-phase-artefact-risk",
+    ),
     path("projects/<int:project_id>/", project_detail, name="migration-dashboard-project-detail"),
     path(
         "projects/<int:project_id>/business-case/submit/",

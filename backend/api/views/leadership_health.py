@@ -4,11 +4,19 @@ from django.db.models import Sum
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import MigrationIntakeSubmission, ScopeStatementLineAllocation
+from api.models import MigrationIntakeSubmission, ProjectPhaseArtefactRisk, ScopeStatementLineAllocation
 from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.lifecycle_stage import project_lifecycle_status
 from api.services.migration_dashboard import _parse_fte, _serialize_assigned_team_people
-from api.services.project_stage_health import COMPLETED, NOT_PLANNED, at_risk_days, project_stage_health
+from api.services.project_stage_health import (
+    AT_RISK,
+    COMPLETED,
+    NOT_PLANNED,
+    ON_TRACK,
+    apply_phase_artefact_risks,
+    at_risk_days,
+    project_stage_health,
+)
 from api.views.stakeholder_registration import _migration_team_people
 
 
@@ -37,7 +45,15 @@ def leadership_health(request):
         return Response({"error": "Sign in required."}, status=401)
 
     # The dashboard reports on every platform project; project pages keep their own access rules.
-    projects = MigrationIntakeSubmission.objects.select_related("stakeholder_registration", "gantt_plan")
+    projects = list(MigrationIntakeSubmission.objects.select_related(
+        "stakeholder_registration", "gantt_plan"
+    ).order_by("project_name", "pk"))
+    risks_by_project = {}
+    for risk in ProjectPhaseArtefactRisk.objects.filter(
+        project_id__in=[project.pk for project in projects],
+        is_at_risk=True,
+    ):
+        risks_by_project.setdefault(risk.project_id, []).append(risk)
     team_options = {
         "wpm_focals": _migration_team_people("Wpm_Focal"),
         "migration_manager": _migration_team_people("Manager"),
@@ -47,8 +63,14 @@ def leadership_health(request):
     return Response({
         "atRiskDays": at_risk_days(),
         "projects": [
-            _project_payload(project, team_options, today, country_fte_by_project.get(project.pk, {}))
-            for project in projects.order_by("project_name", "pk")
+            _project_payload(
+                project,
+                team_options,
+                today,
+                country_fte_by_project.get(project.pk, {}),
+                risks_by_project.get(project.pk, []),
+            )
+            for project in projects
         ],
     })
 
@@ -72,10 +94,18 @@ def _country_fte_by_project():
     return country_fte_by_project
 
 
-def _project_payload(project, team_options, today, country_fte=None):
+def _project_payload(project, team_options, today, country_fte=None, phase_risks=()):
     lifecycle = project_lifecycle_status(project)
     stages = project_stage_health(project, today)
+    manual_at_risk = apply_phase_artefact_risks(stages, phase_risks)
     current = next((stage for stage in stages if stage["id"] == lifecycle["lifecycleStage"]), None)
+    health = (
+        AT_RISK if manual_at_risk
+        else COMPLETED if lifecycle["lifecycleCompleted"]
+        else current["health"] if current else NOT_PLANNED
+    )
+    if health == AT_RISK and not manual_at_risk:
+        health = ON_TRACK
     return {
         "id": project.pk,
         "project": project.project_name,
@@ -87,7 +117,8 @@ def _project_payload(project, team_options, today, country_fte=None):
         "fte": _parse_fte(project.fte_number),
         "countryFte": country_fte or {},
         **lifecycle,
-        "health": COMPLETED if lifecycle["lifecycleCompleted"] else current["health"] if current else NOT_PLANNED,
+        "health": health,
+        "manualAtRisk": manual_at_risk,
         "stages": stages,
         "targetStartDate": project.target_start_date,
         "targetEndDate": project.target_end_date,

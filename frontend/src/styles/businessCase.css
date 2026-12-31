@@ -35,6 +35,10 @@ ul.bc-error, ul.bc-warning { padding-left: 34px; }
 .bc-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 20px 0; }
 .bc-metrics article { border: 1px solid #e1e9ee; border-radius: 8px; background: #f5f8fa; padding: 16px; }
 .bc-metrics span { display: block; color: #607989; font-size: 12px; margin-bottom: 10px; }
+.bc-metrics .bc-metric-heading { display: flex; align-items: center; gap: 6px; min-height: 20px; margin-bottom: 10px; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.bc-metrics .bc-metric-heading > span:first-child { margin: 0; }
+.bc-metrics .bc-metric-heading .bc-metric-info { display: inline-grid; flex: 0 0 16px; width: 16px; height: 16px; place-items: center; margin: 0; border-radius: 50%; background: #e4eef5; color: #17364b; font-size: 10px; font-weight: 700; text-decoration: none; }
+.bc-metrics .bc-metric-heading:focus-visible { outline: 2px solid #009fda; outline-offset: 3px; }
 .bc-metrics strong { font-size: 20px; overflow-wrap: anywhere; }
 .bc-scroll { overflow-x: auto; }
 .bc-page table { border-collapse: collapse; width: 100%; text-align: left; font-size: 13px; }
@@ -114,6 +118,28 @@ ul.bc-error, ul.bc-warning { padding-left: 34px; }
 .bc-workspace .bc-headcount-table thead th:last-child, .bc-workspace .bc-headcount-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .bc-workspace .bc-headcount-table th, .bc-workspace .bc-headcount-table td { padding: 9px 12px; }
 .bc-workspace .bc-headcount-table caption { padding: 3px 0 10px; font-size: 12px; font-weight: 600; text-align: left; }
+.bc-workspace .bc-project-rates-table { min-width: 980px; table-layout: auto; }
+.bc-workspace .bc-project-rates-table th, .bc-workspace .bc-project-rates-table td { padding: 12px 14px; vertical-align: middle; }
+.bc-workspace .bc-project-rates-table th:first-child { width: 20%; text-align: left; }
+.bc-workspace .bc-project-rates-table th:nth-child(2) { width: 10%; }
+.bc-workspace .bc-project-rates-table th:nth-child(3) { width: 8%; }
+.bc-workspace .bc-project-rates-table th:nth-child(4) { width: 18%; }
+.bc-workspace .bc-project-rates-table th:nth-child(5) { width: 17%; }
+.bc-workspace .bc-project-rates-table th:nth-child(6) { width: 14%; }
+.bc-workspace .bc-project-rates-table th:last-child { width: 13%; }
+.bc-workspace .bc-project-rates-table thead th { white-space: nowrap; }
+.bc-workspace .bc-project-rate-number { white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+.bc-workspace .bc-project-rate-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.bc-workspace .bc-project-rate-actions mc-button { flex: 0 0 auto; }
+.bc-workspace .bc-project-rates-dialog { text-align: center; }
+.bc-workspace .bc-project-rates-dialog .bc-actions,
+.bc-workspace .bc-project-rates-dialog .bc-project-rate-actions { justify-content: center; }
+.bc-workspace .bc-project-rates-dialog .bc-fields label { align-items: center; text-align: center; }
+.bc-workspace .bc-project-rates-dialog :is(input, select, textarea) { text-align: center; }
+.bc-workspace .bc-project-rates-dialog .bc-project-rates-table th,
+.bc-workspace .bc-project-rates-dialog .bc-project-rates-table td { text-align: center; }
+.bc-workspace .bc-project-rates-dialog .bc-project-rates-table caption { text-align: center; }
+.bc-workspace .bc-project-rates-dialog .bc-project-rate-number { text-align: center; }
 .bc-workspace .bc-headcount-note { grid-column: 1 / -1; margin: 0; padding: 12px 4px 0; border-top: 1px solid #e1e9ef; color: var(--bc-muted); font-size: 12px; line-height: 1.55; }
 .bc-workspace table { font-size: 14px; }
 .bc-workspace th { background: #f5f7f9; color: #536574; font-size: 12px; font-weight: 500; }

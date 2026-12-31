@@ -13,8 +13,34 @@ from api.services.project_stage_health import (
     project_gantt_context,
     project_stage_health,
 )
+from api.models import ProjectPhaseArtefactRisk, ProjectPhaseArtefactRiskEvent
 
 SECURED, IN_PROGRESS, NOT_STARTED = "secured", "in_progress", "not_started"
+
+PHASE_TO_GANTT_STAGE = {
+    "initiating": "initiate",
+    "planning": "plan",
+    "executing": "execute",
+    "monitor-control": "monitor_control",
+    "closing": "close_realize_value",
+}
+
+SOURCE_TO_GANTT_ARTEFACT = {
+    "stakeholders": "stakeholder-registration",
+    "opportunity": "opportunity-assessment",
+    "scope_statement": "scope-statement",
+    "business_case": "business-case",
+    "project_charter": "project-charter",
+    "approvals": "approvals",
+    "people_consultation": "people-consultation",
+    "resources": "resources",
+    "access_enablement": "access-enablement",
+    "business_impact_analysis": "safety-resilience",
+    "knowledge-transfer": "knowledge-transfer",
+    "baseline_kpis": "baseline-kpis",
+    "lessons_learnt": "lessons-learnt",
+    "bau_controls": "decisions-agreements",
+}
 
 # Toll Gates artefact source -> Gantt phase tracker task id.
 SOURCE_PHASE_IDS = {
@@ -66,6 +92,7 @@ TOLL_GATE_STAGES = [
     ]},
     {"id": "closing", "title": "Close & Realise Value", "items": [
         ("Gantt", "gantt:close_realize_value"),
+        ("Resources (FTE)", "resources"),
         ("Lessons Learnt", "lessons_learnt"),
         ("Decisions & Agreements", "bau_controls"),
     ]},
@@ -116,29 +143,75 @@ def schedule_rag(stage_health, lifecycle):
     return HEALTH_TO_RAG[current["health"]] if current else RAG_NOT_PLANNED
 
 
-def project_progress(project, today=None):
+def project_progress(project, today=None, include_risk_history=False):
     states, cohort_mode, tree = project_gantt_context(project)
+    prefetched_risks = getattr(project, "_prefetched_objects_cache", {}).get("phase_artefact_risks")
+    risk_by_key = {
+        (risk.stage, risk.artefact_id): risk
+        for risk in (
+            prefetched_risks
+            if prefetched_risks is not None
+            else ProjectPhaseArtefactRisk.objects.filter(project=project)
+        )
+    }
+    risk_history_by_key = {}
+    if include_risk_history:
+        prefetched_events = getattr(project, "_prefetched_objects_cache", {}).get(
+            "phase_artefact_risk_events"
+        )
+        events = (
+            prefetched_events
+            if prefetched_events is not None
+            else ProjectPhaseArtefactRiskEvent.objects.filter(project=project).order_by(
+                "-changed_at", "-pk"
+            )
+        )
+        for event in events:
+            risk_history_by_key.setdefault(
+                (event.stage, event.artefact_id), []
+            ).append({
+                "action": event.action,
+                "changedBy": event.changed_by,
+                "changedAt": event.changed_at.isoformat(),
+                "previousAtRisk": event.previous_at_risk,
+                "atRisk": event.at_risk,
+                "previousComment": event.previous_comment,
+                "comment": event.comment,
+            })
 
     stages = []
     for stage in TOLL_GATE_STAGES:
+        gantt_stage_id = PHASE_TO_GANTT_STAGE[stage["id"]]
+        gantt_stage_data = next((entry for entry in tree["stages"] if entry["id"] == gantt_stage_id), None)
         items = []
         for label, source in stage["items"]:
             if source.startswith("gantt:"):
-                gantt_stage = source.split(":", 1)[1]
+                gantt_item_stage = source.split(":", 1)[1]
                 items.append({
                     "label": label,
                     "source": "gantt",
-                    "ganttStage": gantt_stage,
-                    "status": _gantt_stage_status(tree, cohort_mode, gantt_stage),
+                    "ganttStage": gantt_item_stage,
+                    "status": _gantt_stage_status(tree, cohort_mode, gantt_item_stage),
                     "needsReview": False,
                     "openItems": 0,
                 })
                 continue
             state = states.get(SOURCE_PHASE_IDS[source], {})
+            gantt_artefact_id = SOURCE_TO_GANTT_ARTEFACT[source]
+            gantt_artefact = next(
+                (entry for entry in gantt_stage_data["artefacts"] if entry["id"] == gantt_artefact_id),
+                None,
+            ) if gantt_stage_data else None
+            risk = risk_by_key.get((gantt_stage_id, gantt_artefact_id))
             items.append({
                 "label": label,
                 "source": source,
                 "status": state.get("status", NOT_STARTED),
+                "ganttStatus": gantt_artefact["status"] if gantt_artefact else NOT_STARTED,
+                "riskArtefactId": gantt_artefact_id,
+                "manualAtRisk": bool(risk and risk.is_at_risk),
+                "riskComment": risk.comment if risk and risk.is_at_risk else "",
+                "riskHistory": risk_history_by_key.get((gantt_stage_id, gantt_artefact_id), []),
                 "needsReview": bool(state.get("needsReview")),
                 "openItems": state.get("openItems", 0) if source == "people_consultation" else 0,
             })

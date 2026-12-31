@@ -143,7 +143,7 @@ def _calculate_financials(intake, scope, inputs):
                              "futureCost": money(future_cost)})
     metrics = {key: None for key in (
         "currentAnnualCost", "futureAnnualCost", "annualGrossBenefit", "benefitPercent",
-        "netFirstYearBenefit", "recurringAnnualBenefit", "paybackMonths", "adjustedOneTimeCost",
+        "netFirstYearBenefit", "recurringAnnualBenefit", "adjustedOneTimeCost",
     )}
     baseline = inputs.get("oneTimeCost", "")
     if baseline in ("", None):
@@ -160,13 +160,10 @@ def _calculate_financials(intake, scope, inputs):
                 "currentAnnualCost": money(current), "futureAnnualCost": money(future),
                 "annualGrossBenefit": money(gross), "benefitPercent": money(gross / current * 100) if current else None,
                 "netFirstYearBenefit": money(gross - adjusted), "recurringAnnualBenefit": money(gross),
-                "paybackMonths": money(adjusted * 12 / gross) if gross > 0 else None,
                 "adjustedOneTimeCost": money(adjusted),
             })
             if current == 0:
                 warnings.append("Benefit percentage is undefined because current annual cost is zero.")
-            if gross <= 0:
-                warnings.append("There is no positive annual benefit; a payback period cannot be calculated.")
     warnings.append("First-year benefit follows the specified full run-rate formula.")
     return {"ready": not errors, "errors": errors, "warnings": warnings, "currency": "USD",
             "metrics": metrics, "rows": rows, "rateBasis": rates}

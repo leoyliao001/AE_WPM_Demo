@@ -5,7 +5,12 @@ from datetime import timedelta
 from django.utils import timezone
 
 from api.models import ApprovalWorkflow, ProjectGanttPlan, ScopeStatement, StakeholderRegistration
-from api.views.project_gantt import _phase_tracker_states, _resource_cohort_names, merge_gantt_tasks_with_template
+from api.views.project_gantt import (
+    _gantt_cohort_configuration,
+    _phase_tracker_states,
+    _resource_cohort_names,
+    merge_gantt_tasks_with_template,
+)
 
 LEADERSHIP_ROLES = (
     ("project_sponsor", "Project Sponsor"),
@@ -19,19 +24,19 @@ SIGNOFF_ROLES = ("project_sponsor", "elt", "area_functional_leader", "gsc_head_1
 DELIVERABLES = (
     ("initiating", "1 Initiate > TG1",
      "Opportunity assessment, scope, business case, approvals and integrated plan",
-     ("phase-opportunity-assessment", "phase-scope-statement", "phase-business-case", "phase-approvals", "phase-gantt")),
+     "initiate"),
     ("planning", "2 Plan > TG2",
      "Knowledge transfer and baseline KPIs",
-     ("phase-knowledge-transfer", "phase-baseline-kpis")),
+     "plan"),
     ("executing", "3 Execute > TG3",
      "Resources, access enablement and safety readiness",
-     ("phase-resources", "phase-access-enablement", "phase-safety-resilience")),
+     "execute"),
     ("monitor-control", "4 Monitor & Control > TG4",
      "Baseline KPIs and safety & resilience monitoring",
-     ("phase-baseline-kpis", "phase-safety-resilience")),
+     "monitor_control"),
     ("closing", "5 Closure > TG5",
      "Lessons learnt and decisions & agreements",
-     ("phase-lessons-learnt", "phase-decisions-agreements")),
+     "close_realize_value"),
 )
 
 
@@ -82,6 +87,11 @@ def build_charter_sources(project, legacy=False):
     if online:
         business_approved = online_case_is_approved(project)
     phase_states = _phase_tracker_states(project, plan, include_charter_review=False)
+    resources_ready = phase_states.get("phase-resources", {}).get("status") == "secured"
+    _, cohort_names = _gantt_cohort_configuration(project, resources_ready)
+    from api.services.gantt_milestones import build_milestone_tree
+    milestone_tree = build_milestone_tree(project, plan, phase_states, cohort_names)
+    stages_by_id = {stage["id"]: stage for stage in milestone_tree["stages"]}
     tasks, _ = merge_gantt_tasks_with_template(
         plan.tasks if plan else None,
         project.created_at,
@@ -93,11 +103,22 @@ def build_charter_sources(project, legacy=False):
         phase_states=phase_states,
         cohort_names=_resource_cohort_names(project),
     )
-    tasks_by_id = {task["id"]: task for task in tasks}
+
+    deliverables = []
+    for phase_id, label, text, stage_id in DELIVERABLES:
+        stage = stages_by_id[stage_id]
+        stage_plan = stage.get("plan")
+        status_value = stage["status"]
+        deliverables.append({
+            "id": phase_id, "phase": label, "description": text,
+            "timeline": f"{stage_plan['start']} - {stage_plan['end']}" if stage_plan else "",
+            "status": "complete" if status_value == "completed" else status_value,
+        })
+
     created_date = timezone.localtime(project.created_at).date()
     start_monday = created_date - timedelta(days=created_date.weekday()) + timedelta(weeks=1)
 
-    def date_range(selected):
+    def task_date_range(selected):
         ranges = [task["plan"] for task in selected if task.get("plan")]
         if not ranges:
             return ""
@@ -105,18 +126,6 @@ def build_charter_sources(project, legacy=False):
         end = start_monday + timedelta(weeks=max(item["endWeek"] for item in ranges) - 1, days=6)
         return f"{start.isoformat()} - {end.isoformat()}"
 
-    deliverables = []
-    for phase_id, label, text, task_ids in DELIVERABLES:
-        selected = [tasks_by_id[task_id] for task_id in task_ids if task_id in tasks_by_id]
-        complete = len(selected) == len(task_ids) and all(
-            task.get("phaseStatus") == "secured" for task in selected
-        )
-        started = any(task.get("phaseStatus") in {"in_progress", "secured"} for task in selected)
-        deliverables.append({
-            "id": phase_id, "phase": label, "description": text,
-            "timeline": date_range(selected),
-            "status": "complete" if complete else "in_progress" if started else "not_started",
-        })
     sites = (project.default_location_strategies or []) + (project.custom_location_strategies or [])
     route = f"{', '.join(project.areas or []) or 'Source not provided'} > {', '.join(sites) or 'Destination not provided'}"
     proposed_scope = project.proposed_scope or ""
@@ -134,11 +143,10 @@ def build_charter_sources(project, legacy=False):
             {"label": "Function / Process", "value": " / ".join([project.function_name, ", ".join(project.products or [])]), "source": "Intake"},
             {"label": "Route", "value": route, "source": "Intake"},
             {"label": "Migratable FTE (locked)", "value": migratable_fte, "source": "Scope Statement"},
-            {"label": "Timeline", "value": date_range(tasks), "source": "Saved Gantt plan"},
-            {"label": "Recurring benefit / payback",
+            {"label": "Timeline", "value": task_date_range(tasks), "source": "Saved Gantt plan"},
+            {"label": "Recurring annual benefit",
              "value": (
-                 f"USD {online_financials['metrics']['recurringAnnualBenefit']} / "
-                 f"{online_financials['metrics']['paybackMonths'] or 'N/A'} months"
+                 f"USD {online_financials['metrics']['recurringAnnualBenefit']}"
                  if online_financials and online_financials["ready"] else None
              ), "source": "Business Case"},
         ],

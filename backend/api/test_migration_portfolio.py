@@ -204,9 +204,9 @@ class ProjectProgressTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual([(s["title"], s["total"]) for s in data["stages"]], [
-            ("Initiate", 11), ("Plan", 4), ("Execute", 3), ("Monitor & Control", 3), ("Close & Realise Value", 3),
+            ("Initiate", 11), ("Plan", 4), ("Execute", 3), ("Monitor & Control", 3), ("Close & Realise Value", 4),
         ])
-        self.assertEqual((data["secured"], data["total"], data["pct"]), (0, 24, 0))
+        self.assertEqual((data["secured"], data["total"], data["pct"]), (0, 25, 0))
         self.assertEqual((data["phase"], data["rag"]), ("Initiate", "not_planned"))
 
         portfolio = self.client.get("/api/migration-dashboard/projects/?portfolio=1", HTTP_X_USER_EMAIL="requestor@example.com")
@@ -232,12 +232,40 @@ class ProjectProgressTests(TestCase):
         self.assertEqual(items[("initiating", "stakeholders")]["status"], "secured")
         self.assertTrue(items[("initiating", "business_case")]["needsReview"])
         # Resources is secured in both Initiate and Plan, so it counts twice.
-        self.assertEqual(data["secured"], 3)
-        self.assertEqual(data["pct"], 13)
+        self.assertEqual(data["secured"], 4)
+        self.assertEqual(data["pct"], 16)
         self.assertEqual(items[("planning", "knowledge-transfer")]["status"], "in_progress")
+        self.assertEqual(items[("closing", "resources")]["status"], "secured")
         self.assertEqual(items[("executing", "gantt")]["status"], "in_progress")
         # Current stage is Initiate and its collapsed Planned End has passed.
         self.assertEqual((data["phase"], data["rag"]), ("Initiate", "off_track"))
+
+    def test_closing_resources_uses_its_own_gantt_stage_milestone_status(self):
+        states = {"phase-resources": {"status": "in_progress"}}
+        tree = {
+            "stages": [
+                {
+                    "id": gantt_stage,
+                    "artefacts": (
+                        [{"id": "resources", "status": "completed", "milestones": []}]
+                        if gantt_stage == "close_realize_value" else []
+                    ),
+                    "plan": None,
+                    "actual": None,
+                    "status": "not_started",
+                }
+                for gantt_stage in ("initiate", "plan", "execute", "monitor_control", "close_realize_value")
+            ]
+        }
+        with patch("api.services.project_progress.project_gantt_context", return_value=(states, "cohorts", tree)), \
+                patch("api.services.project_progress.project_lifecycle_status",
+                      return_value={"lifecycleStage": "initiate", "lifecycleCompleted": False}), \
+                patch("api.services.project_progress.project_stage_health", return_value=[]):
+            data = project_progress(self.project, date(2026, 12, 26))
+
+        closing = next(stage for stage in data["stages"] if stage["id"] == "closing")
+        resources = next(item for item in closing["items"] if item["source"] == "resources")
+        self.assertEqual((resources["status"], resources["ganttStatus"]), ("in_progress", "completed"))
 
     def test_schedule_rag_uses_current_stage_like_health(self):
         stages = [{"id": "initiate", "health": "on_track"}, {"id": "plan", "health": "delayed"},

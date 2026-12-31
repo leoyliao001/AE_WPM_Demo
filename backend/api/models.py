@@ -1237,3 +1237,64 @@ class ProjectMilestoneCompletion(models.Model):
                 name="uniq_project_milestone_cohort",
             )
         ]
+
+
+class ProjectPhaseArtefactRisk(models.Model):
+    """Current manual At Risk override for one project, Gantt stage and artefact."""
+
+    project = models.ForeignKey(
+        MigrationIntakeSubmission,
+        on_delete=models.CASCADE,
+        related_name="phase_artefact_risks",
+    )
+    stage = models.CharField(max_length=32)
+    artefact_id = models.CharField(max_length=80)
+    is_at_risk = models.BooleanField(default=False)
+    comment = models.TextField(blank=True, default="")
+    updated_by = models.CharField(max_length=254, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "project_phase_artefact_risk"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "stage", "artefact_id"],
+                name="uniq_project_phase_artefact_risk",
+            )
+        ]
+
+
+class ProjectPhaseArtefactRiskEvent(models.Model):
+    MARKED = "marked"
+    COMMENT_UPDATED = "comment_updated"
+    CLEARED = "cleared"
+    ACTION_CHOICES = [
+        (MARKED, "Marked At Risk"),
+        (COMMENT_UPDATED, "Updated At Risk comment"),
+        (CLEARED, "Cleared At Risk"),
+    ]
+
+    project = models.ForeignKey(
+        MigrationIntakeSubmission,
+        on_delete=models.CASCADE,
+        related_name="phase_artefact_risk_events",
+    )
+    stage = models.CharField(max_length=32)
+    artefact_id = models.CharField(max_length=80)
+    action = models.CharField(max_length=24, choices=ACTION_CHOICES)
+    previous_at_risk = models.BooleanField(default=False)
+    at_risk = models.BooleanField(default=False)
+    previous_comment = models.TextField(blank=True, default="")
+    comment = models.TextField(blank=True, default="")
+    changed_by = models.CharField(max_length=254)
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "project_phase_artefact_risk_event"
+        indexes = [
+            models.Index(
+                fields=["project", "stage", "artefact_id"],
+                name="idx_phase_risk_event_lookup",
+            )
+        ]

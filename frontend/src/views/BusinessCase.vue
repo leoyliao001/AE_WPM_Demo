@@ -42,6 +42,59 @@
           <mc-button type="button" appearance="primary" label="Confirm unlock" :disabled="blocked || !leaseCanEdit || !unlockReason.trim()" @click="unlock" />
         </div>
       </mc-dialog>
+      <mc-dialog class="bc-project-rates-dialog" :open="showProjectRates" heading="Business Case Cost Rates" dimension="large" width="min(1180px, 94vw)" showclosebutton @closing="closeProjectRates">
+        <p class="bc-note">Financial results use Business Case Cost Rates matched by project location, job level and cost year; annual cost and USD conversion rate are applied in the calculation. Only rate records for the locations listed below are shown. Rate changes are shared configuration and can affect other matching Business Cases.</p>
+        <p v-if="projectRateLocations.length" class="bc-note"><strong>Project locations:</strong> {{ projectRateLocations.join(', ') }}</p>
+        <p v-if="rateLoading" role="status">Loading project cost rates…</p>
+        <mc-notification v-if="rateError" appearance="error" fit="medium" heading="Unable to load or save project cost rates" :body="rateError" role="alert" />
+        <mc-notification v-if="rateNotice" appearance="success" fit="medium" :body="rateNotice" role="status" />
+        <div v-if="projectRateCanManage" class="bc-actions bc-no-print">
+          <mc-button appearance="primary" fit="small" label="Add rate" :disabled="blocked || dirty || rateLoading || rateSaving" @click="startProjectRateEdit()" />
+        </div>
+        <form v-if="projectRateDraft" class="bc-editor bc-no-print" @submit.prevent="saveProjectRate">
+          <h3>{{ projectRateDraft.id ? 'Edit cost rate' : 'Add cost rate' }}</h3>
+          <fieldset class="bc-fields bc-fields--columns" :disabled="blocked || dirty || rateSaving">
+            <label>Location
+              <select v-model="projectRateDraft.location" required>
+                <option v-for="location in projectRateLocations" :key="location" :value="location">{{ location }}</option>
+              </select>
+            </label>
+            <label>Job level
+              <select v-model="projectRateDraft.jobLevel" required>
+                <option value="">Select job level</option><option>JL1</option><option>JL2</option><option>JL3</option><option>JL4</option>
+              </select>
+            </label>
+            <label>Cost year<input v-model="projectRateDraft.year" type="number" min="2000" max="2200" step="1" required /></label>
+            <label>Annual cost per FTE<input v-model="projectRateDraft.annualCost" type="text" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,4})?" required /></label>
+            <label>Currency<input v-model="projectRateDraft.currency" type="text" maxlength="3" pattern="[A-Z]{3}" required /></label>
+            <label>USD exchange rate<input v-model="projectRateDraft.usdRate" type="text" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,8})?" required /></label>
+            <label>Version<input v-model="projectRateDraft.version" type="text" maxlength="64" required /></label>
+          </fieldset>
+          <div class="bc-actions">
+            <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="rateSaving" @click="cancelProjectRateEdit" />
+            <mc-button type="submit" appearance="primary" :label="rateSaving ? 'Saving…' : 'Save rate'" :disabled="blocked || dirty || rateSaving" />
+          </div>
+        </form>
+        <p v-if="!rateLoading && !projectRates.length" class="bc-note">No cost rate records are configured for this project's locations.</p>
+        <div v-if="projectRates.length" class="bc-scroll">
+          <table class="bc-project-rates-table">
+            <caption>Rates for this project's locations</caption>
+            <thead><tr><th scope="col">Location</th><th scope="col">Job level</th><th scope="col">Year</th><th scope="col">Annual cost</th><th scope="col">USD conversion</th><th scope="col">Version</th><th v-if="projectRateCanManage" scope="col">Actions</th></tr></thead>
+            <tbody>
+              <tr v-for="rate in projectRates" :key="rate.id">
+                <th scope="row">{{ rate.location }}</th><td>{{ rate.jobLevel }}</td><td>{{ rate.year }}</td>
+                <td class="bc-project-rate-number">{{ formatRateAmount(rate.annualCost) }} {{ rate.currency }}</td><td class="bc-project-rate-number">{{ formatUsdRate(rate.usdRate) }}</td><td>{{ rate.version }}</td>
+                <td v-if="projectRateCanManage" class="bc-no-print">
+                  <div class="bc-project-rate-actions">
+                    <mc-button appearance="neutral" variant="outlined" fit="small" label="Edit" :disabled="blocked || dirty || rateLoading || rateSaving" @click="startProjectRateEdit(rate)" />
+                    <mc-button appearance="neutral" variant="outlined" fit="small" label="Delete" :disabled="blocked || dirty || rateLoading || rateSaving" @click="deleteProjectRate(rate)" />
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </mc-dialog>
       <nav class="bc-section-nav bc-no-print" aria-label="Business Case sections">
         <a href="#bc-overview"><span><mc-icon icon="mi-map" size="20" /></span> Project overview</a>
         <a href="#bc-scope"><span><mc-icon icon="mi-file" size="20" /></span> Scope &amp; plan</a>
@@ -126,11 +179,13 @@
       </section>
 
       <section class="bc-section" aria-labelledby="bc-financials">
-        <div class="bc-section-heading"><div class="bc-heading-group"><span class="bc-section-index"><mc-icon icon="mi-calculator" size="24" /></span><div><h2 id="bc-financials">Financial assessment</h2><p class="bc-section-subtitle">A transparent view of cost, value and payback</p></div></div><mc-tag appearance="neutral-weak" fit="small" label="System calculated · USD" /></div>
+        <div class="bc-section-heading"><div class="bc-heading-group"><span class="bc-section-index"><mc-icon icon="mi-calculator" size="24" /></span><div><h2 id="bc-financials">Financial assessment</h2><p class="bc-section-subtitle">A transparent view of cost and value</p></div></div><div class="bc-actions"><mc-tag appearance="neutral-weak" fit="small" label="System calculated · USD" /><mc-button class="bc-no-print" appearance="primary" fit="small" label="View cost rates reference" :disabled="blocked" @click="openProjectRates" /></div></div>
+        <p class="bc-note">Financial results are calculated using the matching parameters in Business Case Cost Rates. If a rate is missing for the project’s location, job level and cost year, a form will appear below. The assigned Migration Manager or a Cost Rates administrator can maintain these shared rates; changes may affect other matching Business Cases.</p>
         <h3 class="bc-input-title">Cost inputs &amp; adjustments</h3>
         <BusinessCaseFinancialInputs class="bc-no-print" :inputs="financialInputs" :disabled="!editable || blocked" />
         <dl class="bc-summary bc-print-only"><div><dt>One-time cost (USD)</dt><dd>{{ financialInputs.oneTimeCost || 'Not provided' }}</dd></div><div><dt>Adjustment (USD)</dt><dd>{{ financialInputs.adjustment }}</dd></div><div><dt>Adjustment reason</dt><dd>{{ financialInputs.adjustmentReason || 'Not provided' }}</dd></div></dl>
         <BusinessCaseMissingRates
+          :project-id="record.projectId"
           :errors="record.financials?.errors || []"
           :can-manage="canManageCostRates"
           :access-checked="costRatesAccessChecked"
@@ -170,6 +225,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import axios from 'axios'
 import PageShell from '../components/PageShell.vue'
 import ProjectEditSessionBar from '../components/ProjectEditSessionBar.vue'
 import { useArtefactEditSession } from '../composables/useArtefactEditSession.js'
@@ -208,8 +264,20 @@ const intakeDraft = ref({})
 const intakeBaseline = ref('')
 const unlockReason = ref('')
 const showUnlock = ref(false)
-const canManageCostRates = ref(false)
+const hasCostRatesTableAccess = ref(false)
 const costRatesAccessChecked = ref(false)
+const canManageCostRates = computed(() => hasCostRatesTableAccess.value || !!record.value?.canManageProjectRates)
+const showProjectRates = ref(false)
+const projectRates = ref([])
+const projectRateLocations = ref([])
+const projectRateCanManage = ref(false)
+const rateLoading = ref(false)
+const rateSaving = ref(false)
+const rateError = ref('')
+const rateNotice = ref('')
+const projectRateDraft = ref(null)
+const projectRateDraftBaseline = ref('')
+const projectRateDraftDirty = computed(() => !!projectRateDraft.value && JSON.stringify(projectRateDraft.value) !== projectRateDraftBaseline.value)
 const blocked = computed(() => loading.value || pending.value)
 const editable = computed(() => leaseCanEdit.value && !!record.value?.canEdit)
 const dirty = computed(() => ownedDirty.value || (editIntake.value && JSON.stringify(intakeDraft.value) !== intakeBaseline.value) || !!unlockReason.value.trim())
@@ -433,15 +501,119 @@ function sourceValue(value) {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   return Array.isArray(value) ? value.join(', ') || 'Not provided' : value === null || value === undefined || value === '' ? 'Not provided' : String(value)
 }
+const formatRateAmount = value => Number(value).toLocaleString(undefined, { maximumFractionDigits: 4 })
+const formatUsdRate = value => Number(value).toLocaleString(undefined, { maximumFractionDigits: 8 })
 const date = value => value ? new Date(value).toLocaleString() : '—'
 const fileSize = value => value === null || value === undefined ? 'Unknown size' : `${Number(value).toLocaleString()} bytes`
 async function loadCostRatesAccess() {
   const access = await fetchMyAttributesAccess()
-  canManageCostRates.value = canAccessAttributesTable(access, 'cost_rates')
+  hasCostRatesTableAccess.value = canAccessAttributesTable(access, 'cost_rates')
   costRatesAccessChecked.value = true
 }
 async function refreshAfterRateSave() {
   await load(route.params.id, { preserve: true })
+}
+const projectRatesUrl = () => `/api/migration-dashboard/projects/${encodeURIComponent(route.params.id)}/business-case/cost-rates/`
+async function loadProjectRates() {
+  rateLoading.value = true
+  rateError.value = ''
+  try {
+    const { data } = await axios.get(projectRatesUrl())
+    projectRates.value = data.rows || []
+    projectRateLocations.value = data.locations || []
+    projectRateCanManage.value = !!data.canManage
+  } catch (failure) {
+    rateError.value = failure.response?.data?.error || failure.message || 'Project cost rates could not be loaded.'
+  } finally {
+    rateLoading.value = false
+  }
+}
+async function openProjectRates() {
+  showProjectRates.value = true
+  rateNotice.value = ''
+  await loadProjectRates()
+}
+function closeProjectRates() {
+  if (projectRateDraftDirty.value && !window.confirm('Discard your unsaved cost rate changes?')) {
+    showProjectRates.value = true
+    return
+  }
+  showProjectRates.value = false
+  projectRateDraft.value = null
+}
+function startProjectRateEdit(rate = null) {
+  if (!projectRateCanManage.value || blocked.value || dirty.value || rateSaving.value) return
+  const yearFromStartDate = Number(String(record.value?.intake?.target_start_date || '').slice(0, 4))
+  projectRateDraft.value = rate ? {
+    id: rate.id,
+    updatedAt: rate.updatedAt,
+    location: rate.location,
+    jobLevel: rate.jobLevel,
+    year: String(rate.year),
+    annualCost: rate.annualCost,
+    currency: rate.currency,
+    usdRate: rate.usdRate,
+    version: rate.version
+  } : {
+    location: projectRateLocations.value[0] || '',
+    jobLevel: '',
+    year: String(yearFromStartDate >= 2000 && yearFromStartDate <= 2200 ? yearFromStartDate : new Date().getFullYear()),
+    annualCost: '',
+    currency: 'USD',
+    usdRate: '1',
+    version: ''
+  }
+  projectRateDraftBaseline.value = JSON.stringify(projectRateDraft.value)
+  rateError.value = ''
+}
+function cancelProjectRateEdit() {
+  if (projectRateDraftDirty.value && !window.confirm('Discard your unsaved cost rate changes?')) return
+  projectRateDraft.value = null
+}
+async function saveProjectRate() {
+  const draft = projectRateDraft.value
+  if (!draft || !projectRateCanManage.value || blocked.value || dirty.value || rateSaving.value) return
+  rateSaving.value = true
+  rateError.value = ''
+  rateNotice.value = ''
+  try {
+    const payload = {
+      location: draft.location,
+      jobLevel: draft.jobLevel,
+      year: Number(draft.year),
+      annualCost: draft.annualCost,
+      currency: draft.currency,
+      usdRate: draft.usdRate,
+      version: draft.version
+    }
+    if (draft.id) Object.assign(payload, { id: draft.id, updatedAt: draft.updatedAt })
+    await axios.post(projectRatesUrl(), payload)
+    projectRateDraft.value = null
+    rateNotice.value = 'Cost rate saved. Business Case financials have been refreshed.'
+    await load(route.params.id, { preserve: true })
+    await loadProjectRates()
+  } catch (failure) {
+    rateError.value = failure.response?.data?.error || failure.message || 'The cost rate could not be saved.'
+  } finally {
+    rateSaving.value = false
+  }
+}
+async function deleteProjectRate(rate) {
+  if (!projectRateCanManage.value || blocked.value || dirty.value || rateSaving.value) return
+  if (!window.confirm(`Delete the shared rate for ${rate.location}, ${rate.jobLevel}, ${rate.year}? This can affect other matching Business Cases.`)) return
+  rateSaving.value = true
+  rateError.value = ''
+  rateNotice.value = ''
+  try {
+    await axios.delete(`${projectRatesUrl()}${rate.id}/`, { data: { updatedAt: rate.updatedAt } })
+    rateNotice.value = 'Cost rate deleted. Business Case financials have been refreshed.'
+    await load(route.params.id, { preserve: true })
+    await loadProjectRates()
+  } catch (failure) {
+    rateError.value = failure.response?.data?.error || failure.message || 'The cost rate could not be deleted.'
+  } finally {
+    rateSaving.value = false
+  }
 }
 function printPage() {
   document.querySelectorAll('.bc-rate-basis').forEach(element => { element.open = true })

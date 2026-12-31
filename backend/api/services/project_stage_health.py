@@ -7,7 +7,7 @@ from datetime import date
 
 from django.conf import settings
 
-from api.services.gantt_milestones import build_milestone_tree
+from api.services.gantt_milestones import ARTEFACTS, build_milestone_tree
 
 COMPLETED, ON_TRACK, AT_RISK, DELAYED, NOT_PLANNED = (
     "completed", "on_track", "at_risk", "delayed", "not_planned"
@@ -88,3 +88,44 @@ def project_stage_health(project, today=None, tree=None):
             "items": items,
         })
     return stages
+
+
+def apply_phase_artefact_risks(stages, risks):
+    """Apply manual At Risk overrides and suppress date-derived At Risk statuses."""
+    risk_by_key = {
+        (risk.stage, risk.artefact_id): risk
+        for risk in risks
+        if risk.is_at_risk
+    }
+    any_manual_risk = bool(risk_by_key)
+
+    for stage in stages:
+        stage_risks = [
+            risk for (risk_stage, _artefact_id), risk in risk_by_key.items()
+            if risk_stage == stage["id"]
+        ]
+        stage["manualAtRisk"] = bool(stage_risks)
+        stage["manualRisks"] = [
+            {
+                "artefactId": risk.artefact_id,
+                "artefact": ARTEFACTS.get(risk.artefact_id, (risk.artefact_id, ""))[0],
+                "comment": risk.comment,
+            }
+            for risk in stage_risks
+        ]
+
+        for item in stage["items"]:
+            risk = risk_by_key.get((stage["id"], item["artefactId"]))
+            item["manualAtRisk"] = bool(risk)
+            item["riskComment"] = risk.comment if risk else ""
+            if risk:
+                item["health"] = AT_RISK
+            elif item["health"] == AT_RISK:
+                item["health"] = ON_TRACK
+
+        if stage["health"] == AT_RISK:
+            stage["health"] = ON_TRACK
+        if stage["manualAtRisk"]:
+            stage["health"] = AT_RISK
+
+    return any_manual_risk

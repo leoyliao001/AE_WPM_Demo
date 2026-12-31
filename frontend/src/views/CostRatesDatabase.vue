@@ -2,11 +2,44 @@
   <PageShell title="Cost Rates" subtitle="Maintain annual cost per FTE and USD exchange rates. Cost year must match the Intake target start date."
     back-to="/project-attributes" back-label="Back to Admin" full-width class="bc-page">
     <p class="bc-note">Locations must exactly match a source country or destination strategy site. Rates are unique by location, job level and year. Business Cases support exactly one source country and one destination; unsupported allocations are reported, never estimated.</p>
-    <div class="bc-toolbar">
-      <label class="bc-record-filter">Filter rates<input v-model="query" type="search" placeholder="Location, year, job level, version…" /></label>
-      <div class="bc-actions"><button type="button" :disabled="blocked" @click="createRate">Add cost rate</button>
-        <button type="button" :disabled="blocked" @click="reload">Reload</button></div>
-    </div>
+    <form class="bc-editor" @submit.prevent="searchRates">
+      <h2>Search existing rates</h2>
+      <fieldset :disabled="blocked">
+        <div class="bc-fields bc-fields--columns">
+          <mc-multi-select label="Location" :value.prop="criteria.location" listsearch listsearchplaceholder="Search locations"
+            fit="medium" width="full-width" optionsheight="320px" placeholder="Select locations"
+            @optionselected="selectCriterion('location', $event)">
+            <mc-option v-for="value in criteriaOptions.location" :key="value" :value="value">{{ value }}</mc-option>
+          </mc-multi-select>
+          <mc-multi-select label="Job level" :value.prop="criteria.jobLevel" listsearch listsearchplaceholder="Search job levels"
+            fit="medium" width="full-width" optionsheight="320px" placeholder="Select job levels"
+            @optionselected="selectCriterion('jobLevel', $event)">
+            <mc-option v-for="value in criteriaOptions.jobLevel" :key="value" :value="value">{{ value }}</mc-option>
+          </mc-multi-select>
+          <mc-multi-select label="Cost year" :value.prop="criteria.year" listsearch listsearchplaceholder="Search years"
+            fit="medium" width="full-width" optionsheight="320px" placeholder="Select years"
+            @optionselected="selectCriterion('year', $event)">
+            <mc-option v-for="value in criteriaOptions.year" :key="value" :value="value">{{ value }}</mc-option>
+          </mc-multi-select>
+          <mc-multi-select label="Currency" :value.prop="criteria.currency" listsearch listsearchplaceholder="Search currencies"
+            fit="medium" width="full-width" optionsheight="320px" placeholder="Select currencies"
+            @optionselected="selectCriterion('currency', $event)">
+            <mc-option v-for="value in criteriaOptions.currency" :key="value" :value="value">{{ value }}</mc-option>
+          </mc-multi-select>
+          <mc-multi-select label="Version" :value.prop="criteria.version" listsearch listsearchplaceholder="Search versions"
+            fit="medium" width="full-width" optionsheight="320px" placeholder="Select versions"
+            @optionselected="selectCriterion('version', $event)">
+            <mc-option v-for="value in criteriaOptions.version" :key="value" :value="value">{{ value }}</mc-option>
+          </mc-multi-select>
+        </div>
+        <div class="bc-actions">
+          <button type="submit" class="bc-primary">Search rates</button>
+          <button type="button" @click="clearSearch">Clear search</button>
+          <button type="button" :disabled="!searched" @click="reload">Reload results</button>
+          <button type="button" @click="createRate">Add cost rate</button>
+        </div>
+      </fieldset>
+    </form>
     <p v-if="error" class="bc-error" role="alert">{{ error }}</p>
     <p v-if="success" class="bc-success" role="status">{{ success }}</p>
     <p v-if="blocked" role="status">{{ loading ? 'Loading cost rates…' : 'Saving changes…' }}</p>
@@ -26,8 +59,10 @@
         <div class="bc-actions"><button type="submit" class="bc-primary">Save rate</button><button type="button" @click="closeEditor">Cancel</button></div>
       </fieldset>
     </form>
-    <p v-if="!loading && !filteredRows.length">No cost rates match this filter.</p>
-    <div v-else class="bc-scroll">
+    <p v-if="!searched && !loading" role="status">Enter at least one condition and select Search rates to view matching records. Edit and Delete are available in the results.</p>
+    <p v-else-if="searched && !loading && !filteredRows.length" role="status">No cost rates match those conditions.</p>
+    <p v-else-if="searched && filteredRows.length" role="status">Search results: {{ filteredRows.length }} cost rate(s).</p>
+    <div v-if="searched && filteredRows.length" class="bc-scroll">
       <table>
         <thead><tr><th>Exact location</th><th>Job level</th><th>Annual cost / FTE</th><th>Currency</th><th>USD rate</th><th>Cost year</th><th>Version</th><th>Updated at</th><th>Actions</th></tr></thead>
         <tbody><tr v-for="row in filteredRows" :key="row.id">
@@ -47,7 +82,10 @@ import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import '../styles/businessCase.css'
 
 const rows = ref([])
-const query = ref('')
+const optionRows = ref([])
+const criteria = ref({ location: [], jobLevel: [], year: [], currency: [], version: [] })
+const appliedFilters = ref(null)
+const searched = ref(false)
 const editor = ref(null)
 const baseline = ref('')
 const loading = ref(false)
@@ -57,24 +95,83 @@ const success = ref('')
 const dirty = computed(() => !!editor.value && JSON.stringify(editor.value) !== baseline.value)
 const blocked = computed(() => loading.value || pending.value)
 const { canLeave } = useUnsavedChanges(dirty, pending)
-const filteredRows = computed(() => rows.value.filter(row => [row.location, row.jobLevel, row.year, row.version, row.currency].some(value =>
-  String(value || '').toLowerCase().includes(query.value.trim().toLowerCase()))))
+const filteredRows = computed(() => rows.value)
+const distinctOptions = key => [...new Set(optionRows.value
+  .map(row => String(row[key] ?? '').trim())
+  .filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+const criteriaOptions = computed(() => ({
+  location: distinctOptions('location'),
+  jobLevel: distinctOptions('jobLevel'),
+  year: distinctOptions('year'),
+  currency: distinctOptions('currency'),
+  version: distinctOptions('version')
+}))
 
 function showError(failure) {
   error.value = failure.response?.data?.error || failure.message
   if (failure.response?.status === 409) error.value += ' Your input is retained. Copy it before reloading the latest rates and resolving the conflict.'
 }
-async function loadData() {
+async function loadData(filters) {
   loading.value = true
   error.value = ''
+  rows.value = []
   try {
-    const { data } = await axios.get('/api/migration-dashboard/cost-rates/')
+    const { data } = await axios.get('/api/migration-dashboard/cost-rates/', { params: filters })
     rows.value = data.rows || []
   } catch (failure) {
     showError(failure)
   } finally {
     loading.value = false
   }
+}
+async function loadOptions() {
+  loading.value = true
+  error.value = ''
+  try {
+    const { data } = await axios.get('/api/migration-dashboard/cost-rates/')
+    optionRows.value = data.rows || []
+    return true
+  } catch (failure) {
+    showError(failure)
+    return false
+  } finally {
+    loading.value = false
+  }
+}
+function selectCriterion(key, event) {
+  const selected = Array.isArray(event?.detail)
+    ? event.detail
+    : Array.isArray(event?.detail?.value) ? event.detail.value : []
+  const allowed = new Set(criteriaOptions.value[key])
+  criteria.value[key] = [...new Set(selected
+    .map(option => typeof option === 'string' ? option : option?.value)
+    .filter(value => typeof value === 'string' && allowed.has(value)))]
+}
+function searchParams(filters) {
+  const params = new URLSearchParams()
+  Object.entries(filters).forEach(([key, values]) => values.forEach(value => params.append(key, value)))
+  return params
+}
+async function searchRates() {
+  if (!canLeave() || blocked.value) return
+  const filters = Object.fromEntries(Object.entries(criteria.value)
+    .map(([key, values]) => [key, [...values]]).filter(([, values]) => values.length))
+  if (!Object.keys(filters).length) {
+    error.value = 'Enter at least one search condition.'
+    return
+  }
+  appliedFilters.value = filters
+  searched.value = true
+  await loadData(searchParams(filters))
+}
+function clearSearch() {
+  if (!canLeave() || blocked.value) return
+  criteria.value = { location: [], jobLevel: [], year: [], currency: [], version: [] }
+  appliedFilters.value = null
+  searched.value = false
+  rows.value = []
+  error.value = ''
+  success.value = ''
 }
 async function setEditor(value) {
   editor.value = value
@@ -96,9 +193,10 @@ function closeEditor() {
   if (canLeave()) editor.value = null
 }
 async function reload() {
-  if (!canLeave()) return
+  if (!canLeave() || !appliedFilters.value) return
   editor.value = null
-  await loadData()
+  await loadOptions()
+  await loadData(searchParams(appliedFilters.value))
 }
 function validRate(value) {
   const decimal = /^\d+(?:\.\d+)?$/
@@ -140,7 +238,16 @@ async function saveRate() {
     })
     editor.value = null
     pending.value = false
-    await loadData()
+    if (!value.id) {
+      criteria.value = {
+        location: [value.location.trim()], jobLevel: [value.jobLevel], year: [String(value.year)],
+        currency: [value.currency], version: [value.version.trim()]
+      }
+      appliedFilters.value = Object.fromEntries(Object.entries(criteria.value).map(([key, values]) => [key, [...values]]))
+      searched.value = true
+    }
+    await loadOptions()
+    if (appliedFilters.value) await loadData(searchParams(appliedFilters.value))
     success.value = 'Cost rate saved. Refresh affected Business Cases to review the financial impact.'
   } catch (failure) {
     showError(failure)
@@ -162,7 +269,8 @@ async function deleteRate(row) {
     await axios.delete(`/api/migration-dashboard/cost-rates/${row.id}/`, { data: { updatedAt: row.updatedAt } })
     if (editor.value?.id === row.id) editor.value = null
     pending.value = false
-    await loadData()
+    await loadOptions()
+    await loadData(searchParams(appliedFilters.value || {}))
     success.value = 'Cost rate deleted.'
   } catch (failure) {
     showError(failure)
@@ -170,5 +278,5 @@ async function deleteRate(row) {
     pending.value = false
   }
 }
-onMounted(loadData)
+onMounted(loadOptions)
 </script>
