@@ -80,24 +80,9 @@
               <mc-option v-for="option in field.key === 'location_strategy_custom' ? [{ value: 'Y', label: 'Yes' }, { value: 'N', label: 'No' }] : displayOptions(field.key)" :key="option.value" :value="option.value">{{ option.label }}</mc-option>
             </mc-select>
             <div v-else-if="field.key === 'business_owner'" class="bc-owner-picker">
-              <div class="bc-owner-heading">
-                <label for="bc-owner-search">Business owner</label>
-                <div class="bc-owner-selected">
-                  <span>Selected: <strong>{{ intakeDraft.business_owner || 'None' }}</strong></span>
-                  <button v-if="intakeDraft.business_owner" type="button" :disabled="blocked" @click="intakeDraft.business_owner = ''">Clear</button>
-                </div>
-              </div>
-              <input id="bc-owner-search" v-model="ownerQuery" type="search" autocomplete="off" placeholder="Search directory by name or email" :disabled="blocked" />
-              <p v-if="ownerQuery.trim().length === 1" class="bc-owner-message">Enter at least 2 characters to search the directory.</p>
-              <p v-if="ownerSearchLoading" class="bc-owner-message" role="status">Searching directory…</p>
-              <p v-if="ownerSearchError" class="bc-owner-message bc-owner-message--error" role="alert">{{ ownerSearchError }}</p>
-              <div v-if="ownerResults.length" class="bc-owner-results" aria-label="Business owner search results">
-                <button v-for="person in ownerResults" :key="person.id" type="button" :disabled="blocked || !person.mail" @click="selectBusinessOwner(person)">
-                  <strong>{{ person.displayName || person.mail || 'Unknown person' }}</strong>
-                  <small>{{ person.mail || 'No email address' }}</small>
-                </button>
-              </div>
-              <p v-else-if="ownerSearched && !ownerSearchLoading && !ownerSearchError" class="bc-owner-message" role="status">No directory matches found.</p>
+              <label>Business owner</label>
+              <strong>{{ intakeDraft.business_owner || 'Not assigned in Gantt' }}</strong>
+              <p class="bc-owner-message">Automatically populated from the Responsible Owner assigned to “Business Case submitted” in Gantt. To change it, update that milestone in Gantt.</p>
             </div>
             <mc-textarea v-else-if="field.key === 'initial_rationale'" class="bc-intake-wide" :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked" fit="medium" :rows="3" @input="intakeDraft[field.key] = $event.target.value" />
             <mc-input v-else :label="field.label" :value.prop="intakeDraft[field.key]" :disabled="blocked || isReadOnlyIntakeField(field.key)" fit="medium" width="full-width" :type="field.type || 'text'" :min="field.key === 'target_end_date' ? intakeDraft.target_start_date : undefined" @input="intakeDraft[field.key] = $event.target.value" />
@@ -196,7 +181,6 @@ import BusinessCaseSavedSnapshot from '../components/BusinessCaseSavedSnapshot.v
 import { businessCaseDetailFields as detailFields, useBusinessCase } from '../composables/useBusinessCase.js'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
-import { useDirectorySearch } from '../composables/useDirectorySearch.js'
 import { canAccessAttributesTable, fetchMyAttributesAccess } from '../utils/attributesAccess.js'
 import '../styles/businessCase.css'
 import '@maersk-global/mds-components-core/mc-button'
@@ -222,11 +206,6 @@ const { record, details, financialInputs, loading, pending, error, success, dirt
 const editIntake = ref(false)
 const intakeDraft = ref({})
 const intakeBaseline = ref('')
-const ownerQuery = ref('')
-const {
-  results: ownerResults, searched: ownerSearched, loading: ownerSearchLoading,
-  error: ownerSearchError, reset: resetOwnerSearch, schedule: scheduleOwnerSearch,
-} = useDirectorySearch(computed(() => `/api/migration-dashboard/projects/${route.params.id}/business-case/people/`))
 const unlockReason = ref('')
 const showUnlock = ref(false)
 const canManageCostRates = ref(false)
@@ -281,7 +260,6 @@ const submissionBlockers = computed(() => {
   if (destinationSites.length !== 1) {
     blockers.push(`Select exactly one destination site (currently ${destinationSites.length || 'none'} selected).`)
   }
-  if (!intake.business_owner) blockers.push('Provide a Business owner in Project overview.')
   if (!intake.target_start_date) blockers.push('Provide a Target start date in Project overview.')
   if (!intake.target_end_date) blockers.push('Provide a Target end date in Project overview.')
   if (!scope.migratableFteConfirmed || scope.migratableFte == null) blockers.push('Enter and confirm Migratable FTE in Scope.')
@@ -328,7 +306,7 @@ const readOnlyIntakeFields = new Set([
   'countries', 'target_start_date', 'target_end_date'
 ])
 function isReadOnlyIntakeField(key) {
-  return readOnlyIntakeFields.has(key)
+  return readOnlyIntakeFields.has(key) || key === 'business_owner'
 }
 function resetIntake() {
   intakeDraft.value = Object.fromEntries(intakeFields.map(field => {
@@ -336,11 +314,6 @@ function resetIntake() {
     return [field.key, field.list ? [...(value || [])] : field.key === 'location_strategy_custom' ? (value ? 'Y' : 'N') : value ?? '']
   }))
   intakeBaseline.value = JSON.stringify(intakeDraft.value)
-}
-function selectBusinessOwner(person) {
-  if (!person.mail) return
-  intakeDraft.value.business_owner = person.displayName?.trim() || person.mail.trim()
-  ownerQuery.value = ''
 }
 const intakeEditOrder = [
   'project_name', 'migration_type', 'function_name', 'products', 'region', 'areas',
@@ -419,16 +392,8 @@ function cancelIntakeEdit() {
   editIntake.value = false
 }
 watch(editIntake, (enabled) => {
-  if (!enabled) {
-    ownerQuery.value = ''
-    resetOwnerSearch()
-    resetIntake()
-  }
+  if (!enabled) resetIntake()
 })
-watch(ownerQuery, query => {
-  if (editIntake.value) scheduleOwnerSearch(query)
-  else resetOwnerSearch()
-}, { flush: 'sync' })
 async function loadProject() {
   if (await load(route.params.id)) {
     editIntake.value = false
@@ -443,7 +408,7 @@ async function reload() {
 }
 async function persist(action) {
   if (!editable.value || blocked.value) return
-  const extra = editIntake.value ? { intake: Object.fromEntries(intakeFields.map(field => [
+  const extra = editIntake.value ? { intake: Object.fromEntries(intakeFields.filter(field => field.key !== 'business_owner').map(field => [
     field.key, field.list ? [...intakeDraft.value[field.key]] : field.key === 'location_strategy_custom' ? intakeDraft.value[field.key] === 'Y' : intakeDraft.value[field.key]
   ])) } : {}
   if (action === 'submit' && (!record.value.canSubmit || dirty.value)) return
@@ -491,8 +456,6 @@ onMounted(async () => {
   await loadCostRatesAccess()
 })
 watch(() => route.params.id, () => {
-  ownerQuery.value = ''
-  resetOwnerSearch()
   loadProject()
 }, { immediate: true })
 </script>

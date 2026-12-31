@@ -268,8 +268,13 @@ function clearFilters(doRender=true){applied={p:"",l1:"",l2:"",l3:"",l4:"",mig:"
 function view(){const a=applied;return (rows()||[]).filter(r=>(!a.p||r.p===a.p)&&(!a.l1||r.l1===a.l1)&&(!a.l2||r.l2===a.l2)&&(!a.l3||r.l3===a.l3)&&(!a.l4||r.l4===a.l4)&&(!a.mig||r.mig===a.mig))}
 
 /* ---------- grid ---------- */
+function columnHeader(c){
+  const field=(window.OA_CONFIG.fieldGuide||[]).find(item=>item.key===c.k);
+  const help=field?`<button type="button" class="field-help" title="${esc(field.guidance)}" aria-label="${esc("Guidance for "+c.h)}">i</button>`:"";
+  return `<th class="${["ro","calc","auto"].includes(c.t)?"roh":""}" style="min-width:${c.w||150}px"><span>${esc(c.h)}</span>${help}</th>`;
+}
 function buildHead(){let g=[],last;COLS.forEach(c=>{if(c.g!==last){g.push({g:c.g,n:1});last=c.g}else g[g.length-1].n++});
-  $("thead").innerHTML=`<tr class="grp"><th class="chk sticky"></th><th class="sticky2"></th>${g.map(x=>`<th colspan="${x.n}">${x.g}</th>`).join("")}</tr><tr class="cols"><th class="chk sticky"><input type="checkbox" id="all" title="Select all filtered rows"></th><th class="sticky2">#</th>${COLS.map(c=>`<th class="${["ro","calc","auto"].includes(c.t)?"roh":""}" style="min-width:${c.w||150}px">${esc(c.h)}</th>`).join("")}</tr>`;
+  $("thead").innerHTML=`<tr class="grp"><th class="chk sticky"></th><th class="sticky2"></th>${g.map(x=>`<th colspan="${x.n}">${x.g}</th>`).join("")}</tr><tr class="cols"><th class="chk sticky"><input type="checkbox" id="all" title="Select all filtered rows"></th><th class="sticky2">#</th>${COLS.map(columnHeader).join("")}</tr>`;
   $("all").onchange=e=>{view().forEach(r=>e.target.checked?sel.add(r.id):sel.delete(r.id));render()}}
 function ownCls(v){return v==="GSC"?"GSC":v==="Area"?"Area":"both"}
 function cell(r,c){const v=r[c.k]??(c.k==="hrs"?"0":"");

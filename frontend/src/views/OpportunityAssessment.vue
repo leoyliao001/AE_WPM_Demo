@@ -163,6 +163,7 @@ import { useTopbarBackLink } from '../composables/useTopbarBackLink.js'
 import { useTopbarNotice } from '../composables/useTopbarNotice.js'
 import scopeTemplate from '../../../refer doc/WPM_Pulse_OA_Task_Scoping.html?raw'
 import oaCsvSource from '../utils/opportunityAssessmentCsv.js?raw'
+import { OA_FIELD_GUIDE } from '../utils/opportunityAssessmentFieldGuide.js'
 import '@maersk-global/mds-components-core/mc-button'
 import '@maersk-global/mds-components-core/mc-dialog'
 
@@ -231,6 +232,7 @@ function buildDocument(data) {
   const config = JSON.stringify({
     ...data,
     lockedAt: data.lockedAt || '',
+    fieldGuide: OA_FIELD_GUIDE,
   }).replace(/</g, '\\u003c')
   const catalogueAdditions = JSON.stringify(data.catalogue_additions || []).replace(/</g, '\\u003c')
   const fpoApprover = escapeHtml(data.fpo_approver_email || 'Not assigned')
@@ -246,7 +248,7 @@ function buildDocument(data) {
     .replace(/const INTAKE=.*?;\r?\n/, 'const INTAKE=window.OA_CONFIG.intake;\n')
     .replace('From project intake', 'Owner from Stakeholder Registration')
     .replace('textContent=INTAKE.owner;', 'textContent=INTAKE.owner || "Unassigned";')
-    .replace('<input type="file" id="file" accept=".csv" hidden>', '<div id="csvFeedback" class="csv-feedback" role="alert" hidden><button type="button" id="csvFeedbackClose" aria-label="Dismiss upload errors">×</button><strong>Upload failed. No changes were applied.</strong><pre id="csvFeedbackDetails"></pre></div><input type="file" id="file" accept=".csv" hidden>')
+    .replace('<input type="file" id="file" accept=".csv" hidden>', '<div id="csvFeedback" class="csv-feedback" role="alert" hidden><button type="button" id="csvFeedbackClose" aria-label="Dismiss upload errors">×</button><strong>Upload failed. No changes were applied.</strong><pre id="csvFeedbackDetails"></pre></div><input type="file" id="file" accept=".csv,.xlsx" hidden>')
     .replace(/function load\(\)\{[^\r\n]*/, 'function load(){S=JSON.parse(JSON.stringify(window.OA_CONFIG.state));S.task=S.task||[]}')
     .replace('opt([INTAKE.product])', 'opt(INTAKE.catalogue_products.length?INTAKE.catalogue_products:[INTAKE.product])')
     .replace('$("bP").value=INTAKE.product;', '$("bP").selectedIndex=0;')
@@ -519,34 +521,33 @@ $("expBtn").onclick=()=>{
   download("OA_Scope_"+MIGRATION_ID+".csv",csvText(exported));
   toast("Exported all "+exported.length+" rows"+(mode==="cat"?" from all country groups":""));
 };
-$("tplBtn").onclick=()=>{
+$("tplBtn").onclick=async()=>{
   if(!mode)return toast("Select a scoping method first");
-  const templateRows=csvRows();
-  download("OA_Scope_template_"+MIGRATION_ID+".csv",csvText(templateRows));
-  toast("Template downloaded with all "+templateRows.length+" rows");
+  try{
+    const templateRows=csvRows();
+    await requestParent("download-xlsx-template",{rows:templateRows,columns:COLS,migrationId:MIGRATION_ID,countries:COUNTRIES,products:[...SELECTED_CATALOGUE_PRODUCTS],catalogue:CAT,mode});
+    toast("Excel template downloaded with "+templateRows.length+" scope rows");
+  }catch(error){toast(error.message||"Unable to generate the Excel template")}
 };
-$("file").onchange=event=>{
+$("file").onchange=async event=>{
   const file=event.target.files[0];if(!file)return;
-  if(!canEditAssessment()){event.target.value="";return toast("Start an edit session and unlock the assessment before uploading")}
-  const reader=new FileReader();
-  reader.onload=()=>{
-    try{
-      if(!canEditAssessment())return;
-      const result = OACsv.prepareUpload(String(reader.result),{mode,migrationId:MIGRATION_ID,catalogue:CAT,groups:catalogueGroups(),tasks:S.task,countries:COUNTRIES,columns:COLS,editFields:EDIT,rowFromCat,seq:S.seq});
-      result.updates.forEach(({target,values})=>Object.assign(target,values));
-      S.task.push(...result.additions);S.seq=result.nextSeq;
-      clearYesExceptions(result.updates.map(item=>item.target).concat(result.additions));
-      $("csvFeedback").hidden=true;
-      setDirty(true);render();
-      toast("Bulk upload: "+(result.updates.length+result.additions.length)+" rows updated/added. Use Save Draft to persist.");
-    }catch(error){
-      $("csvFeedbackDetails").textContent=error.message;
-      $("csvFeedback").hidden=false;
-      $("csvFeedback").scrollIntoView({block:"nearest"});
-    }finally{event.target.value=""}
-  };
-  reader.onerror=()=>{$("csvFeedbackDetails").textContent="Unable to read CSV file.";$("csvFeedback").hidden=false;event.target.value=""};
-  reader.readAsText(file);
+  const showError=error=>{$("csvFeedbackDetails").textContent=error.message||"Unable to read the upload file.";$("csvFeedback").hidden=false;$("csvFeedback").scrollIntoView({block:"nearest"})};
+  try{
+    if(!canEditAssessment())throw new Error("Start an edit session and unlock the assessment before uploading");
+    const isExcel=/\.xlsx$/i.test(file.name);
+    if(!isExcel&&!/\.csv$/i.test(file.name))throw new Error("Choose a .csv or .xlsx file.");
+    const content=isExcel
+      ? await requestParent("parse-xlsx",{buffer:await file.arrayBuffer()})
+      : await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error("Unable to read CSV file."));reader.readAsText(file)});
+    if(!canEditAssessment())throw new Error("The assessment is no longer editable. No changes were applied.");
+    const result=OACsv.prepareUpload(String(content),{mode,migrationId:MIGRATION_ID,catalogue:CAT,groups:catalogueGroups(),tasks:S.task,countries:COUNTRIES,columns:COLS,editFields:EDIT,rowFromCat,seq:S.seq});
+    result.updates.forEach(({target,values})=>Object.assign(target,values));
+    S.task.push(...result.additions);S.seq=result.nextSeq;
+    clearYesExceptions(result.updates.map(item=>item.target).concat(result.additions));
+    $("csvFeedback").hidden=true;
+    setDirty(true);render();
+    toast("Bulk upload: "+(result.updates.length+result.additions.length)+" rows updated/added. Use Save Draft to persist.");
+  }catch(error){showError(error)}finally{event.target.value=""}
 };
 if(mode)render();
 enforceAssessmentLock();
@@ -554,6 +555,7 @@ enforceAssessmentLock();
   const styles = `
 <style>
 html,body{height:100%;letter-spacing:0}main{padding-bottom:82px}.mcard,.builder,.placeholder{border-radius:8px}.bbody.multi-product{grid-template-columns:repeat(5,minmax(0,1fr)) auto}.bbody .f{min-width:0}.foot{flex-wrap:wrap}.bar h1{font-size:30px}.mcard:focus-visible,.btn:focus-visible{outline:2px solid #0073ab;outline-offset:3px}.toast{max-width:calc(100vw - 24px);white-space:normal;overflow-wrap:anywhere}.gfilters .f{min-width:0}.f select,.ctry,.fbtn{max-width:100%}.mbody{min-width:0}.mbody b{overflow-wrap:anywhere}.csv-feedback:not([hidden]){margin:12px 0;padding:12px;border:1px solid #d92d20;border-radius:6px;background:#fff3f2;color:#912018}.csv-feedback button{float:right;border:0;background:transparent;color:inherit;cursor:pointer;font-size:20px}.csv-feedback pre{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0 0}
+.field-help{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:5px;padding:0;border:1px solid #667085;border-radius:50%;background:#fff;color:#344054;font:600 10px/1 Arial,sans-serif;cursor:help;vertical-align:middle}.field-help:focus-visible{outline:2px solid #0073ab;outline-offset:2px}
 .catcountry{display:none;align-items:flex-end;gap:10px;flex-wrap:wrap;margin:10px 0;padding:10px 12px;border:1px solid var(--l);border-radius:8px;background:#fbfcfd}.catcountry.show{display:flex}.catcountry .fbtn{width:260px}.catcountry .btn{height:40px;margin:0 0 19px}.countryStats{display:none;color:#344054}.selectorStats{margin-left:auto;padding:0 12px 19px 24px;grid-template-columns:repeat(4,max-content);gap:8px 22px;align-items:center;font-size:12px}.selectorStats.show{display:grid}.countryStats b{color:#101828}.tabrow{display:flex;align-items:flex-end;margin:0 0 10px;border-bottom:1px solid var(--l)}.ctabs{display:none;gap:4px;min-width:0;overflow:auto}.ctabs.show{display:flex}.ctab{border:0;background:#fff;border-bottom:3px solid transparent;padding:8px 14px;font-weight:700;color:var(--mut);cursor:pointer;white-space:nowrap}.ctab.on{color:var(--b);border-bottom-color:var(--b)}.ctabx{margin-left:8px;border:0;background:transparent;color:#667085;font-weight:800;cursor:pointer;padding:0 2px}.ctabx:hover{color:var(--err)}.countryLocked{display:block;background:var(--ro);color:#667085;padding:8px;min-height:32px}#catGroupNote{margin:0 0 10px;padding:9px 12px;background:#f7f9fb;border:1px solid var(--l);border-radius:7px;color:#475467;font-size:12px}
 .picker .all{font-weight:700;border-bottom:1px solid var(--l);border-radius:0;margin-bottom:4px;padding-bottom:7px}
 td select:disabled{background:var(--ro);color:#98a2b3;cursor:not-allowed}
@@ -752,7 +754,7 @@ async function onMessage(event) {
   }
   if (message?.type !== 'oa-scope-request') return
   const target = event.source
-  const readOnly = ['fpo-catalogue-refresh', 'back'].includes(message.action)
+  const readOnly = ['fpo-catalogue-refresh', 'back', 'download-xlsx-template', 'parse-xlsx'].includes(message.action)
   if (!readOnly && (!session.canEdit.value || assessmentLocked.value || !assessmentLockPermissions.value.edit || loading.value || saving.value)) {
     target.postMessage({ type: 'oa-scope-response', id: message.id, error: 'Start an edit session before changing the assessment.' }, location.origin)
     return
@@ -794,6 +796,22 @@ async function onMessage(event) {
         payload
       )
       data = response.data
+    } else if (message.action === 'download-xlsx-template') {
+      const { default: ExcelJS } = await import('exceljs')
+      const { buildOpportunityAssessmentWorkbook } = await import('../utils/opportunityAssessmentExcel.js')
+      const { workbook, fileType } = await buildOpportunityAssessmentWorkbook(ExcelJS, message.payload)
+      const buffer = await workbook.xlsx.writeBuffer()
+      const url = URL.createObjectURL(new Blob([buffer], { type: fileType }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `OA_Scope_template_${message.payload.migrationId}.xlsx`.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      data = true
+    } else if (message.action === 'parse-xlsx') {
+      const { default: ExcelJS } = await import('exceljs')
+      const { readOpportunityAssessmentWorkbook } = await import('../utils/opportunityAssessmentExcel.js')
+      data = await readOpportunityAssessmentWorkbook(ExcelJS, message.payload.buffer)
     } else if (message.action === 'back') {
       await router.push(backTo.value)
     } else {

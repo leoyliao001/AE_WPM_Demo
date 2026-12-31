@@ -3,7 +3,7 @@ import json
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
 
-from api.models import ApprovalWorkflow, BusinessCase, BusinessCaseCostRate, ScopeStatement
+from api.models import ApprovalWorkflow, BusinessCase, BusinessCaseCostRate, ProjectGanttPlan, ScopeStatement
 
 INTAKE_FIELDS = (
     "project_name", "migration_type", "function_name", "proposed_scope", "products", "countries",
@@ -12,6 +12,18 @@ INTAKE_FIELDS = (
 )
 DETAIL_FIELDS = ("rationale", "expectedBenefits", "risks", "dependencies", "recommendation")
 LEVELS = ("JL1", "JL2", "JL3", "JL4")
+BUSINESS_CASE_OWNER_MILESTONE_ID = "business-case-submitted"
+
+
+def business_case_owner(project):
+    plan = ProjectGanttPlan.objects.filter(project=project).only("milestones").first()
+    milestones = plan.milestones if plan and isinstance(plan.milestones, dict) else {}
+    items = milestones.get("items") if isinstance(milestones.get("items"), dict) else {}
+    milestone = items.get(BUSINESS_CASE_OWNER_MILESTONE_ID)
+    owner = milestone.get("owner") if isinstance(milestone, dict) else None
+    if not isinstance(owner, dict):
+        return ""
+    return str(owner.get("name") or owner.get("email") or "").strip()
 
 
 def decimal_value(value, label, *, signed=False):
@@ -53,6 +65,7 @@ def source_data(project):
         ],
     }
     intake = {field: getattr(project, field) for field in INTAKE_FIELDS}
+    intake["business_owner"] = business_case_owner(project)
     # Keep untouched historical source fingerprints stable until a manual value is saved.
     if statement and statement.migratable_fte is not None:
         scope["migratableFte"] = str(statement.migratable_fte)

@@ -12,6 +12,9 @@ from api.models import (
     OpportunityAssessmentScope,
     ProjectGanttPlan,
     ProjectResources,
+    ScopeStatement,
+    ScopeStatementLine,
+    ScopeStatementLineAllocation,
     StakeholderRegistration,
 )
 from api.services.lifecycle_stage import INITIATE_PHASES, project_lifecycle_status
@@ -88,6 +91,55 @@ class LeadershipHealthTests(TestCase):
         self.assertEqual(row["health"], "not_planned")
         self.assertEqual([stage["id"] for stage in row["stages"]],
                          ["initiate", "plan", "execute", "monitor_control", "close_realize_value"])
+
+    def test_returns_country_fte_only_for_submitted_locked_scope_allocations(self):
+        project = MigrationIntakeSubmission.objects.create(
+            migration_request_id="HEALTH-COUNTRY-FTE",
+            requestor="requestor@example.com",
+            project_name="Country FTE",
+            fte_number="12",
+        )
+        statement = ScopeStatement.objects.create(project=project, status="submitted")
+        locked_line = ScopeStatementLine.objects.create(
+            statement=statement, job_level="JL1", locked_at=timezone.now()
+        )
+        another_locked_line = ScopeStatementLine.objects.create(
+            statement=statement, job_level="JL3", locked_at=timezone.now()
+        )
+        unlocked_line = ScopeStatementLine.objects.create(
+            statement=statement, job_level="JL2"
+        )
+        ScopeStatementLineAllocation.objects.create(
+            line=locked_line, gsc="GSC Singapore", country="Singapore", migratable_fte=2
+        )
+        ScopeStatementLineAllocation.objects.create(
+            line=locked_line, gsc="GSC Malaysia", country="Malaysia", migratable_fte=3
+        )
+        ScopeStatementLineAllocation.objects.create(
+            line=another_locked_line, gsc="GSC Singapore", country="Singapore", migratable_fte=4
+        )
+        ScopeStatementLineAllocation.objects.create(
+            line=unlocked_line, gsc="GSC Singapore", country="Singapore", migratable_fte=8
+        )
+        draft = ScopeStatement.objects.create(
+            project=MigrationIntakeSubmission.objects.create(
+                migration_request_id="HEALTH-COUNTRY-DRAFT",
+                requestor="requestor@example.com",
+                project_name="Draft Country FTE",
+            ),
+            status="draft",
+        )
+        draft_line = ScopeStatementLine.objects.create(statement=draft, job_level="JL1")
+        ScopeStatementLineAllocation.objects.create(
+            line=draft_line, gsc="GSC Singapore", country="Singapore", migratable_fte=9
+        )
+
+        response = self.client.get(self.url, HTTP_X_USER_EMAIL="requestor@example.com")
+
+        self.assertEqual(response.status_code, 200)
+        projects = {row["id"]: row for row in response.json()["projects"]}
+        self.assertEqual(projects[project.pk]["countryFte"], {"Singapore": 6, "Malaysia": 3})
+        self.assertEqual(projects[draft.project_id]["countryFte"], {})
 
 
 class StageHealthTests(TestCase):

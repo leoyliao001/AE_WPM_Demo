@@ -31,6 +31,7 @@
         <dt>Not Planned (light grey)</dt><dd>The stage is incomplete and has no Planned End.</dd>
       </dl>
       <p><strong>Project Health:</strong> The Health column uses the Current Phase's status, unless the project is Completed. The top tiles count projects and sum their FTE by that status after filtering. The Overview is sorted Delayed, At Risk, On Track, Completed, then Not Planned.</p>
+      <p><strong>Country FTE:</strong> When one or more countries are selected, FTE uses the matching allocations from submitted, locked Scope Statements. Projects without allocations for the selected countries show 0 FTE. Without a Country filter, FTE uses the total from Migration Intake.</p>
 
       <h4>Timeline and risk details</h4>
       <p>The bar spans the earliest start to the latest end across all five stages. It is clipped to the selected year; its five equal segments show phase order, not actual stage durations. The bar's current stage is the first stage, in the order Initiate, Plan, Execute, M&amp;C, C&amp;RV, whose Gantt milestones do not all have an Actual. Earlier stages are dark grey (completed), the current stage shows its status colour and is marked with a diamond, and later stages are light grey. When every stage is complete, all five segments are dark grey.</p>
@@ -138,7 +139,7 @@
               <td :title="project.areas.join(', ')">{{ project.areas.join(', ') || '—' }}</td>
               <th scope="row" :title="project.project">{{ project.project }}</th>
               <td :title="stageLabels[project.lifecycleStage]">{{ stageLabels[project.lifecycleStage] || '—' }}</td>
-              <td>{{ project.fte }}</td>
+              <td>{{ fteForProject(project) }}</td>
               <td>
                 <button type="button" class="health-pill" :class="project.health"
                         :aria-label="`${project.project}: ${healthLabels[project.health]}. Show project health details`"
@@ -184,7 +185,7 @@
               <span class="health-all__dot" aria-hidden="true"></span>
               <div>
                 <b>{{ project.project }}</b>
-                <small>{{ project.products.join(', ') || '—' }} · {{ project.region || '—' }} · {{ project.areas.join(', ') || '—' }} | {{ project.fte }} FTE | {{ stageLabels[project.lifecycleStage] || '—' }}</small>
+                <small>{{ project.products.join(', ') || '—' }} · {{ project.region || '—' }} · {{ project.areas.join(', ') || '—' }} | {{ fteForProject(project) }} FTE | {{ stageLabels[project.lifecycleStage] || '—' }}</small>
               </div>
             </li>
           </ul>
@@ -306,7 +307,11 @@ const countries = computed(() => sortedUnique(projects.value
     (!filters.product.length || project.products.some(product => filters.product.includes(product))) &&
     (!filters.region.length || filters.region.includes(project.region)) &&
     (!filters.area.length || project.areas.some(area => filters.area.includes(area))))
-  .flatMap(project => project.countries || [])))
+  .flatMap(project => projectCountries(project))))
+const projectCountries = project => [...new Set([
+  ...(project.countries || []),
+  ...Object.keys(project.countryFte || {}),
+])]
 
 function roleOptions(key) {
   const people = new Map(projects.value.flatMap(project => project[key].map(person => [person.email, person.name])))
@@ -335,11 +340,14 @@ const filtered = computed(() => projects.value.filter(project =>
   (!filters.product.length || project.products.some(product => filters.product.includes(product))) &&
   (!filters.region.length || filters.region.includes(project.region)) &&
   (!filters.area.length || project.areas.some(area => filters.area.includes(area))) &&
-  (!filters.country.length || (project.countries || []).some(country => filters.country.includes(country))) &&
+  (!filters.country.length || projectCountries(project).some(country => filters.country.includes(country))) &&
   (!filters.health.length || filters.health.includes(project.health)) &&
   roleFields.every(([key]) => !filters[key].length || project[key].some(person => filters[key].includes(person.email)))
 ))
-const totalFte = computed(() => filtered.value.reduce((sum, project) => sum + project.fte, 0))
+const fteForProject = project => filters.country.length
+  ? filters.country.reduce((sum, country) => sum + (Number(project.countryFte?.[country]) || 0), 0)
+  : project.fte
+const totalFte = computed(() => filtered.value.reduce((sum, project) => sum + fteForProject(project), 0))
 const lifecycleStages = [
   { key: 'initiate', label: '1. Initiate', icon: 'mi-flag',
     rule: 'Stakeholder Registration, Opportunity Assessment, Scope Statement, Business Case, Project Charter and Approvals must all be secured. A Gantt plan must exist, and Resources must be confirmed against the current Scope version. Safety & Resilience does not block this phase.' },
@@ -381,7 +389,7 @@ const healthLabels = {
 const healthRank = Object.fromEntries(Object.keys(healthLabels).map((key, index) => [key, index]))
 const healthTiles = computed(() => ['on_track', 'at_risk', 'delayed', 'completed', 'not_planned'].map(key => {
   const matches = filtered.value.filter(project => project.health === key)
-  return { key, label: healthLabels[key], count: matches.length, fte: matches.reduce((sum, project) => sum + project.fte, 0) }
+  return { key, label: healthLabels[key], count: matches.length, fte: matches.reduce((sum, project) => sum + fteForProject(project), 0) }
 }))
 const sortedProjects = computed(() => [...filtered.value].sort((a, b) =>
   healthRank[a.health] - healthRank[b.health] || a.project.localeCompare(b.project)))

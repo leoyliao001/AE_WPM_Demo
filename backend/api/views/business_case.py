@@ -11,7 +11,7 @@ from api.models import ApprovalWorkflow, BusinessCase, BusinessCaseCostRate, Mig
 from api.permissions.approval_access import project_approval_rows, roles_for
 from api.permissions.attributes_access import can_access_table, get_request_email, is_super_admin, normalize_email, require_attributes_access
 from api.services.business_case import (
-    DETAIL_FIELDS, INTAKE_FIELDS, LEVELS, approval_progress, build_business_case,
+    BUSINESS_CASE_OWNER_MILESTONE_ID, DETAIL_FIELDS, INTAKE_FIELDS, LEVELS, approval_progress, build_business_case,
     case_status, decimal_value, scope_ready,
 )
 from api.services.migration_dashboard import serialize_business_case_file
@@ -111,6 +111,11 @@ def search_business_case_people(request, project_id):
 def _update_intake(project, values, email):
     if not isinstance(values, dict) or set(values) - set(INTAKE_FIELDS):
         raise ValueError("Intake must contain only editable Intake fields.")
+    if "business_owner" in values:
+        raise ValueError(
+            f"business_owner is managed by the Responsible Owner on the "
+            f"{BUSINESS_CASE_OWNER_MILESTONE_ID} Gantt milestone."
+        )
     changes = {}
     list_fields = {"products", "countries", "areas", "default_location_strategies", "custom_location_strategies"}
     for key, raw in values.items():
@@ -272,8 +277,6 @@ def save_business_case(request, project_id):
                     errors.append("Scope must be locked with complete FTE.")
                 if not all(record.details.get(key) for key in ("rationale", "expectedBenefits", "recommendation")):
                     errors.append("Rationale, expected benefits and recommendation are required.")
-                if not project.business_owner:
-                    errors.append("Business Owner is required in Intake.")
                 if errors:
                     raise ValueError(" ".join(dict.fromkeys(errors)))
                 record.status = "submitted"

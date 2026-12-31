@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from api.models import (
     ApprovalInput, ApprovalWorkflow, BusinessCase, BusinessCaseCostRate,
-    MigrationIntakeSubmission, MigrationTeam, OpportunityAssessment, ProjectAttributesAccess, ScopeStatement, ScopeStatementLine,
+    MigrationIntakeSubmission, MigrationTeam, OpportunityAssessment, ProjectAttributesAccess, ProjectGanttPlan, ScopeStatement, ScopeStatementLine,
     StakeholderRegistration, UserNameList,
 )
 from api.test_page_edit_helpers import PageEditTestMixin
@@ -53,6 +53,11 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
             team_members=[{"id": "owner", "fullName": "Owner", "email": "owner@example.com"}],
             assignments={"area_poc": {"personIds": ["owner"], "lockedAt": timezone.now().isoformat()}},
         )
+        ProjectGanttPlan.objects.create(project=self.project, milestones={"version": 1, "items": {
+            "business-case-submitted": {
+                "plan": None, "owner": {"email": "owner@example.com", "name": "Business Owner"}, "comments": [],
+            },
+        }})
 
     def rates(self):
         for level in ("JL2", "JL3", "JL4", "JL1"):
@@ -252,14 +257,34 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         self.project.refresh_from_db()
         self.assertEqual(self.project.target_start_date, "2027-02-01")
 
-    def test_business_owner_selection_saves_and_audits_existing_intake_field(self):
-        response = self.save(intake={"business_owner": "Alex Kim"})
-        self.assertEqual(response.status_code, 200, response.data)
+    def test_business_owner_is_read_from_business_case_gantt_milestone(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["intake"]["business_owner"], "Business Owner")
+        initial_source_version = response.data["sourceVersion"]
+
+        plan = ProjectGanttPlan.objects.get(project=self.project)
+        plan.milestones["items"]["business-case-submitted"]["owner"] = {
+            "email": "alex@example.com", "name": "Alex Kim",
+        }
+        plan.save(update_fields=["milestones", "updated_at"])
+        response = self.client.get(self.url)
+        self.assertEqual(response.data["intake"]["business_owner"], "Alex Kim")
+        self.assertNotEqual(response.data["sourceVersion"], initial_source_version)
+
+        response = self.save(intake={"business_owner": "Manual Business Case Owner"})
+        self.assertEqual(response.status_code, 400, response.data)
         self.project.refresh_from_db()
-        self.assertEqual(self.project.business_owner, "Alex Kim")
-        self.assertEqual(self.project.intake_audit_log[-1]["changes"]["business_owner"], {
-            "old": "Business Owner", "new": "Alex Kim",
-        })
+        self.assertEqual(self.project.business_owner, "Business Owner")
+
+    def test_business_owner_is_blank_when_gantt_milestone_has_no_owner(self):
+        plan = ProjectGanttPlan.objects.get(project=self.project)
+        plan.milestones["items"]["business-case-submitted"]["owner"] = None
+        plan.save(update_fields=["milestones", "updated_at"])
+
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["intake"]["business_owner"], "")
 
     def test_business_owner_directory_search_access_and_matching(self):
         UserNameList.objects.create(display_name="Alex Kim", mail="alex@example.com")
@@ -334,7 +359,7 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
         response = self.save(intake={"region": "APA", "areas": ["NDC"]})
         self.assertEqual(response.status_code, 400, response.data)
         response = self.save(intake={"business_owner": "Updated Owner"})
-        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.status_code, 400, response.data)
 
     def test_multiple_valid_choices_remain_supported_for_drafts(self):
         response = self.save(intake={
@@ -402,6 +427,9 @@ class OnlineBusinessCaseTests(PageEditTestMixin, TestCase):
     @patch("api.views.approval_cycle._notify_next_approvers")
     def test_online_submit_starts_existing_workflow_without_file(self, notify):
         self.rates()
+        plan = ProjectGanttPlan.objects.get(project=self.project)
+        plan.milestones["items"]["business-case-submitted"]["owner"] = None
+        plan.save(update_fields=["milestones", "updated_at"])
         with self.captureOnCommitCallbacks(execute=True):
             response = self.save(action="submit")
         self.assertEqual(response.status_code, 200, response.data)

@@ -1,9 +1,10 @@
 from datetime import date
 
+from django.db.models import Sum
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from api.models import MigrationIntakeSubmission
+from api.models import MigrationIntakeSubmission, ScopeStatementLineAllocation
 from api.permissions.attributes_access import get_request_email, normalize_email
 from api.services.lifecycle_stage import project_lifecycle_status
 from api.services.migration_dashboard import _parse_fte, _serialize_assigned_team_people
@@ -41,14 +42,37 @@ def leadership_health(request):
         "wpm_focals": _migration_team_people("Wpm_Focal"),
         "migration_manager": _migration_team_people("Manager"),
     }
+    country_fte_by_project = _country_fte_by_project()
     today = date.today()
     return Response({
         "atRiskDays": at_risk_days(),
-        "projects": [_project_payload(project, team_options, today) for project in projects.order_by("project_name", "pk")],
+        "projects": [
+            _project_payload(project, team_options, today, country_fte_by_project.get(project.pk, {}))
+            for project in projects.order_by("project_name", "pk")
+        ],
     })
 
 
-def _project_payload(project, team_options, today):
+def _country_fte_by_project():
+    allocations = (
+        ScopeStatementLineAllocation.objects
+        .filter(line__statement__status="submitted", line__locked_at__isnull=False)
+        .exclude(country="")
+        .values("line__statement__project_id", "country")
+        .annotate(fte=Sum("migratable_fte"))
+    )
+    country_fte_by_project = {}
+    for allocation in allocations:
+        country = allocation["country"].strip()
+        if country:
+            project_country_fte = country_fte_by_project.setdefault(
+                allocation["line__statement__project_id"], {}
+            )
+            project_country_fte[country] = project_country_fte.get(country, 0) + (allocation["fte"] or 0)
+    return country_fte_by_project
+
+
+def _project_payload(project, team_options, today, country_fte=None):
     lifecycle = project_lifecycle_status(project)
     stages = project_stage_health(project, today)
     current = next((stage for stage in stages if stage["id"] == lifecycle["lifecycleStage"]), None)
@@ -61,6 +85,7 @@ def _project_payload(project, team_options, today):
         "areas": project.areas or [],
         "countries": project.countries or [],
         "fte": _parse_fte(project.fte_number),
+        "countryFte": country_fte or {},
         **lifecycle,
         "health": COMPLETED if lifecycle["lifecycleCompleted"] else current["health"] if current else NOT_PLANNED,
         "stages": stages,
