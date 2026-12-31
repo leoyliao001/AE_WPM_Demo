@@ -85,10 +85,21 @@
             <span class="health-phase__icon" aria-hidden="true"><mc-icon :icon="stage.icon" size="20" /></span>
             <span>{{ stage.label }}</span>
           </div>
-          <div class="health-phase__value"><strong>{{ stage.count }}</strong><small>{{ stage.percent }}%</small></div>
+          <div class="health-phase__value"><strong>{{ stage.count }}</strong><small>{{ stage.percent.toFixed(1) }}% of projects</small></div>
           <div class="health-phase__bar" role="progressbar" :aria-label="`${stage.label} share of projects`"
                aria-valuemin="0" aria-valuemax="100" :aria-valuenow="stage.percent">
             <span :style="{ width: `${stage.percent}%` }"></span>
+          </div>
+          <div class="health-phase__breakdown" :aria-label="`${stage.label} Gantt health counts`">
+            <div v-for="status in stageHealthStatuses" :key="status.key" class="health-phase__status">
+              <span class="health-phase__dot" :class="status.key" aria-hidden="true"></span>
+              <span>{{ status.label }}</span>
+              <strong>{{ stage.statusCounts[status.key] }}</strong>
+            </div>
+            <div class="health-phase__no-plan">
+              <span>No Gantt plan</span>
+              <strong>{{ stage.noGanttPlan }}</strong>
+            </div>
           </div>
         </article>
       </div>
@@ -342,15 +353,33 @@ const lifecycleStages = [
     rule: 'After the first four stages are complete, the project enters this phase. Once Lessons Learnt has been submitted and Decisions & Agreements has been confirmed, the project receives a Completed tag and remains in phase 5.' },
 ]
 const stageLabels = Object.fromEntries(lifecycleStages.map(stage => [stage.key, stage.label.replace(/^\d\.\s/, '')]))
+const stageHealthStatuses = [
+  { key: 'on_track', label: 'On Track' },
+  { key: 'at_risk', label: 'At Risk' },
+  { key: 'delayed', label: 'Delayed' },
+  { key: 'completed', label: 'Completed' },
+]
 const stageDistribution = computed(() => lifecycleStages.map(stage => {
-  const count = filtered.value.filter(project => project.lifecycleStage === stage.key).length
-  return { ...stage, count, percent: filtered.value.length ? Math.round(count / filtered.value.length * 100) : 0 }
+  const projectsInStage = filtered.value.filter(project => project.lifecycleStage === stage.key)
+  const healthForProjectStage = project => project.stages.find(projectStage => projectStage.id === stage.key)?.health
+  const statusCounts = Object.fromEntries(stageHealthStatuses.map(status => [
+    status.key,
+    projectsInStage.filter(project => healthForProjectStage(project) === status.key).length,
+  ]))
+  const noGanttPlan = projectsInStage.filter(project => healthForProjectStage(project) === 'not_planned').length
+  return {
+    ...stage,
+    count: projectsInStage.length,
+    percent: filtered.value.length ? projectsInStage.length / filtered.value.length * 100 : 0,
+    statusCounts,
+    noGanttPlan,
+  }
 }))
 const healthLabels = {
   delayed: 'Delayed', at_risk: 'At Risk', on_track: 'On Track', completed: 'Completed', not_planned: 'Not Planned',
 }
 const healthRank = Object.fromEntries(Object.keys(healthLabels).map((key, index) => [key, index]))
-const healthTiles = computed(() => ['on_track', 'at_risk', 'delayed', 'completed'].map(key => {
+const healthTiles = computed(() => ['on_track', 'at_risk', 'delayed', 'completed', 'not_planned'].map(key => {
   const matches = filtered.value.filter(project => project.health === key)
   return { key, label: healthLabels[key], count: matches.length, fte: matches.reduce((sum, project) => sum + project.fte, 0) }
 }))
