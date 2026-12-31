@@ -260,7 +260,14 @@ import { buildHealthTimeline, projectTimelineRange } from '../../utils/healthTim
 const props = defineProps({ active: Boolean })
 const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get('healthDemo') === '1'
 const roleFields = [['gpl', 'GPL'], ['gscHead1', 'GSC Head-1'], ['wpmFocal', 'WPM Focal'], ['manager', 'Migration Manager']]
-const fields = [['program', 'Program'], ['product', 'Product'], ['region', 'Region'], ['area', 'Area'], ['country', 'Country'], ...roleFields]
+const healthStatusOptions = [
+  { value: 'on_track', label: 'On track' },
+  { value: 'at_risk', label: 'At risk' },
+  { value: 'delayed', label: 'Delayed' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'not_planned', label: 'Not Planned' },
+]
+const fields = [['program', 'Program'], ['product', 'Product'], ['region', 'Region'], ['area', 'Area'], ['country', 'Country'], ['health', 'Health Status'], ...roleFields]
 const emptyFilters = () => Object.fromEntries(fields.map(([key]) => [key, []]))
 const sortedUnique = values => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b))
 const asOptions = values => values.map(value => ({ value, label: value }))
@@ -308,6 +315,7 @@ const options = computed(() => ({
   region: asOptions(regions),
   area: asOptions(areas.value),
   country: asOptions(countries.value),
+  health: healthStatusOptions,
   ...Object.fromEntries(roleFields.map(([key]) => [key, roleOptions(key)])),
 }))
 
@@ -317,6 +325,7 @@ const filtered = computed(() => projects.value.filter(project =>
   (!filters.region.length || filters.region.includes(project.region)) &&
   (!filters.area.length || project.areas.some(area => filters.area.includes(area))) &&
   (!filters.country.length || (project.countries || []).some(country => filters.country.includes(country))) &&
+  (!filters.health.length || filters.health.includes(project.health)) &&
   roleFields.every(([key]) => !filters[key].length || project[key].some(person => filters[key].includes(person.email)))
 ))
 const totalFte = computed(() => filtered.value.reduce((sum, project) => sum + project.fte, 0))
@@ -341,7 +350,7 @@ const healthLabels = {
   delayed: 'Delayed', at_risk: 'At Risk', on_track: 'On Track', completed: 'Completed', not_planned: 'Not Planned',
 }
 const healthRank = Object.fromEntries(Object.keys(healthLabels).map((key, index) => [key, index]))
-const healthTiles = computed(() => ['on_track', 'at_risk', 'delayed'].map(key => {
+const healthTiles = computed(() => ['on_track', 'at_risk', 'delayed', 'completed'].map(key => {
   const matches = filtered.value.filter(project => project.health === key)
   return { key, label: healthLabels[key], count: matches.length, fte: matches.reduce((sum, project) => sum + project.fte, 0) }
 }))

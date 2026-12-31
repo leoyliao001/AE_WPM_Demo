@@ -12,7 +12,7 @@
               <ProjectEditSessionBar :session="session" inline />
               <mc-button v-if="record.frozen && record.permissions.reopen" appearance="primary" label="Unlock Resources" :disabled="!leaseCanEdit || !!busy" @click="openUnlockDialog" />
               <mc-button v-if="!record.frozen && (record.permissions.edit || record.permissions.area)" appearance="neutral" variant="outlined" label="Save draft" :disabled="!editable || cohortMode" @click="save()" />
-              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Confirm resources" :disabled="!editable || cohortMode || !ready" @click="save('submit')" />
+              <mc-button v-if="!record.frozen && record.permissions.edit" appearance="primary" label="Complete Artefact" :disabled="!editable || cohortMode || !ready" @click="save('submit')" />
             </div>
           </div>
           <div class="pa-project-meta"><strong>{{ record.projectName }}</strong><span>{{ record.migrationRequestId }}</span><span>{{ record.products.join(', ') || 'No product' }} / {{ record.region }}</span><span>{{ dirty ? 'Unsaved changes' : record.updatedAt ? `Last saved ${dateTime(record.updatedAt)}` : 'Not yet saved' }}</span></div>
@@ -56,7 +56,7 @@
                       <li>Select <b>Create Cohort</b> again. The cohort is saved to this project automatically.</li>
                     </ol>
                     <strong>Manage cohorts</strong>
-                    <p>Each position can belong to one cohort. Keep at least one cohort before confirming Resources. <b>Complete Milestone</b> still records the Actual date for the selected cohort, but is not required for Gantt planning.</p>
+                    <p>Each position can belong to one cohort. Keep at least one cohort before completing the Resources artefact. <b>Complete Milestone</b> still records the Actual date for the selected cohort, but is not required for Gantt planning.</p>
                   </span>
                 </span>
               </div>
@@ -91,7 +91,7 @@
               <mc-button v-if="tab === 'execution' && canEdit" appearance="neutral" variant="outlined" label="Download Import Template" :disabled="cohortMode" @click="downloadImportTemplate" />
               <mc-button v-if="tab === 'execution' && canEdit" appearance="neutral" variant="outlined" label="Import Excel" :disabled="cohortMode" @click="fileInput.click()" />
               <input ref="fileInput" type="file" accept=".xlsx" hidden @change="importData" />
-              <mc-button v-if="tab === 'area' && canEditArea" appearance="primary" label="Submit Area details" :disabled="!record.rows.length" @click="save('submit_area')" />
+              <mc-button v-if="tab === 'area' && canEditArea && !areaSubmitted" appearance="primary" label="Submit Area details" :disabled="!record.rows.length || !!busy" @click="save('submit_area')" />
             </div>
           </div>
           <div v-if="tab === 'execution'" class="pa-execution-guidance">
@@ -101,7 +101,7 @@
             </div>
             <div class="pa-execution-guidance__note" role="note">
               <strong>Complete Milestone</strong>
-              <p>Complete each cohort separately with <b>Complete Milestone</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution hiring details provided &amp; Requisition created</b> for that cohort. Confirming the whole Resources page does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
+              <p>Complete each cohort separately with <b>Complete Milestone</b> in its cohort header once every position has GSC Site, Hiring Type, Language, PID Creation Date, GSC PID and Job Level (plus Deleted PID for Efficiency), and the draft is saved. Completing locks these Execution fields for that cohort and records today as the Actual of the Gantt milestone <b>Initiate › Resources / FTE › Execution hiring details provided &amp; Requisition created</b> for that cohort. Completing the Resources artefact does not complete cohorts. The Migration Manager can Reopen a cohort with a reason, which clears its Gantt Actual.</p>
             </div>
           </div>
           <div v-if="tab === 'execution' && record.gscSiteRequests?.length" class="pa-gsc-requests" aria-label="GSC Site requests">
@@ -142,7 +142,10 @@
                       <mc-button v-else-if="record.permissions.edit" class="pa-cohort-complete__button" appearance="primary" fit="small" label="Complete Milestone" :disabled="!leaseCanEdit || !!busy || dirty" :title="dirty ? 'Save draft before completing this cohort' : ''" @click="completeCohort(group.name)" />
                     </span>
                     <span v-else-if="!group.unassigned && tab === 'area'" class="pa-cohort-complete" @click.stop>
-                      <span v-if="group.rows.length && group.rows.every(row => row.areaLockedAt)" class="pa-status pa-status--confirmed">Area submitted</span>
+                      <template v-if="group.rows.length && group.rows.every(row => row.areaLockedAt)">
+                        <span class="pa-status pa-status--confirmed">Area submitted</span>
+                        <mc-button v-if="canEditArea" class="pa-cohort-complete__button" appearance="neutral" variant="outlined" fit="small" label="Reopen" :disabled="!!busy" @click="openAreaReopenDialog(group.name)" />
+                      </template>
                       <mc-button v-else-if="canEditArea" appearance="primary" fit="small" label="Submit Area" :disabled="!!busy || dirty" :title="dirty ? 'Save draft before submitting this cohort' : ''" @click="save('submit_area', { cohort: group.name })" />
                     </span>
                     <span class="pa-cohort-group__toggle">{{ group.collapsed ? 'Expand' : 'Collapse' }}</span>
@@ -221,7 +224,6 @@
             </tbody>
           </table></div>
           <div class="pa-section-heading" style="margin-top: 18px"><span class="pa-note">{{ visibleRows.length }} visible · {{ selected.length }} selected · {{ record.rows.length }} total</span><a v-if="selected.length" class="pa-link" :href="reminderLink">Compose reminder for selected positions</a></div>
-          <div v-if="tab === 'area' && areaSubmitted && canEditArea" class="pa-field"><label>Reason to reopen submitted Area details<textarea v-model="areaReason" maxlength="2000" rows="2" /></label><mc-button appearance="neutral" variant="outlined" label="Reopen Area details" :disabled="!areaReason.trim()" @click="reopenArea" /></div>
         </section>
         <details class="pa-audit"><summary>Audit history · {{ record.auditLog.length }} events</summary><div class="pa-scroll"><table class="pa-table"><thead><tr><th>Revision</th><th>Action</th><th>User</th><th>Timestamp</th><th>Reason</th><th>Changes</th></tr></thead><tbody>
           <tr v-for="entry in [...record.auditLog].reverse()" :key="entry.revision">
@@ -244,6 +246,15 @@
           </tr>
         </tbody></table></div></details>
       </template>
+      <mc-dialog :open="areaReopenDialogOpen" :heading="areaReopenCohort ? `Reopen Area details · ${areaReopenCohort}` : 'Reopen Area details'" dimension="small" showclosebutton @closing="closeAreaReopenDialog">
+        <p v-if="areaReopenCohort">Reopening unlocks Area details for positions in <strong>{{ areaReopenCohort }}</strong>. Saved values are kept; submit the Area details again after making changes. The reason is saved in audit history.</p>
+        <p v-else>Reopening unlocks submitted Area details. Saved values are kept; submit the Area details again after making changes. The reason is saved in audit history.</p>
+        <mc-textarea label="Reason for reopening Area details" :value.prop="areaReason" maxlength="2000" :rows="3" fit="medium" width="full-width" :disabled="!!busy" @input="areaReason = $event.target.value" />
+        <div class="unlock-dialog__actions gsc-request-dialog__actions">
+          <mc-button type="button" appearance="neutral" variant="outlined" label="Cancel" :disabled="!!busy" @click="closeAreaReopenDialog" />
+          <mc-button type="button" appearance="primary" label="Reopen" :disabled="!!busy || !areaReason.trim()" @click="reopenArea" />
+        </div>
+      </mc-dialog>
       <mc-dialog :open="unlockDialogOpen" heading="Unlock Resources" dimension="small" showclosebutton @closing="closeUnlockDialog">
         <p>Unlocking returns Resources to draft. Enter a reason; it will be saved in the audit history.</p>
         <label class="unlock-dialog__field">
@@ -368,6 +379,7 @@ import '@maersk-global/mds-components-core/mc-select'
 import '@maersk-global/mds-components-core/mc-multi-select'
 import '@maersk-global/mds-components-core/mc-option'
 import '@maersk-global/mds-components-core/mc-dialog'
+import '@maersk-global/mds-components-core/mc-textarea'
 import '../styles/projectArtefacts.css'
 
 const GSC_PID_PATTERN = /^[A-Za-z][0-9]{8}$/
@@ -386,6 +398,8 @@ const cohortDraftName = ref('')
 const cohortSelection = ref([])
 const collapsedCohortGroups = ref(new Set())
 const areaReason = ref('')
+const areaReopenDialogOpen = ref(false)
+const areaReopenCohort = ref('')
 const unlockDialogOpen = ref(false)
 const unlockReason = ref('')
 const unlockReasonError = ref('')
@@ -416,6 +430,8 @@ const { record, projectId, backTo, backLabel, loading, busy, error, success, dir
     closeGscRequestDialog()
     cancelHiringTypeChange()
     areaReason.value = ''
+    areaReopenDialogOpen.value = false
+    areaReopenCohort.value = ''
   },
 })
 watch([projectId, () => route.query.from], ([, from]) => {
@@ -445,6 +461,7 @@ async function save(action = 'save', extra = {}) {
 }
 const sites = computed(() => [...new Set([...(record.value?.sites || []), ...(record.value?.rows || []).map(row => row.site)].filter(Boolean))])
 const resourceRows = computed(() => record.value?.rows || [])
+const areaSubmitted = computed(() => resourceRows.value.some(row => Boolean(row.areaLockedAt)))
 const executionRows = computed(() => resourceRows.value)
 const areaRows = computed(() => resourceRows.value)
 const HR_HIRING_TYPES = ['External', 'IJP', 'Intern', 'Temporary']
@@ -630,15 +647,21 @@ const submitBlockers = computed(() => {
     })
   }
   if (busy.value) blockers.push({ key: 'busy', message: 'Wait for the current save to finish.' })
-  if (cohortMode.value) blockers.push({ key: 'cohort', message: 'Finish or cancel Cohort creation before confirming.' })
+  if (cohortMode.value) blockers.push({ key: 'cohort', message: 'Finish or cancel Cohort creation before completing the Resources artefact.' })
+  if (dirty.value && !cohortMode.value) {
+    blockers.push({
+      key: 'unsaved',
+      message: 'You have unsaved changes. Select Save draft and wait until the Changes saved message appears before submitting Area details or completing a Cohort milestone. Then select Complete Artefact when all blockers are cleared.',
+    })
+  }
   if (current.cohortMode === 'custom' && !cohorts.value.length) {
-    blockers.push({ key: 'cohort-required', message: 'Assign positions to at least one cohort before confirming Resources.' })
+    blockers.push({ key: 'cohort-required', message: 'Assign positions to at least one cohort before completing the Resources artefact.' })
   }
 
   if (!current.source.ready) {
     blockers.push({
       key: 'scope',
-      message: 'Lock the Scope Statement before confirming Resources.',
+      message: 'Lock the Scope Statement before completing the Resources artefact.',
       to: `/migration-dashboard/${projectId.value}/scope-statement`,
       linkLabel: 'Open Scope',
     })
@@ -650,7 +673,9 @@ const submitBlockers = computed(() => {
   } else if (current.rows.length !== current.source.population) {
     blockers.push({
       key: 'population',
-      message: `Resource positions: ${current.rows.length} of ${current.source.population}. ${current.rows.length < current.source.population ? 'Missing positions will be prepared automatically for an editor.' : 'Remove excess draft positions to match the locked Scope FTE.'}`,
+      message: current.rows.length < current.source.population
+        ? `Resource positions: ${current.rows.length} of ${current.source.population}. Missing positions will be prepared automatically for an editor. Save draft to keep them, fill the required fields, then select Complete Artefact.`
+        : `Resource positions: ${current.rows.length} of ${current.source.population}. Remove excess positions in Execution to match the locked Scope FTE. If Remove is disabled, use Reopen beside Area submitted for that Cohort; also reopen its Execution or HR / TAA milestone if complete. After removing positions, select Save draft and wait for Changes saved. Then submit Area details for the remaining positions, complete any reopened Cohort milestones, and select Complete Artefact.`,
     })
   }
 
@@ -658,12 +683,12 @@ const submitBlockers = computed(() => {
     const names = rows.slice(0, 3).map(row => row.gscPid || row.id)
     return `${names.join(', ')}${rows.length > names.length ? ` and ${rows.length - names.length} more` : ''}`
   }
-  const addMissingFieldBlocker = (key, label, predicate) => {
+  const addMissingFieldBlocker = (key, label, predicate, nextStep = '') => {
     const rows = current.rows.filter(predicate)
     if (rows.length) {
       blockers.push({
         key,
-        message: `${label} is missing for ${rows.length} position${rows.length === 1 ? '' : 's'}: ${positionNames(rows)}.`,
+        message: `${label} is missing for ${rows.length} position${rows.length === 1 ? '' : 's'}: ${positionNames(rows)}.${nextStep ? ` ${nextStep}` : ''}`,
       })
     }
   }
@@ -672,7 +697,12 @@ const submitBlockers = computed(() => {
   addMissingFieldBlocker('language', 'Language', row => !row.language)
   addMissingFieldBlocker('gsc-pid', 'GSC PID', row => !row.gscPid)
   addMissingFieldBlocker('pid-date', 'PID Creation Date', row => !row.pidCreationDate)
-  addMissingFieldBlocker('area', 'Area details submission', row => !row.areaLockedAt)
+  addMissingFieldBlocker(
+    'area',
+    'Area details submission',
+    row => !row.areaLockedAt,
+    'Save draft first, then select Submit Area beside each affected Cohort. Complete any reopened Execution or HR / TAA milestone before completing the Resources artefact.'
+  )
   addMissingFieldBlocker('actual-doj', 'Actual DOJ', row => !row.actualDoj)
   addMissingFieldBlocker('apmm-id', 'APMM ID', row => !row.apmmId)
   addMissingFieldBlocker('efficiency-pid', 'Deleted PID for Efficiency', row => row.hiringType === 'Efficiency' && !row.deletedPid)
@@ -689,7 +719,7 @@ const resourceNotice = computed(() => {
   const warnings = current.sourceChanged
     ? [{
         key: 'source-changed',
-        message: 'Scope changed since the last save. Reconcile resource positions with the current locked FTE before confirming.',
+        message: 'Scope changed since the last save. Reconcile resource positions with the current locked FTE before completing the Resources artefact.',
       }]
     : []
   if (current.frozen) {
@@ -702,14 +732,14 @@ const resourceNotice = computed(() => {
     })
   }
   if (!blockers.length && !warnings.length) return null
-  return { heading: 'Resources need attention', blockersHeading: 'Why resources cannot be confirmed', blockers, warnings }
+  return { heading: 'Resources need attention', blockersHeading: 'Steps to complete the Resources artefact', blockers, warnings }
 })
 useTopbarNotice(resourceNotice)
 const reminderLink = computed(() => `mailto:${encodeURIComponent(record.value?.requestor || '')}?subject=${encodeURIComponent(`Resource update: ${record.value?.migrationRequestId}`)}&body=${encodeURIComponent(`Please review these ${selected.value.length} resource positions:\n${record.value?.rows.filter(row => selected.value.includes(row.id)).map(row => `${row.gscPid || row.id} - ${row.site} - ${row.hiringType}`).join('\n')}\n${location.href}`)}`)
 const dateTime = value => new Date(value).toLocaleString('en-GB')
 const auditActionLabel = action => ({
   save: 'Save changes',
-  submit: 'Confirm Resources',
+  submit: 'Complete Artefact',
   reopen: 'Unlock Resources',
   submit_area: 'Submit Area details',
   reopen_area: 'Unlock Area details',
@@ -1136,7 +1166,19 @@ async function confirmDeleteCohort() {
   success.value = `${cohort.name} deleted; its positions are unassigned and it will no longer appear in Gantt.`
 }
 async function reopenArea() {
-  if (await save('reopen_area', { reason: areaReason.value })) areaReason.value = ''
+  const reason = areaReason.value.trim()
+  if (!reason) return
+  if (await save('reopen_area', { reason, cohort: areaReopenCohort.value })) closeAreaReopenDialog()
+}
+function openAreaReopenDialog(cohort = '') {
+  areaReason.value = ''
+  areaReopenCohort.value = cohort
+  areaReopenDialogOpen.value = true
+}
+function closeAreaReopenDialog() {
+  areaReopenDialogOpen.value = false
+  areaReason.value = ''
+  areaReopenCohort.value = ''
 }
 function openUnlockDialog() {
   unlockReason.value = ''
@@ -1345,7 +1387,7 @@ async function downloadImportTemplate() {
     link.click()
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-    success.value = 'Import template downloaded. Complete the Execution sheet, then use Import Excel and Save draft or Confirm resources.'
+    success.value = 'Import template downloaded. Complete the Execution sheet, then use Import Excel and Save draft or Complete Artefact.'
   } catch (caught) {
     error.value = `Unable to generate import template: ${caught.message}`
   }

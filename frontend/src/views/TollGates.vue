@@ -172,7 +172,7 @@
                   @click="goToStep(item.source, 'tile')"
                 >
                   <span class="artefact-item__icon">
-                    <mc-icon icon="mi-file" size="14" />
+                    <mc-icon :icon="item.status === 'secured' ? 'mi-file-check' : 'mi-file'" size="14" />
                   </span>
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
@@ -184,7 +184,7 @@
                 </button>
                 <template v-else>
                   <span class="artefact-item__icon">
-                    <mc-icon icon="mi-file" size="14" />
+                    <mc-icon :icon="item.status === 'secured' ? 'mi-file-check' : 'mi-file'" size="14" />
                   </span>
                   <span class="artefact-item__text">
                     <span class="artefact-item__label">{{ item.label }}</span>
@@ -738,12 +738,18 @@ onBeforeUnmount(() => {
   width: 11px;
 }
 
-.artefact-dot--secured,
+.artefact-dot--secured {
+  background: #16a34a;
+}
+
 .artefact-dot--rag-green {
   background: #0e8a7d;
 }
 
-.artefact-dot--in_progress,
+.artefact-dot--in_progress {
+  background: #70b9e8;
+}
+
 .artefact-dot--rag-amber {
   background: #eaa227;
 }
@@ -1003,11 +1009,11 @@ onBeforeUnmount(() => {
 }
 
 .artefact-item--secured {
-  border-left-color: #0e8a7d;
+  border-left-color: #16a34a;
 }
 
 .artefact-item--in_progress {
-  border-left-color: #eaa227;
+  border-left-color: #70b9e8;
 }
 
 .artefact-item__icon {
@@ -1022,11 +1028,11 @@ onBeforeUnmount(() => {
 }
 
 .artefact-item--secured .artefact-item__icon {
-  background: #0e8a7d;
+  background: #16a34a;
 }
 
 .artefact-item--in_progress .artefact-item__icon {
-  background: #eaa227;
+  background: #70b9e8;
 }
 
 .artefact-item--not_started .artefact-item__icon {
@@ -1056,6 +1062,10 @@ onBeforeUnmount(() => {
   margin-top: 3px;
 }
 
+.artefact-item--secured .artefact-item__status {
+  color: #15803d;
+}
+
 .artefact-item__review {
   color: #805b00;
   display: block;
@@ -1064,7 +1074,7 @@ onBeforeUnmount(() => {
 }
 
 .artefact-item--in_progress .artefact-item__status {
-  color: #b8801a;
+  color: #3b8cba;
 }
 
 .artefact-item--not_started .artefact-item__status {
